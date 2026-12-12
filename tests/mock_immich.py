@@ -19,9 +19,14 @@ CAMS = {"jpg": {"make": "Google", "model": "Pixel 10 Pro"},
         "cr2": {"make": "Canon", "model": "EOS 5D", "lensModel": "EF24-105mm f/4L IS USM", "focalLength": 24, "fNumber": 4},
         "nef": {"make": "Nikon", "model": "Z 6", "lensModel": "NIKKOR Z 24-70mm f/4 S", "focalLength": 35, "fNumber": 5.6}}
 
-def add_asset(name, data, created="2023-05-01T10:00:00.000Z", fav=False):
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm")
+
+def add_asset(name, data, created="2023-05-01T10:00:00.000Z", fav=False, hidden=False, live=None):
     aid = str(uuid.uuid4())
-    ASSETS[aid] = {"id": aid, "originalFileName": name, "data": data, "type": "IMAGE",
+    video = name.lower().endswith(VIDEO_EXT)
+    ASSETS[aid] = {"id": aid, "originalFileName": name, "data": data, "type": "VIDEO" if video else "IMAGE",
+        "duration": _duration(data) if video else "0:00:00.00000", "livePhotoVideoId": live,
+        "visibility": "hidden" if hidden else "timeline",
         "checksum": base64.b64encode(hashlib.sha1(data).digest()).decode(), "fileCreatedAt": created,
         "fileModifiedAt": created, "localDateTime": created, "isFavorite": fav, "isTrashed": False,
         "stackId": None, "albums": set(), "tags": set(), "createdAt": now(),
@@ -31,6 +36,45 @@ def add_asset(name, data, created="2023-05-01T10:00:00.000Z", fav=False):
                      # like Immich: phones write a time zone, many cameras do not
                      "timeZone": "Europe/Berlin" if name.lower().endswith(".jpg") else None}}
     return aid
+
+def _ffprobe(data, entries):
+    import subprocess, tempfile
+    with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+        f.write(data); f.flush()
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", f.name], capture_output=True)
+    return json.loads(r.stdout or b"{}")
+
+def _duration(data):
+    """like Immich: H:MM:SS.ffffff"""
+    sec = float(_ffprobe(data, "format=duration").get("format", {}).get("duration") or 0)
+    return f"{int(sec // 3600)}:{int(sec % 3600 // 60):02d}:{sec % 60:09.6f}"
+
+def _video_frame(data, long_edge):
+    import subprocess, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "v.mp4"; src.write_bytes(data)
+        out = Path(d) / "f.jpg"
+        subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.5", "-i", str(src), "-frames:v", "1",
+                        "-vf", f"scale='if(gt(iw,ih),{long_edge},-2)':'if(gt(iw,ih),-2,{long_edge})'", str(out)], check=True)
+        return out.read_bytes()
+
+def make_videos(d: Path):
+    """MOCK_VIDEOS=1: a short clip with sound and a live photo (still + hidden motion part)"""
+    import subprocess
+    d.mkdir(parents=True, exist_ok=True)
+    clip, motion, still = d / "CLIP_0004.mp4", d / "LIVE_0005.mov", d / "LIVE_0005.jpg"
+    if not clip.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-shortest", "-movflags", "+faststart", str(clip)], check=True)
+    if not motion.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=360x480:rate=25:duration=1.5",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(motion)], check=True)
+    if not still.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "0.7", "-i", str(motion), "-frames:v", "1", "-q:v", "2", str(still)], check=True)
+    mid = add_asset(motion.name, motion.read_bytes(), created="2023-05-05T10:00:00.000Z", hidden=True)
+    add_asset(still.name, still.read_bytes(), created="2023-05-05T10:00:00.000Z", live=mid)
+    add_asset(clip.name, clip.read_bytes(), created="2023-05-04T10:00:00.000Z")
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
@@ -44,7 +88,7 @@ def dto(a, with_stack=True):
     st = STACKS.get(a["stackId"]) if a["stackId"] and with_stack else None
     return {k: v for k, v in a.items() if k not in ("data", "albums", "stackId", "tags", "dims")} | {
         "tags": [tag_dto(TAGS[t]) for t in sorted(a["tags"])],
-        "originalMimeType": "image/jpeg", "width": _dims(a)[0], "height": _dims(a)[1], "ownerId": "u1", "thumbhash": None,
+        "originalMimeType": "video/mp4" if a["type"] == "VIDEO" else "image/jpeg", "width": _dims(a)[0], "height": _dims(a)[1], "ownerId": "u1", "thumbhash": None,
         "stack": {"id": st["id"], "primaryAssetId": st["primaryAssetId"], "assetCount": len(st["assets"])} if st else None}
 
 def _dims(a):
@@ -52,7 +96,10 @@ def _dims(a):
     if "dims" not in a:
         w = h = 100
         try:
-            if a["originalFileName"].lower().endswith((".jpg", ".jpeg", ".png")):
+            if a["type"] == "VIDEO":
+                st = (_ffprobe(a["data"], "stream=width,height").get("streams") or [{}])[0]
+                w, h = st.get("width", 100), st.get("height", 100)
+            elif a["originalFileName"].lower().endswith((".jpg", ".jpeg", ".png")):
                 from PIL import Image
                 w, h = Image.open(io.BytesIO(a["data"])).size
             else:
@@ -71,6 +118,8 @@ def load():
         if f.is_file():
             add_asset(f.name, f.read_bytes(), created=f"2023-05-{i+1:02d}T10:00:00.000Z", fav=(i == 0))
     ids = list(ASSETS)
+    if os.environ.get("MOCK_VIDEOS"):
+        make_videos(Path(os.environ.get("MOCK_VIDEO_DIR") or "/tmp/mock-videos"))
     ALBUMS["a1"] = {"id": str(uuid.uuid4()), "albumName": "Urlaub", "assets": set(ids[:1])}
     for aid in ids[:1]: ASSETS[aid]["albums"].add(ALBUMS["a1"]["id"])
 
@@ -86,7 +135,8 @@ def smart(): return JSONResponse({"message": "Smart search is not enabled"}, sta
 @app.post("/api/search/metadata")
 async def search(req: Request):
     b = await req.json()
-    items = [a for a in ASSETS.values() if not a["isTrashed"]]
+    items = [a for a in ASSETS.values() if not a["isTrashed"] and a["visibility"] != "hidden"]
+    if b.get("type"): items = [a for a in items if a["type"] == b["type"]]
     if b.get("originalFileName"): items = [a for a in items if b["originalFileName"].lower() in a["originalFileName"].lower()]
     if b.get("albumIds"): items = [a for a in items if set(b["albumIds"]) & {al["id"] for al in ALBUMS.values() if a["id"] in al["assets"]}]
     if b.get("isFavorite"): items = [a for a in items if a["isFavorite"]]
@@ -154,6 +204,8 @@ THUMBS = {}
 def thumbnail(aid: str, size: str = "thumbnail"):
     a = get(aid)
     key = (aid, size == "preview")
+    if key not in THUMBS and a["type"] == "VIDEO":
+        THUMBS[key] = _video_frame(a["data"], 1440 if size == "preview" else 400)
     if key not in THUMBS:
         import sys; sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from app import engine as E
@@ -162,6 +214,20 @@ def thumbnail(aid: str, size: str = "thumbnail"):
         p = E.resize_long(dec.img, 1440 if size == "preview" else 400)
         THUMBS[key] = E.to_jpeg(E.render(p, E.blur_maps(p), dec.mode, E.default_recipe(dec.mode), spatial=False), 90 if size == "preview" else 80)
     return Response(THUMBS[key], media_type="image/jpeg")
+
+@app.get("/api/assets/{aid}/video/playback")
+def playback(aid: str, request: Request):
+    """like Immich: the video file, with byte ranges (seeking)"""
+    a = get(aid)
+    if a["type"] != "VIDEO": raise HTTPException(400, "not a video")
+    data, n = a["data"], len(a["data"])
+    rng = request.headers.get("range")
+    if rng and rng.startswith("bytes="):
+        lo, _, hi = rng[6:].partition("-")
+        lo = int(lo or 0); hi = min(int(hi) if hi else n - 1, n - 1)
+        return Response(data[lo:hi + 1], status_code=206, media_type="video/mp4",
+                        headers={"Content-Range": f"bytes {lo}-{hi}/{n}", "Accept-Ranges": "bytes"})
+    return Response(data, media_type="video/mp4", headers={"Accept-Ranges": "bytes"})
 
 @app.post("/api/assets")
 async def upload(assetData: UploadFile = File(...), fileCreatedAt: str = Form(...), fileModifiedAt: str = Form(...),

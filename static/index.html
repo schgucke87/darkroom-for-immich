@@ -33,6 +33,11 @@
     <button id="v-btn-exif" class="tool-btn" title="Alle EXIF-Daten (Umschalt+I)">EXIF</button>
     <button id="btn-view-edit" class="primary" title="Bearbeiten (E)"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg><span>Bearbeiten</span></button>
   </div>
+  <div id="ve-tools" class="tools hidden">
+    <span id="ve-name" class="file-name"></span>
+    <button id="ve-reset" class="tool-btn" title="Ungespeicherte Änderungen verwerfen" disabled><span class="d-only">✕ Verwerfen</span><svg class="m-only" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
+    <button id="ve-save" class="primary" title="Als Version in Immich speichern (Strg+S)"><span class="lbl">Speichern</span></button>
+  </div>
   <div id="dev-tools" class="tools hidden">
     <span id="file-name" class="file-name"></span>
     <span id="rating" class="rating d-only"></span>
@@ -145,12 +150,41 @@
     <div id="v-stage" class="v-stage">
       <img id="v-img" class="v-img" alt="" draggable="false">
       <img id="v-peek" class="v-img hidden" alt="" draggable="false">
+      <video id="v-video" class="v-img hidden" playsinline preload="metadata" disablepictureinpicture></video>
+      <button id="v-live" class="v-live hidden" title="Live-Foto abspielen (Leertaste) – oder das Foto gedrückt halten" aria-label="Live-Foto abspielen"><span class="live-ring"></span>LIVE</button>
+      <div id="v-vbar" class="v-vbar hidden">
+        <button id="v-play" class="v-vbtn" aria-label="Abspielen/Pause"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
+        <input id="v-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+        <span id="v-time" class="v-time">0:00 / 0:00</span>
+        <button id="v-mute" class="v-vbtn" aria-label="Ton ein/aus"><svg class="i-snd" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" class="wave"/></svg><svg class="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/></svg></button>
+      </div>
       <button id="v-prev" class="v-nav prev" title="Vorheriges Foto (←)" aria-label="Vorheriges Foto"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button id="v-next" class="v-nav next" title="Nächstes Foto (→)" aria-label="Nächstes Foto"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <div id="v-badge" class="v-badge hidden"></div>
       <div id="v-info" class="photo-info hidden" aria-live="polite"></div>
       <div id="v-msg" class="stage-msg hidden"></div>
     </div>
+  </section>
+
+  <section id="vedit" class="view hidden">
+    <div class="ve-main">
+      <div id="ve-stage" class="ve-stage">
+        <div id="ve-frame" class="ve-frame"><video id="ve-video" playsinline preload="auto" disablepictureinpicture></video></div>
+        <div id="ve-msg" class="stage-msg hidden"></div>
+      </div>
+      <div class="ve-transport">
+        <button id="ve-play" class="v-vbtn" title="Abspielen/Pause (Leertaste)" aria-label="Abspielen/Pause"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
+        <span id="ve-time" class="v-time">0:00.0</span>
+        <div id="ve-track" class="ve-track" title="Ziehen: Anfang/Ende kürzen · Tippen: Stelle wählen (Tasten I/O setzen Start/Ende)">
+          <div id="ve-range" class="ve-range"></div>
+          <div id="ve-hs" class="ve-h start"></div><div id="ve-he" class="ve-h end"></div>
+          <div id="ve-head" class="ve-head"></div>
+        </div>
+        <span id="ve-len" class="v-time"></span>
+      </div>
+    </div>
+    <aside class="side right ve-side"><div id="ve-panel" class="ve-panel"></div></aside>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ve-filter" color-interpolation-filters="sRGB"><feColorMatrix id="ve-matrix" type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter></svg>
   </section>
 
   <section id="develop" class="view hidden">

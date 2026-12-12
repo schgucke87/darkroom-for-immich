@@ -71,6 +71,42 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Foto bekommt die ganze Fläche. Auf dem Handy klappt der Pfeil unten rechts im Bild die ganze
   Bearbeitungsleiste weg und wieder ein.
 
+## Videos und Live-Fotos
+
+- **In der Bibliothek** stehen Videos (Kachel mit ▶ und Länge) und Live-Fotos (Kachel mit „LIVE“)
+  zwischen den Fotos. Der Filter „Medientyp“ zeigt nur Fotos oder nur Videos. Der Bewegungsteil
+  eines Live-Fotos ist in Immich versteckt und erscheint nicht als eigene Kachel.
+- **Videos** laufen in der Ansicht direkt los, mit Leiste für Abspielen/Pause, Zeit und Ton (Ton
+  aus bleibt gemerkt). Tippen ins Bild oder `Leertaste` pausiert, Wischen blättert weiter. Das Video
+  wird über Darkroom von Immich gestreamt; Spulen geht sofort.
+- **Live-Fotos** zeigen das Standbild. „LIVE“ oben links spielt die Bewegung einmal ab; auf dem
+  Handy und Tablet spielt sie, solange man den Finger auf dem Foto hält. Bearbeiten öffnet bei einem
+  Live-Foto den normalen Foto-Editor (gespeichert wird das Standbild, ohne Bewegung).
+- **Fotofunktionen** wie Vergleichen, Einstellungen übertragen, Zusammenfügen oder Entrauschen
+  überspringen Videos in der Auswahl.
+
+### Videos bearbeiten
+
+„✎ Bearbeiten“ bei einem Video öffnet einen einfachen Video-Editor:
+
+- **Kürzen:** Griffe an der Zeitleiste ziehen oder Start/Ende eintippen, „Start hier“ und „Ende hier“
+  nehmen die aktuelle Stelle (`I` / `O`). Die Vorschau läuft in einer Schleife im geschnittenen
+  Bereich.
+- **Drehen und Spiegeln** in 90°-Schritten, **Zuschnitt** auf ein Seitenverhältnis (mittig: 16:9,
+  9:16, 1:1, 4:5, 5:4, 4:3, 3:4), **Tempo** 0,5× bis 2× (der Ton wird mitgezogen, ohne
+  Tonhöhenänderung), **Ton entfernen**.
+- **Farbe:** Belichtung, Kontrast, Sättigung, Temperatur. Die Vorschau zeigt genau die Rechnung, die
+  beim Speichern angewendet wird.
+- **Speichern** rechnet das Video mit ffmpeg auf dem Server neu (H.264, MP4) und lädt es als neue
+  Version hoch. Wie bei Fotos landet sie im Stapel über dem Original (abschaltbar), das Original
+  bleibt unverändert, Aufnahmedatum und Ort werden übernommen. Eine gespeicherte Version öffnet
+  wieder den Editor des Originals mit ihren Einstellungen; „Neue Version vom Original“ fängt neu an.
+- **Nur gekürzt** (ohne Drehen, Farbe usw.) geht ohne Neuberechnung in Sekunden, beginnt dann aber
+  am Schlüsselbild vor dem Startpunkt (oft bis zu 2 s früher). „Bildgenau schneiden“ rechnet neu.
+- Neu berechnete Videos sind SDR mit 8 Bit: HDR-Videos (z. B. vom iPhone) verlieren dabei ihren
+  HDR-Look. Das Neuberechnen dauert je nach Server etwa so lange wie das Video oder länger; der
+  Fortschritt steht unten, man kann währenddessen weiterarbeiten.
+
 ## Zeitachse und Rückblick
 
 - **Ansicht** (⚙ Einstellungen → Bibliothek):
@@ -431,6 +467,9 @@ zum Schließen des Browsers (höchstens 12 Stunden). „Abmelden“ steht oben r
 | `E` / `Enter` | Ansicht → Bearbeiten |
 | `Tab` | Editor: Seitenleisten aus-/einblenden |
 | `Esc` | Ansicht → Bibliothek |
+| `Leertaste` | Video abspielen / pausieren (Ansicht und Video-Editor) |
+| `I` / `O` | Video-Editor: Start / Ende an der aktuellen Stelle |
+| `←` / `→` | Video-Editor: ein Bild zurück / vor (mit `Umschalt` 5 s) |
 
 Regler: **Doppelklick** setzt zurück, auf den Zahlenwert klicken für eine exakte Eingabe.
 
@@ -493,6 +532,7 @@ Browser (WebGL2-Vorschau)  ⇄  FastAPI-Backend (Python)  ⇄  Immich-API
                                ├─ OpenCV: HDR/Panorama (merge.py), Upright
                                ├─ onnxruntime (CPU/CUDA): KI-Entrauschen (denoise.py)
                                ├─ onnxruntime: Tiefenschätzung für die Objektivunschärfe (depth.py)
+                               ├─ ffmpeg: Videos kürzen, drehen, zuschneiden, Farbe (video.py)
                                └─ exiftool: Metadaten übernehmen
 ```
 
@@ -517,7 +557,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht).
 
 ## Grenzen / Ideen für später

@@ -31,6 +31,7 @@ from . import lens as LZ
 from . import merge as MG
 from . import denoise as DN
 from . import depth as DP
+from . import video as VID
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -431,8 +432,23 @@ def _stacks_changed():
     _stacks_cache["t"] = 0.0
 
 
+def _duration(a: dict) -> float | None:
+    """Immich: "H:MM:SS.ffffff" (videos)"""
+    d = a.get("duration")
+    if a.get("type") != "VIDEO" or not d:
+        return None
+    try:
+        h, m, sec = str(d).split(":")
+        return round(int(h) * 3600 + int(m) * 60 + float(sec), 2)
+    except ValueError:
+        return None
+
+
 def _slim(a: dict) -> dict:
     return {
+        "video": a.get("type") == "VIDEO" or None,
+        "duration": _duration(a),
+        "live": a.get("livePhotoVideoId"),
         "id": a["id"],
         "name": a.get("originalFileName"),
         "mime": a.get("originalMimeType"),
@@ -459,6 +475,10 @@ def _filters(f: dict) -> tuple[dict, list]:
         post.append(lambda a: not _has_gps(a))
     elif gps == "yes":
         post.append(_has_gps)
+    if f.get("media") == "photo":
+        native["type"] = "IMAGE"
+    elif f.get("media") == "video":
+        native["type"] = "VIDEO"
     kind = f.get("kind")
     if kind == "raw":
         post.append(lambda a: E.is_raw_name(a.get("originalFileName") or ""))
@@ -542,7 +562,7 @@ async def search(body: dict = Body(...)):
     native, post = _filters(body.get("filters") or {})
     if (body.get("filters") or {}).get("edited"):
         await _edited_ids()
-    base = {"size": size, "type": "IMAGE", "withExif": True, **native}
+    base = {"size": size, "withExif": True, **native}  # photos and videos
     if body.get("albumId"):
         base["albumIds"] = [body["albumId"]]
     if body.get("favorites"):
@@ -609,7 +629,7 @@ async def memories(date: str = ""):
         day = d.strftime("%Y-%m-%d")
         native, post = _filters({"day": day})
         try:
-            res = await immich.search_metadata({"size": 200, "page": 1, "type": "IMAGE", "withExif": True, "order": "desc", **native})
+            res = await immich.search_metadata({"size": 200, "page": 1, "withExif": True, "order": "desc", **native})
         except ImmichError:
             return None
         items = []
@@ -1365,7 +1385,6 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
     recipe = E.merge_recipe(body.get("recipe"), ld.mode)
     fmt = body.get("format", "jpeg")
     quality = int(body.get("quality", 95))
-    stack_it = bool(body.get("stack", True))
     t0 = time.time()
 
     # unique per export: Immich de-duplicates by checksum, and an identical
@@ -1389,7 +1408,16 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
             await original_bytes(a)
         out, ext, mime, w, h = await run_in_threadpool(work)
     log.info("rendered %s %dx%d in %.1fs", asset_id, w, h, time.time() - t0)
+    res = await _save_version(asset_id, a, out, ext, mime, recipe, body)
+    if draft is None or read_draft(asset_id) == draft:
+        _draft_path(asset_id).unlink(missing_ok=True)
+    return {**res, "width": w, "height": h, "seconds": round(time.time() - t0, 1)}
 
+
+async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe: dict, body: dict) -> dict:
+    """Upload an edit (bytes or a file) as a version of asset_id: metadata from the
+    original, stack, version list. Photos and videos."""
+    stack_it = bool(body.get("stack", True))
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     prev = (await immich.get_metadata(asset_id, META_KEY)) or {}
     versions = await _live_versions(prev)
@@ -1400,7 +1428,7 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
     old = next((v for v in versions if v["editId"] == target), None) if mode == "replace" else None
     n = old["n"] if old and old.get("n") else max([v.get("n") or 1 for v in versions] + [0]) + 1
 
-    stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
+    stem = (a.get("originalFileName") or ("video" if a.get("type") == "VIDEO" else "photo")).rsplit(".", 1)[0]
     filename = f"{stem}_edit{'' if n == 1 else n}.{ext}"
     up = await immich.upload(
         out, filename, mime,
@@ -1473,13 +1501,8 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
         "metadata",
         immich.put_metadata(asset_id, META_KEY, {"recipe": recipe, "editId": new_id, "savedAt": now, "versions": versions}),
     )
-    if draft is None or read_draft(asset_id) == draft:
-        _draft_path(asset_id).unlink(missing_ok=True)
     _edited_cache["ids"].update({asset_id, new_id})  # "bearbeitet" filter, without a new scan
-    return {
-        "ok": True, "editId": new_id, "version": n, "versions": [{**v, "name": _vname(v)} for v in versions],
-        "width": w, "height": h, "seconds": round(time.time() - t0, 1), "warnings": warnings,
-    }
+    return {"ok": True, "editId": new_id, "version": n, "versions": [{**v, "name": _vname(v)} for v in versions], "warnings": warnings}
 
 
 # ------------------------------------------------------------------ download (export to files)
@@ -1949,6 +1972,123 @@ async def merge_start(body: dict = Body(...)):
         opts |= {"projection": o.get("projection") if o.get("projection") in ("spherical", "cylindrical", "perspective") else "spherical",
                  "autoCrop": bool(o.get("autoCrop", True))}
     return merges.start(kind, ids, opts)
+
+
+# ------------------------------------------------------------------ videos
+@app.get("/api/video/{asset_id}/play")
+async def video_play(asset_id: str, request: Request):
+    """Immich's playable version of a video (also the motion part of a live photo), with seeking."""
+    r = await immich.stream_video(asset_id, request.headers.get("range"))
+    if r.status_code >= 400:
+        await r.aclose()
+        raise HTTPException(r.status_code, "Video nicht verfügbar")
+    headers = {k: r.headers[k] for k in ("content-length", "content-range", "accept-ranges") if k in r.headers}
+    headers["Cache-Control"] = "private, max-age=3600"
+    return StreamingResponse(r.aiter_bytes(), status_code=r.status_code, headers=headers,
+                             media_type=r.headers.get("content-type", "video/mp4"), background=BackgroundTask(r.aclose))
+
+
+@app.get("/api/video/{asset_id}")
+async def video_info(asset_id: str):
+    """for the video editor: the video, its saved versions (a saved version opens its original)"""
+    a = await immich.asset(asset_id)
+    if a.get("type") != "VIDEO":
+        raise HTTPException(400, "Kein Video")
+    meta = await immich.get_metadata(asset_id, META_KEY) or {}
+    if meta.get("sourceId"):
+        try:
+            src = await immich.asset(meta["sourceId"])
+        except ImmichError:
+            src = None
+        if src and not src.get("isTrashed"):
+            return {"redirect": meta["sourceId"], "version": asset_id}
+        meta = {}
+    versions = await _live_versions(meta) if meta else []
+    cur = next((v for v in versions if v["editId"] == meta.get("editId")), versions[-1] if versions else None)
+    return {"asset": _slim(a), "versions": [{**v, "name": _vname(v)} for v in versions],
+            "editId": cur["editId"] if cur else None, "saved": cur.get("recipe") if cur else None,
+            "ffmpeg": VID.available(), "aspects": list(VID.ASPECTS), "speeds": list(VID.SPEEDS)}
+
+
+class VideoJobs:
+    """Video edits are rendered with ffmpeg in the background (one at a time)."""
+
+    def __init__(self):
+        self.jobs: dict[str, dict] = {}
+        self.lock = asyncio.Lock()
+
+    def public(self, j: dict) -> dict:
+        return {k: j.get(k) for k in ("id", "assetId", "state", "progress", "step", "error", "result")}
+
+    def start(self, asset_id: str, body: dict) -> dict:
+        for k in [k for k, j in self.jobs.items() if time.time() - j["t"] > 7200]:
+            del self.jobs[k]
+        jid = uuid.uuid4().hex[:12]
+        j = self.jobs[jid] = {"id": jid, "assetId": asset_id, "state": "queued", "progress": 0.0, "step": "Wartet…",
+                              "error": None, "result": None, "t": time.time()}
+        asyncio.create_task(self.run(j, asset_id, body))
+        return self.public(j)
+
+    async def run(self, j: dict, asset_id: str, body: dict):
+        async with self.lock:
+            j["state"] = "running"
+            tmp = Path(tempfile.mkdtemp(prefix="video-", dir=DATA))
+            try:
+                async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+                    a = await immich.asset(asset_id)
+                    if a.get("type") != "VIDEO":
+                        raise RuntimeError("Kein Video")
+                    j["step"] = "Original wird geladen…"
+                    src = _orig_path(a)
+                    if not src.exists():
+                        src.parent.mkdir(parents=True, exist_ok=True)
+                        part = src.with_suffix(".part")
+                        await immich.download_to(asset_id, part)
+                        part.replace(src)
+                    else:
+                        os.utime(src)
+                    info = await run_in_threadpool(VID.probe, src)
+                    recipe = VID.clean(body.get("recipe"), info["duration"])
+                    ext = VID.out_ext(a.get("originalFileName") or "video.mp4", recipe)
+                    out = tmp / f"out.{ext}"
+                    cmd = VID.command(src, out, recipe, info)
+                    j["step"] = "Wird berechnet…" if VID.needs_encode(recipe) else "Wird geschnitten…"
+                    secs = (recipe["end"] - recipe["start"]) / recipe["speed"]
+                    t0 = time.time()
+                    await run_in_threadpool(VID.run, cmd, secs, lambda f: j.update(progress=round(f * 0.9, 3)))
+                    log.info("video %s rendered in %.1fs (%s)", asset_id, time.time() - t0, " ".join(cmd[cmd.index("-i") + 2:])[:300])
+                    j.update(step="Wird in Immich gespeichert…", progress=0.92)
+                    mime = {"mov": "video/quicktime", "m4v": "video/x-m4v"}.get(ext, "video/mp4")
+                    res = await _save_version(asset_id, a, out, ext, mime, recipe, body)
+                    _trim_disk_cache()
+                    j.update(state="done", progress=1.0, step="Fertig", result={**res, "seconds": round(time.time() - t0, 1)})
+            except Exception as e:
+                log.exception("video edit %s failed", asset_id)
+                j.update(state="error", error=str(getattr(e, "detail", e))[:400])
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+
+video_jobs = VideoJobs()
+
+
+@app.post("/api/video/{asset_id}/export")
+async def video_export(asset_id: str, body: dict = Body(...)):
+    if not VID.available():
+        raise HTTPException(503, "ffmpeg ist nicht installiert")
+    try:
+        VID.clean(body.get("recipe"), 1e9)  # values only; the length is checked once the file is there
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(400, f"Ungültige Einstellungen: {e}") from None
+    return video_jobs.start(asset_id, body)
+
+
+@app.get("/api/video-job/{jid}")
+async def video_job(jid: str):
+    j = video_jobs.jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "nicht gefunden")
+    return video_jobs.public(j)
 
 
 @app.get("/api/denoise")

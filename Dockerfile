@@ -21,7 +21,7 @@ FROM python:3.13-slim
 ARG VARIANT
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libimage-exiftool-perl libgl1 libglib2.0-0 \
+ && apt-get install -y --no-install-recommends libimage-exiftool-perl libgl1 libglib2.0-0 ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

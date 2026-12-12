@@ -82,6 +82,21 @@ class Immich:
     async def download_original(self, asset_id: str) -> bytes:
         return await self._req("GET", f"/assets/{asset_id}/original")
 
+    async def download_to(self, asset_id: str, path) -> None:
+        """original file streamed to disk (videos can be large)"""
+        async with self.client.stream("GET", f"/assets/{asset_id}/original") as r:
+            if r.status_code >= 400:
+                await r.aread()
+                raise ImmichError(r.status_code, r.text[:300])
+            with open(path, "wb") as f:
+                async for chunk in r.aiter_bytes(1 << 20):
+                    f.write(chunk)
+
+    async def stream_video(self, asset_id: str, range_header: str | None):
+        headers = {"Range": range_header} if range_header else {}
+        req = self.client.build_request("GET", f"/assets/{asset_id}/video/playback", headers=headers)
+        return await self.client.send(req, stream=True)
+
     async def stream_thumbnail(self, asset_id: str, size: str):
         req = self.client.build_request("GET", f"/assets/{asset_id}/thumbnail", params={"size": size})
         return await self.client.send(req, stream=True)
@@ -101,7 +116,7 @@ class Immich:
 
     async def upload(
         self,
-        data: bytes,
+        data,  # bytes or a path (large files are sent from disk)
         filename: str,
         mime: str,
         file_created_at: str,
@@ -117,8 +132,10 @@ class Immich:
         }
         if metadata:
             form["metadata"] = json.dumps(metadata)
-        files = {"assetData": (filename, data, mime)}
-        return await self._req("POST", "/assets", data=form, files=files)
+        if isinstance(data, (bytes, bytearray)):
+            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, data, mime)})
+        with open(data, "rb") as f:
+            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, f, mime)})
 
     async def copy_asset(self, source_id: str, target_id: str):
         body = {

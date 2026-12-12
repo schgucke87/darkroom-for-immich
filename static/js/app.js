@@ -3,6 +3,7 @@ import { buildQuickProxy, loadImage } from './quickproxy.js';
 import { initTools } from './tools.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal } from './local.js';
+import { initVideoEditor } from './vedit.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
@@ -95,10 +96,13 @@ window.__darkroom = S; // for debugging / tests
 // ====================================================================== routing
 let tools = null;
 let local = null; // masks + spot removal (local.js)
+let vedit = null; // video editor (vedit.js)
 function route() {
   const m = location.hash.match(/^#\/edit\/([0-9a-f-]+)/i);
   const t = location.hash.match(/^#\/tools(?:\/([\w-]+))?/);
   const vw = location.hash.match(/^#\/view\/([0-9a-f-]+)/i);
+  const ve = location.hash.match(/^#\/video\/([0-9a-f-]+)/i);
+  if (ve) { if (S.view === 'vedit' && vedit.state.id && vedit.state.id !== ve[1]) S.fromViewer = null; showView('vedit'); vedit.open(ve[1]); return; } // another video typed in: back goes to its viewer
   const al = location.hash.match(/^#\/album\/([\w-]+)/);
   const dm = location.hash.match(/^#\/day\/(\d{4}-\d\d-\d\d)/);
   if (dm) {
@@ -125,6 +129,8 @@ window.addEventListener('hashchange', route);
 
 function showView(v) {
   if (S.view === 'develop' && v !== 'develop') leaveAsset();
+  if (S.view === 'vedit' && v !== 'vedit') vedit?.leave();
+  if (S.view === 'viewer' && v !== 'viewer') vMediaStop();
   S.view = v;
   document.body.dataset.view = v;
   $('#library').classList.toggle('hidden', v !== 'library');
@@ -132,13 +138,15 @@ function showView(v) {
   $('#tools').classList.toggle('hidden', v !== 'tools');
   $('#albums-view').classList.toggle('hidden', v !== 'albums');
   $('#viewer').classList.toggle('hidden', v !== 'viewer');
+  $('#vedit').classList.toggle('hidden', v !== 'vedit');
+  $('#ve-tools').classList.toggle('hidden', v !== 'vedit');
   $('#view-tools').classList.toggle('hidden', v !== 'viewer');
-  $('#m-back').title = v === 'develop' ? 'Zurück zur Ansicht' : 'Zur Bibliothek';
+  $('#m-back').title = v === 'develop' || v === 'vedit' ? 'Zurück zur Ansicht' : 'Zur Bibliothek';
   if (v === 'viewer') requestAnimationFrame(vLayout);
   if (v === 'library' && S.vid) revealCell(S.vid);
   if (v === 'albums') renderAlbumsView();
   $('#dev-tools').classList.toggle('hidden', v !== 'develop');
-  const nav = v === 'viewer' || v === 'library' ? (S.lib.albumId ? 'albums' : 'library') : v; // inside an album: the Alben tab
+  const nav = v === 'viewer' || v === 'library' ? (S.lib.albumId ? 'albums' : 'library') : v === 'vedit' ? 'develop' : v; // inside an album: the Alben tab
   $$('.mode-btn, .m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === nav));
   if (v === 'library' || v === 'albums') S.vFromLib = false;
   if (v === 'develop') requestAnimationFrame(() => { layout(); draw(); });
@@ -402,10 +410,25 @@ async function renderMemories() {
   box.append(head, row);
 }
 
+/** 75.4 -> "1:15" */
+function fmtDur(sec) {
+  if (sec == null || !isFinite(sec)) return '';
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`;
+}
+const isVideoId = (id) => !!S.lib.items.find((a) => a.id === id)?.video;
+/** photo-only actions (HDR, sync, export …): leave the videos out */
+function photoIds(ids, what) {
+  const out = ids.filter((id) => !isVideoId(id));
+  if (out.length < ids.length) toast(`${ids.length - out.length} ${ids.length - out.length === 1 ? 'Video' : 'Videos'} übersprungen – ${what} geht nur mit Fotos.`, { ms: 3500 });
+  return out;
+}
 function cell(a) {
   const c = h('div', { class: 'cell' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : ''), title: a.name, 'data-id': a.id },
     h('span', { class: 'pick', 'aria-hidden': 'true' }),
     h('img', { src: thumbSrc(a.id, 'thumb'), loading: 'lazy', alt: '' }),
+    a.video ? h('span', { class: 'media-badge', title: 'Video' }, h('span', { class: 'play-ico' }), fmtDur(a.duration)) : a.live ? h('span', { class: 'media-badge live', title: 'Live-Foto' }, 'LIVE') : null,
     h('div', { class: 'tags' }, a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
       a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎ Entwurf') : null,
       gpsTag(a.gps)),
@@ -417,7 +440,8 @@ function cell(a) {
   c.addEventListener('click', (e) => {
     if (gridTouch.longPressed) { gridTouch.longPressed = false; e.preventDefault(); return; } // the long press already picked it
     if (S.selecting || e.ctrlKey || e.metaKey || e.shiftKey) { pickCell(a.id, e.shiftKey); return; }
-    if (settings.openIn === 'editor') { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${a.id}`; }
+    if (settings.openIn === 'editor' && a.video) location.hash = `#/video/${a.id}`;
+    else if (settings.openIn === 'editor') { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${a.id}`; }
     else { S.vFromLib = true; location.hash = `#/view/${a.id}`; }
   });
   // long press (touch) or right click starts selecting, like Lightroom mobile. Touch uses our own timer:
@@ -633,14 +657,14 @@ async function setLocation(lat, lon, btn) {
 
 // ---------------------------------------------------------------- library: filters
 const FILTER_LABELS = {
-  gps: { yes: 'mit Standort', no: 'ohne Standort' }, kind: { raw: 'RAW', other: 'kein RAW' },
+  gps: { yes: 'mit Standort', no: 'ohne Standort' }, kind: { raw: 'RAW', other: 'kein RAW' }, media: { photo: 'nur Fotos', video: 'nur Videos' },
   edited: { yes: 'bearbeitet', no: 'unbearbeitet' },
   flag: { pick: '♥ Favoriten', rejected: '✕ abgelehnt', notrejected: 'ohne abgelehnte' },
 };
 function activeFilters() { return Object.values(S.lib.filters).filter((v) => v !== '' && v != null && v !== false).length; }
 function filterSummary() {
   const f = S.lib.filters, out = [];
-  for (const k of ['gps', 'kind', 'edited', 'flag']) if (f[k]) out.push(FILTER_LABELS[k][f[k]]);
+  for (const k of ['media', 'gps', 'kind', 'edited', 'flag']) if (f[k]) out.push(FILTER_LABELS[k][f[k]]);
   if (f.rating) out.push(f.rating === '5' ? '★★★★★' : `ab ${'★'.repeat(+f.rating)}`);
   if (f.unrated) out.push('unbewertet');
   for (const k of ['make', 'model', 'lensModel', 'country']) if (f[k]) out.push(f[k]);
@@ -721,6 +745,7 @@ function renderFilterPanel() {
   const reset = h('button', { class: 'small', disabled: !activeFilters() }, 'Alle Filter zurücksetzen');
   reset.addEventListener('click', () => { setFilters({}); renderFilterPanel(); });
   panel.append(
+    sel('media', 'Medientyp', [['', 'Fotos und Videos'], ['photo', 'Nur Fotos'], ['video', 'Nur Videos']]),
     sel('gps', 'Standort', [['', 'Alle'], ['no', 'Ohne Standort'], ['yes', 'Mit Standort']]),
     sel('kind', 'Dateityp', [['', 'Alle'], ['raw', 'Nur RAW'], ['other', 'Kein RAW (JPEG, HEIC …)']]),
     sel('edited', 'Darkroom', [['', 'Alle'], ['yes', 'Mit Darkroom bearbeitet'], ['no', 'Noch nicht bearbeitet']]),
@@ -895,12 +920,12 @@ $('#btn-drafts-save').addEventListener('click', () => {
   if (n > 1 && !confirm(`${n} Fotos mit ungespeicherten Änderungen jetzt in Immich speichern?`)) return;
   jobs.add('all');
 });
-$('#sel-sync').addEventListener('click', () => openSync([...S.sel]));
-$('#sel-compare').addEventListener('click', () => { if (S.sel.size >= 2) compareView([...S.sel]); });
+$('#sel-sync').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Übertragen'); if (ids.length) openSync(ids); });
+$('#sel-compare').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Vergleichen'); if (ids.length >= 2) compareView(ids); });
 $('#sel-kw').addEventListener('click', () => { if (S.sel.size) keywordsDialog([...S.sel]); });
-$('#sel-export').addEventListener('click', () => { if (S.sel.size) exportDialog([...S.sel]); });
-$('#sel-merge').addEventListener('click', () => { if (S.sel.size >= 2) mergeDialog([...S.sel]); });
-$('#sel-denoise').addEventListener('click', () => { if (S.sel.size) denoiseDialog([...S.sel]); });
+$('#sel-export').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Exportieren'); if (ids.length) exportDialog(ids); });
+$('#sel-merge').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Zusammenfügen'); if (ids.length >= 2) mergeDialog(ids); });
+$('#sel-denoise').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Entrauschen'); if (ids.length) denoiseDialog(ids); });
 initManage({
   api, h, $, modal, toast, setFlags, items: () => S.lib.items, saveDraft: () => saveDraftNow(), reload: () => loadGrid(true),
   openEdit: (id) => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${id}`; },
@@ -1056,6 +1081,7 @@ async function openAsset(id) {
     }
     const ready = takePrefetched(id);
     let info = (ready && await ready.info) || await api(`/api/asset/${id}`);
+    if (info.asset?.video) { location.replace(`#/video/${id}`); return; }
     if (info.redirect) {
       toast('Das ist eine gespeicherte Bearbeitung – das Original wird mit dieser Version geöffnet.');
       S.pendingVersion = info.version;
@@ -1279,6 +1305,7 @@ function openViewer(id) {
   if (!same) {
     S.vAsset = it ? { ...it } : null;
     S.vInfo = null;
+    vMediaStop();
     vReset();
     vImg.dataset.full = '';
     if (vImg.dataset.id !== id) {
@@ -1288,11 +1315,11 @@ function openViewer(id) {
     }
     $('#v-msg').classList.add('hidden');
   }
-  renderViewerBar(); renderViewerInfo();
+  renderViewerBar(); renderViewerInfo(); vMedia();
   api(`/api/exif/${id}`).then((r) => {
     if (S.vid !== id) return;
     S.vInfo = r; S.vAsset = { ...(S.vAsset || {}), ...r.asset };
-    renderViewerBar(); renderViewerInfo();
+    renderViewerBar(); renderViewerInfo(); vMedia();
   }).catch(() => {});
   // neighbours: previews ready for swiping
   for (const d of [1, -1]) {
@@ -1303,7 +1330,7 @@ function openViewer(id) {
   // looked at for a moment: get it ready for editing in the background
   clearTimeout(S.vPre);
   S.vPre = setTimeout(() => {
-    if (S.vid !== id || S.view !== 'viewer' || settings.prefetch === 'off') return;
+    if (S.vid !== id || S.view !== 'viewer' || settings.prefetch === 'off' || S.vAsset?.video) return;
     const q = settings.source === 'immich' ? 'full=1' : `size=${previewSize()}`;
     authFetch(`/api/prefetch/${id}?${q}`, { method: 'POST' }).catch(() => {});
   }, 1500);
@@ -1354,6 +1381,7 @@ function renderViewerInfo() {
 }
 function editFromViewer() {
   if (!S.vid) return;
+  if (S.vAsset?.video) { vMediaStop(); S.fromViewer = S.vid; location.hash = `#/video/${S.vid}`; return; }
   S.navDir = 1; S.openedVia = null; S.fromViewer = S.vid;
   location.hash = `#/edit/${S.vid}`;
 }
@@ -1386,8 +1414,82 @@ function vLayout() {
   const f = Math.min(sw / V.nat[0], sh / V.nat[1]);
   V.base = [V.nat[0] * f, V.nat[1] * f];
   vImg.style.width = `${V.base[0]}px`; vImg.style.height = `${V.base[1]}px`;
+  vVid.style.width = `${V.base[0]}px`; vVid.style.height = `${V.base[1]}px`;
   vApply();
 }
+
+// --- videos and live photos in the viewer
+const vVid = $('#v-video');
+const vIsVideo = () => !!S.vAsset?.video;
+function vMedia() {
+  const a = S.vAsset, id = S.vid;
+  $('#v-live').classList.toggle('hidden', !(a && !a.video && a.live));
+  $('#v-vbar').classList.toggle('hidden', !a?.video);
+  vStage.classList.toggle('is-video', !!a?.video);
+  if (!a?.video || vVid.dataset.id === id) return;
+  vVid.dataset.id = id; vVid.dataset.kind = 'video';
+  vVid.loop = false;
+  vVid.muted = !!settings.videoMuted;
+  vVid.poster = peekSrc(id);
+  vVid.src = `/api/video/${id}/play`;
+  vVid.classList.remove('hidden');
+  vVid.play().catch(() => { vVid.muted = true; vUpdateBar(); vVid.play().catch(() => {}); }); // autoplay with sound may be blocked
+  vUpdateBar();
+}
+function vMediaStop() {
+  if (!vVid.dataset.id) return;
+  vVid.pause();
+  vVid.removeAttribute('src'); vVid.load();
+  vVid.dataset.id = ''; vVid.dataset.kind = '';
+  vVid.classList.add('hidden');
+  vStage.classList.remove('live-playing');
+}
+/** live photo: play the motion part over the still (tap on LIVE, or hold the photo) */
+function vLivePlay(hold) {
+  const a = S.vAsset;
+  if (!a?.live || a.video) return;
+  if (V.z > 1.01) { V.z = 1; V.x = 0; V.y = 0; vApply(true); }
+  vVid.dataset.id = S.vid; vVid.dataset.kind = 'live';
+  vVid.loop = !!hold;
+  vVid.muted = !!settings.videoMuted;
+  vVid.removeAttribute('poster');
+  if (!vVid.src.endsWith(`/api/video/${a.live}/play`)) vVid.src = `/api/video/${a.live}/play`;
+  vVid.currentTime = 0;
+  vVid.classList.remove('hidden');
+  vStage.classList.add('live-playing');
+  vVid.play().catch(() => { vVid.muted = true; vVid.play().catch(() => vLiveStop()); });
+}
+function vLiveStop() {
+  if (vVid.dataset.kind !== 'live') return;
+  vVid.pause();
+  vVid.classList.add('hidden');
+  vVid.dataset.kind = ''; vVid.dataset.id = '';
+  vStage.classList.remove('live-playing');
+}
+vVid.addEventListener('ended', () => { if (vVid.dataset.kind === 'live') vLiveStop(); });
+$('#v-live').addEventListener('click', () => (vVid.dataset.kind === 'live' ? vLiveStop() : vLivePlay(false)));
+function vTogglePlay() {
+  if (!vIsVideo()) return;
+  if (vVid.paused || vVid.ended) vVid.play().catch(() => {}); else vVid.pause();
+}
+function vUpdateBar() {
+  const d = vVid.duration || S.vAsset?.duration || 0, t = vVid.currentTime || 0;
+  $('#v-play').classList.toggle('playing', !vVid.paused && !vVid.ended);
+  $('#v-play').title = vVid.paused ? 'Abspielen (Leertaste)' : 'Pause (Leertaste)';
+  $('#v-time').textContent = `${fmtDur(t)} / ${fmtDur(d)}`;
+  if (!S.vSeeking) $('#v-seek').value = d ? String(Math.round((t / d) * 1000)) : '0';
+  $('#v-mute').classList.toggle('muted', vVid.muted);
+  $('#v-mute').title = vVid.muted ? 'Ton ein' : 'Ton aus';
+}
+['timeupdate', 'play', 'pause', 'ended', 'loadedmetadata', 'volumechange'].forEach((ev) => vVid.addEventListener(ev, () => { if (vVid.dataset.kind === 'video') vUpdateBar(); }));
+$('#v-play').addEventListener('click', vTogglePlay);
+$('#v-mute').addEventListener('click', () => { vVid.muted = !vVid.muted; settings.videoMuted = vVid.muted; storeSettings(); vUpdateBar(); });
+$('#v-seek').addEventListener('input', () => {
+  S.vSeeking = true;
+  const d = vVid.duration || 0;
+  if (d) vVid.currentTime = (+$('#v-seek').value / 1000) * d;
+});
+$('#v-seek').addEventListener('change', () => { S.vSeeking = false; });
 function vMaxZ() {
   const W = S.vAsset?.w || V.nat[0];
   return Math.max(4, (W / (window.devicePixelRatio || 1)) / (V.base[0] || 1) * 2);
@@ -1401,6 +1503,7 @@ function vApply(anim) {
   vClamp();
   vImg.style.transition = anim ? 'transform .22s ease-out' : 'none';
   vImg.style.transform = `translate(-50%,-50%) translate(${V.x}px,${V.y}px) scale(${V.z})`;
+  vVid.style.transition = vImg.style.transition; vVid.style.transform = vImg.style.transform; // a live photo's motion lies over the still
   vStage.classList.toggle('zoomed', V.z > 1.01);
   // sharper than the preview is needed: load the full size once
   if (V.z > 1.01 && !vImg.dataset.full && S.vid && V.base[0] * V.z * (window.devicePixelRatio || 1) > V.nat[0] * 1.15) {
@@ -1427,11 +1530,13 @@ function vToggleZoom(cx, cy) {
   const one = Math.max(2, W / (window.devicePixelRatio || 1) / (V.base[0] || 1));
   vZoomAt(Math.min(one, vMaxZ()), cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2, true);
 }
-vStage.addEventListener('wheel', (e) => { e.preventDefault(); vZoomAt(V.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
-vStage.addEventListener('dblclick', (e) => { if (e.target.closest('button')) return; if (performance.now() - (V.touchT || 0) > 800) vToggleZoom(e.clientX, e.clientY); });
+vStage.addEventListener('wheel', (e) => { e.preventDefault(); if (vIsVideo()) return; vZoomAt(V.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+vStage.addEventListener('dblclick', (e) => { if (e.target.closest('button, input') || vIsVideo()) return; if (performance.now() - (V.touchT || 0) > 800) vToggleZoom(e.clientX, e.clientY); });
 vStage.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button, a') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (e.target.closest('button, a, input, .v-vbar') || (e.pointerType === 'mouse' && e.button !== 0)) return;
   if (e.pointerType !== 'mouse') V.touchT = performance.now();
+  clearTimeout(V.holdT);
+  if (S.vAsset?.live && !vIsVideo() && V.ptrs.size === 0) V.holdT = setTimeout(() => { if (V.g && !V.g.moved && V.ptrs.size === 1) { V.held = true; vLivePlay(true); } }, 350);
   V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { vStage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   if (V.ptrs.size === 2) {
@@ -1443,13 +1548,14 @@ vStage.addEventListener('pointermove', (e) => {
   if (!V.ptrs.has(e.pointerId) || !V.g) return;
   V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (V.g.type === 'pinch' && V.ptrs.size >= 2) {
+    if (vIsVideo()) return;
     const [a, b] = [...V.ptrs.values()];
     vZoomAt(V.g.z0 * Math.hypot(a.x - b.x, a.y - b.y) / V.g.d0, (a.x + b.x) / 2, (a.y + b.y) / 2);
     return;
   }
   if (V.g.type !== 'one') return;
   const dx = e.clientX - V.g.x, dy = e.clientY - V.g.y;
-  if (!V.g.moved && Math.hypot(dx, dy) > 6) V.g.moved = true;
+  if (!V.g.moved && Math.hypot(dx, dy) > 6) { V.g.moved = true; clearTimeout(V.holdT); }
   if (!V.g.moved) return;
   if (V.z > 1.01) { V.x = V.g.vx + dx; V.y = V.g.vy + dy; vApply(); return; }
   if (e.pointerType !== 'mouse' || Math.abs(dx) > Math.abs(dy)) vSwipeMove(dx);
@@ -1461,8 +1567,11 @@ function vPointerEnd(e) {
   if (V.ptrs.size === 1 && g?.type === 'pinch') { const [p] = [...V.ptrs.values()]; V.g = { type: 'one', x: p.x, y: p.y, vx: V.x, vy: V.y, moved: true, t: performance.now() }; return; }
   if (V.ptrs.size) return;
   V.g = null;
+  clearTimeout(V.holdT);
+  if (V.held) { V.held = false; vLiveStop(); return; } // live photo was held
   if (!g || g.type !== 'one') return;
   const dx = e.clientX - g.x;
+  if (!g.moved && vIsVideo() && e.type === 'pointerup') { vTogglePlay(); return; } // tap: play / pause
   if (g.moved && V.z <= 1.01) {
     const fast = Math.abs(dx) / Math.max(1, performance.now() - g.t) > 0.5 && Math.abs(dx) > 30;
     if ((Math.abs(dx) > vStage.clientWidth * 0.22 || fast) && vNeighbourItem(dx < 0 ? 1 : -1)) vSwipeCommit(dx < 0 ? 1 : -1);
@@ -1484,6 +1593,7 @@ function vSwipeMove(dx) {
   const n = vNeighbourItem(dir);
   if (!n) dx *= 0.3;
   vShift(vImg, dx);
+  if (vVid.dataset.id) vShift(vVid, dx);
   if (n) {
     if (vPeek.dataset.id !== n.id) { vPeek.src = peekSrc(n.id); vPeek.dataset.id = n.id; }
     const f = (im) => { const sw = vStage.clientWidth, sh = vStage.clientHeight, w = im.naturalWidth || 1, hh = im.naturalHeight || 1, k = Math.min(sw / w, sh / hh); vPeek.style.width = `${w * k}px`; vPeek.style.height = `${hh * k}px`; };
@@ -1494,6 +1604,7 @@ function vSwipeMove(dx) {
 }
 function vSwipeCancel() {
   vShift(vImg, 0, 200);
+  if (vVid.dataset.id) vShift(vVid, 0, 200);
   if (!vPeek.classList.contains('hidden')) {
     const dir = parseFloat(vPeek.style.transform.split('translate(')[2]) > 0 ? 1 : -1;
     vShift(vPeek, dir * (vStage.clientWidth + SWIPE_GAP), 200);
@@ -1503,6 +1614,7 @@ function vSwipeCancel() {
 function vSwipeCommit(dir) {
   const w = vStage.clientWidth + SWIPE_GAP;
   vShift(vImg, -dir * w, 220);
+  if (vVid.dataset.id) vShift(vVid, -dir * w, 220);
   vShift(vPeek, 0, 220);
   setTimeout(() => {
     // the neighbour's preview becomes the photo; no flash
@@ -1512,6 +1624,7 @@ function vSwipeCommit(dir) {
     V.nat = [vPeek.naturalWidth || V.nat[0], vPeek.naturalHeight || V.nat[1]];
     vImg.src = vPeek.src;
     vPeek.classList.add('hidden');
+    vMediaStop(); vShift(vVid, 0);
     V.z = 1; V.x = 0; V.y = 0;
     vLayout();
     vGo(dir);
@@ -2091,12 +2204,12 @@ stage.addEventListener('dblclick', (e) => {
 });
 stage.addEventListener('contextmenu', (e) => { if (S.lastTouch && performance.now() - S.lastTouch < 1500) e.preventDefault(); });
 function neighbourItem(dir) {
-  const items = S.lib.items;
+  const items = S.lib.items.filter((a) => !a.video);
   const i = items.findIndex((a) => a.id === S.id || a.id === S.openedVia);
   return i >= 0 ? items[i + dir] || null : null;
 }
 function neighbour(dir) {
-  const items = S.lib.items;
+  const items = S.lib.items.filter((a) => !a.video);
   const i = items.findIndex((a) => a.id === S.id || a.id === S.openedVia);
   const j = i + dir;
   if (i >= 0 && j >= 0 && j < items.length) { S.navDir = dir; S.openedVia = null; location.hash = `#/edit/${items[j].id}`; }
@@ -3548,14 +3661,16 @@ document.addEventListener('keydown', (e) => {
   if (S.view === 'viewer' && !typing && !mod && !e.altKey && $('#modal').classList.contains('hidden')) {
     if (S.vAsset && flagKey(e, [S.vid], S.vAsset)) { e.preventDefault(); return; }
     const k = e.key;
+    if (k === ' ' && (vIsVideo() || S.vAsset?.live)) { e.preventDefault(); if (vIsVideo()) vTogglePlay(); else vLivePlay(false); return; }
     if (k === 'ArrowRight' || k === 'ArrowLeft') { e.preventDefault(); vGo(k === 'ArrowRight' ? 1 : -1); }
     else if (k === 'e' || k === 'E' || k === 'Enter') { e.preventDefault(); editFromViewer(); }
     else if (k === 'I') showExif(S.vid);
     else if (k === 'i') togglePhotoInfo();
-    else if (k === 'z' || k === 'Z') vToggleZoom();
+    else if ((k === 'z' || k === 'Z') && !vIsVideo()) vToggleZoom();
     else if (k === 'Escape' || k === 'g' || k === 'G') backToLibrary();
     return;
   }
+  if (S.view === 'vedit' && !typing && $('#modal').classList.contains('hidden')) { if (vedit.key(e)) return; }
   if (S.view !== 'develop' || typing) return;
   if (e.key === 'Tab' && !mod && !e.altKey) { e.preventDefault(); togglePanels(); return; }
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); gotoHistory(S.hIndex + (e.shiftKey ? 1 : -1)); return; }
@@ -3612,6 +3727,12 @@ $$('#m-bar [data-cat]').forEach((b) => b.addEventListener('click', () => setCat(
 $('#m-bar [data-act=auto]').addEventListener('click', () => { if (S.recipe) toast(autoTone() === 'undone' ? 'Automatik zurückgenommen.' : 'Automatische Tonwerte angewendet.', { ms: 1500 }); });
 $('#m-back').addEventListener('click', () => {
   if (S.view === 'viewer') { backToLibrary(); return; }
+  if (S.view === 'vedit') {
+    const id = vedit.state.id;
+    if (vedit.dirty() && !confirm('Ungespeicherte Änderungen am Video verwerfen?')) return;
+    if (S.fromViewer && S.fromViewer === id) history.back(); else location.hash = `#/view/${id}`;
+    return;
+  }
   if (S.view !== 'develop') { location.hash = libHash(); return; }
   // editor -> viewer: show the saved result if there is one
   const v = targetVersion();
@@ -3704,6 +3825,7 @@ function init() {
   applyMobile();
   mobileQuery.addEventListener('change', applyMobile);
   tools = initTools({ $, h, api, toast, modal });
+  vedit = initVideoEditor({ $, h, api, toast, fmtDur, onSaved: () => { S.lib.stale = true; } });
   // keep crop valid when the angle slider moves
   const angleCtl = controlsByPath['geometry.angle'];
   const origRefresh = angleCtl.refresh;
