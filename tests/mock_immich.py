@@ -135,7 +135,8 @@ def smart(): return JSONResponse({"message": "Smart search is not enabled"}, sta
 @app.post("/api/search/metadata")
 async def search(req: Request):
     b = await req.json()
-    items = [a for a in ASSETS.values() if not a["isTrashed"] and a["visibility"] != "hidden"]
+    # like Immich: hidden assets (live photo motion parts) come back unless a visibility is asked for
+    items = [a for a in ASSETS.values() if not a["isTrashed"] and (not b.get("visibility") or a["visibility"] == b["visibility"])]
     if b.get("type"): items = [a for a in items if a["type"] == b["type"]]
     if b.get("originalFileName"): items = [a for a in items if b["originalFileName"].lower() in a["originalFileName"].lower()]
     if b.get("albumIds"): items = [a for a in items if set(b["albumIds"]) & {al["id"] for al in ALBUMS.values() if a["id"] in al["assets"]}]

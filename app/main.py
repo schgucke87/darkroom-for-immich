@@ -465,6 +465,13 @@ def _slim(a: dict) -> dict:
     }
 
 
+def _not_shown(a: dict) -> bool:
+    """The motion part of a live photo (hidden in Immich, played with its still)
+    and anything in the locked folder: Immich's search returns them once videos
+    are included, its timeline does not show them."""
+    return a.get("visibility") in ("hidden", "locked") or a.get("isVisible") is False
+
+
 def _filters(f: dict) -> tuple[dict, list]:
     """Library filters -> Immich search fields + checks done here (Immich has
     no field for them)."""
@@ -586,6 +593,8 @@ async def search(body: dict = Body(...)):
             res = await immich.search_metadata({**b, "order": "desc"})
         assets = res["assets"]
         for a in assets["items"]:
+            if _not_shown(a):
+                continue
             primary, count = smap.get(a["id"], (None, 0))
             if primary and primary != a["id"]:
                 continue  # shown as part of its stack (like the Immich timeline)
@@ -634,6 +643,8 @@ async def memories(date: str = ""):
             return None
         items = []
         for a in res["assets"]["items"]:
+            if _not_shown(a):
+                continue
             primary, count = smap.get(a["id"], (None, 0))
             if primary and primary != a["id"]:
                 continue
