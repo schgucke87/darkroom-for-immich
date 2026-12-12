@@ -39,6 +39,8 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Ergebnis als „…-Enhanced-NR.dng“ wie in Lightroom
 - **Objektivunschärfe (Bokeh):** Hintergrund (und Vordergrund) nachträglich unscharf wie mit
   offener Blende – Tiefe per KI aus dem Foto geschätzt, Fokuspunkt per Klick, live in der Vorschau
+- **KI-Retusche:** störende Objekte wegmalen (*Reparieren → Entfernen (KI)*, LaMa) und KI-Masken
+  **Himmel** und **Motiv** für lokale Anpassungen
 - **Zuschneiden & Ausrichten:** freies und festes Seitenverhältnis, Gerade-Ausrichten mit automatischer Begrenzung, 90°-Drehen, Spiegeln
 - Vorher/Nachher, Verlauf mit Rückgängig/Wiederholen, Vorgaben (eigene speichern), Einstellungen kopieren/einfügen, Histogramm mit Clipping-Anzeige
 - Automatische Entwürfe: Ungespeicherte Änderungen bleiben pro Foto erhalten, auch nach einem
@@ -225,6 +227,28 @@ gefundene Tiefenkarte kurz eingeblendet. Schlägt sie fehl, gibt es „↻ Erneu
 
 Das scharfe Motiv „blutet“ nicht in den unscharfen Hintergrund. An sehr feinen Kanten (Haare)
 kann die geschätzte Tiefe ungenau sein – dann hilft ein größerer Fokusbereich.
+
+## KI-Retusche: Entfernen, Himmel, Motiv
+
+**Entfernen:** *Reparieren* öffnen (Q), oben rechts *Entfernen (KI)* wählen und über das störende
+Objekt malen – Person, Mülleimer, Stromleitung. Beim Loslassen füllt ein neuronales Netz
+(**LaMa**, Apache-2.0, auf dem Prozessor, ca. 2–5 s) die Stelle passend zur Umgebung; unten am
+Foto steht so lange „Wird entfernt…“. Am besten das Objekt ganz und etwas großzügiger bedecken
+(auch den Schatten). Jede Entfernung baut auf den vorigen auf, „Letzte zurücknehmen“, „Alle“ und
+Rückgängig (Strg+Z) nehmen sie zurück. Vorher/Nachher zeigt das Foto ohne Entfernungen.
+Gerechnet wird auf dem Original (RAW: auf den Rohdaten), das Ergebnis jeder Entfernung bleibt auf
+dem Server im Cache – Speichern und Export rechnen das Netz nicht neu. Bei sehr großen Flächen
+(mehr als etwa ein Viertel des Bildes) wird die Füllung weicher; dann lieber in mehreren Zügen
+entfernen. Entfernungen gehören zum Foto: Vorgaben, „Einstellungen kopieren“ und
+Synchronisieren übertragen sie nicht.
+
+**KI-Masken:** unter *Masken* „+ Himmel“ und „+ Motiv“. Der Himmel wird aus der Tiefenkarte (die
+auch die Objektivunschärfe nutzt: der Himmel liegt „unendlich weit“) und den Farben erkannt, mit
+Kanten, die Ästen und Bergrücken folgen; das Motiv (das Hauptobjekt im Bild) mit **ISNet**
+(Apache-2.0). Beides dauert beim ersten Mal 1–4 s und wird dann pro Foto gespeichert. Die Masken
+lassen sich wie alle anderen umkehren („alles außer dem Himmel“), mit dem Pinsel ergänzen und auf
+einen Helligkeitsbereich begrenzen. Beim Synchronisieren auf andere Fotos wird der Himmel dort
+jeweils neu erkannt.
 
 ## Schnelles Laden
 
@@ -532,6 +556,7 @@ Browser (WebGL2-Vorschau)  ⇄  FastAPI-Backend (Python)  ⇄  Immich-API
                                ├─ OpenCV: HDR/Panorama (merge.py), Upright
                                ├─ onnxruntime (CPU/CUDA): KI-Entrauschen (denoise.py)
                                ├─ onnxruntime: Tiefenschätzung für die Objektivunschärfe (depth.py)
+                               ├─ onnxruntime: Entfernen (LaMa), Himmel- und Motivmaske (retouch.py)
                                ├─ ffmpeg: Videos kürzen, drehen, zuschneiden, Farbe (video.py)
                                └─ exiftool: Metadaten übernehmen
 ```
@@ -558,10 +583,13 @@ Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
 GPU-Fehler – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
-N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht).
+N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
+`tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
+(`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`
+(Himmel über Bergen, ein einzelner Baum auf der Wiese bei etwa 76 % / 54 %).
 
 ## Grenzen / Ideen für später
 
-- Keine KI-Masken (Motiv, Himmel, Personen) – nur Verlauf, Radial, Pinsel und Luminanzbereich
+- KI-Masken nur für Himmel und Motiv (keine Personen, Hintergrund, Objektauswahl per Klick)
 - Keine Kameraprofile/Kalibrierung und kein Softproof
 - Export nur in sRGB

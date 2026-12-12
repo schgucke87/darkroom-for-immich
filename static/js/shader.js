@@ -41,6 +41,7 @@ uniform float uGrainAmt, uGrainCell, uAspect;
 uniform int uClip;       // 1 highlights, 2 shadows
 // local adjustments: masks (rows 0-7) and spots (rows 8-39) in a data texture
 uniform sampler2D uPar, uBr0, uBr1;
+uniform sampler2D uAi;   // AI masks in source orientation: r sky, g subject
 uniform int uMaskN, uSpotN, uMkShow;
 uniform vec2 uSrcAsp;    // (W, H) / long edge
 uniform float uTemp, uTint;
@@ -115,12 +116,17 @@ vec3 wbM(float temp, float tint){
 }
 vec4 par(int row, int col){ return texelFetch(uPar, ivec2(col, row), 0); }
 // weight of mask i (see engine.mask_weight)
-float maskW(int i, vec2 P, vec2 uv, float lum){
-  vec4 inf = par(i, 0);           // type (1 linear, 2 radial, 0 brush), invert, has strokes, -
+// (AI masks belong to the photo: sampled at the lens-mapped source position sg)
+float maskW(int i, vec2 P, vec2 uv, vec2 sg, float lum){
+  vec4 inf = par(i, 0);           // type (1 linear, 2 radial, 3 sky, 4 subject, 0 brush), invert, has strokes, -
   vec4 g = par(i, 1);
   vec4 g2 = par(i, 2);            // radial cos, sin, feather; range on
   float w = 0.0;
-  if (inf.x == 1.0) {
+  if (inf.x == 3.0) {
+    w = texture(uAi, sg).r;
+  } else if (inf.x == 4.0) {
+    w = texture(uAi, sg).g;
+  } else if (inf.x == 1.0) {
     vec2 d = g.zw - g.xy;
     float t = dot(P - g.xy, d) / max(dot(d, d), 1e-9);
     w = 1.0 - smoothstep(0.0, 1.0, t);
@@ -263,7 +269,7 @@ void main(){
   for (int i = 0; i < 8; i++) {
     if (i >= uMaskN) break;
     if (par(i, 0).w == 0.0) continue; // off or without adjustments
-    float w = maskW(i, P, uv, lum);
+    float w = maskW(i, P, uv, ug, lum);
     vec4 a1 = par(i, 4), a2 = par(i, 5), a3 = par(i, 6);
     ev += w * a1.x; con += w * a1.y; hl += w * a1.z; sh += w * a1.w;
     whi += w * a2.x; blk += w * a2.y; clar += w * a2.z; dhz += w * a2.w;
@@ -338,7 +344,7 @@ void main(){
     y += (n - 0.5)*uGrainAmt*0.25*wgt;
   }
   y = clamp(y, 0.0, 1.0);
-  if (uMkShow >= 0) y = mix(y, vec3(1.0, 0.12, 0.12), 0.55 * maskW(uMkShow, P, uv, lum));
+  if (uMkShow >= 0) y = mix(y, vec3(1.0, 0.12, 0.12), 0.55 * maskW(uMkShow, P, uv, ug, lum));
   if (uDepthShow == 1) {
     float dv = texture(uDepth, ug).r;
     float c = uLbP.z * clamp((abs(dv - uLbP.x) - uLbP.y) / 0.35, 0.0, 1.0);
@@ -521,6 +527,8 @@ export class Renderer {
     this.lbKey = '';
     this.lb = null;
     this.setDepth(null);
+    this.ai = { w: 1, h: 1, sky: null, subject: null };
+    this._setAiTex();
     this._tex('lb', 12, gl.RGBA16F, gl.RGBA, gl.FLOAT, 1, 1, new Float32Array(4), gl.LINEAR);
   }
 
@@ -592,6 +600,24 @@ export class Renderer {
     return true;
   }
 
+  /** AI mask map: kind 'sky' | 'subject', m = {w, h, data: Uint8Array (255 = inside)} or null (clears all) */
+  setAi(kind, m) {
+    if (!kind) this.ai = { w: 1, h: 1, sky: null, subject: null };
+    else {
+      if (m && (m.w !== this.ai.w || m.h !== this.ai.h)) this.ai = { w: m.w, h: m.h, sky: null, subject: null };
+      this.ai[kind] = m ? m.data : null;
+    }
+    this._setAiTex();
+  }
+
+  _setAiTex() {
+    const gl = this.gl, { w, h, sky, subject } = this.ai;
+    const d = new Uint8Array(w * h * 2);
+    for (let i = 0; i < w * h; i++) { d[2 * i] = sky ? sky[i] : 0; d[2 * i + 1] = subject ? subject[i] : 0; }
+    this._tex('ai', 7, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, w, h, d, gl.LINEAR);
+    this.aiSeq = (this.aiSeq || 0) + 1;
+  }
+
   /** masks + spots -> parameter texture (see maskW / spot loop in the shader) */
   _setLocal(r) {
     const masks = (r.masks || []).slice(0, 8), spots = (r.spots || []).slice(0, 32);
@@ -605,7 +631,7 @@ export class Renderer {
       const a = m.adj || {};
       const active = m.on !== false && ADJ.some((k) => a[k]);
       const g = m.geo || {};
-      const type = m.type === 'linear' && m.geo ? 1 : m.type === 'radial' && m.geo ? 2 : 0;
+      const type = m.type === 'sky' ? 3 : m.type === 'subject' ? 4 : m.type === 'linear' && m.geo ? 1 : m.type === 'radial' && m.geo ? 2 : 0;
       set(i, 0, [type, m.invert ? 1 : 0, (m.strokes || []).length ? 1 : 0, active ? 1 : 0]);
       if (type === 1) set(i, 1, [g.ax ?? 0, g.ay ?? 0, g.bx ?? 0, g.by ?? 0.1]);
       if (type === 2) set(i, 1, [g.cx ?? 0.5, g.cy ?? 0.5, g.rx ?? 0.1, g.ry ?? 0.1]);
@@ -711,8 +737,8 @@ export class Renderer {
     gl.bindVertexArray(this.vao);
     this._setLut(recipe.curve);
     this._setLocal(recipe);
-    const names = ['src', 't', 'c', 'b', 'lut', 'lensA', 'lensB', null, 'par', 'br0', 'br1', 'depth', 'lb'];
-    const unames = ['uSrc', 'uLt', 'uLc', 'uLb', 'uLut', 'uLensA', 'uLensB', null, 'uPar', 'uBr0', 'uBr1', 'uDepth', 'uLbTex'];
+    const names = ['src', 't', 'c', 'b', 'lut', 'lensA', 'lensB', 'ai', 'par', 'br0', 'br1', 'depth', 'lb'];
+    const unames = ['uSrc', 'uLt', 'uLc', 'uLb', 'uLut', 'uLensA', 'uLensB', 'uAi', 'uPar', 'uBr0', 'uBr1', 'uDepth', 'uLbTex'];
     names.forEach((n, i) => {
       if (!n) return;
       gl.activeTexture(gl.TEXTURE0 + i);

@@ -40,6 +40,14 @@ COPY --from=model /out/ /app/models/
 ADD --chmod=644 --checksum=sha256:46c4e8eeda3a27f34701831b6a2ec7753d7b38779b215acb5633424703deed8f \
     https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/depth_anything_v2_vits_dynamic.onnx \
     /app/models/depth_anything_v2_vits.onnx
+# removing objects: LaMa inpainting (Apache-2.0), ONNX from opencv_zoo (Apache-2.0)
+ADD --chmod=644 --checksum=sha256:7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2 \
+    https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/inpainting_lama/inpainting_lama_2025jan.onnx \
+    /app/models/lama_inpaint.onnx
+# subject mask: ISNet / DIS general use (Apache-2.0), ONNX as published by rembg (MIT)
+ADD --chmod=644 --checksum=sha256:60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a \
+    https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx \
+    /app/models/isnet_general.onnx
 COPY app ./app
 COPY static ./static
 
@@ -49,6 +57,8 @@ ENV DATA_DIR=/data \
     MEM_IMAGES=2 \
     DENOISE_MODEL=/app/models/scunet_real_256.onnx \
     DEPTH_MODEL=/app/models/depth_anything_v2_vits.onnx \
+    LAMA_MODEL=/app/models/lama_inpaint.onnx \
+    SUBJECT_MODEL=/app/models/isnet_general.onnx \
     DARKROOM_VARIANT=${VARIANT} \
     PYTHONUNBUFFERED=1
 VOLUME /data

@@ -79,6 +79,7 @@ const H2F = (() => {
 
 // ====================================================================== state
 const S = {
+  ai: {}, eraseSeq: 0,
   view: 'library',
   lib: { items: [], page: 1, next: null, loading: false, query: '', albumId: null, fav: false, drafts: false,
     filters: JSON.parse(sessionStorage.getItem('darkroom-filters') || '{}') },
@@ -1140,8 +1141,10 @@ async function openAsset(id) {
       if (ctx !== S.openToken) return;
       px = parseProxy(buf);
     }
-    S.px = px; S.mode = px.mode;
+    S.px = px; S.pxBase = px; S.pxErase = null; S.mode = px.mode;
     R.setProxy(px);
+    S.eraseWant = ''; S.eraseSeq = (S.eraseSeq || 0) + 1; clearTimeout(S.eraseTimer);
+    S.ai = {}; R.setAi(null); aiBadge();
     R.setLens(null); S.lens = null;
     R.setDepth(null); S.depth = null; S.depthId = null; S.depthErr = null; S.showDepth = false; S.depthReveal = null;
     local.reset();
@@ -1193,6 +1196,7 @@ async function openAsset(id) {
 
 /** the editable preview from Immich's preview -> the real one (RAW development) */
 function swapProxy(px) {
+  S.pxBase = px; // (a patched proxy already comes from the real development)
   S.px = px;
   R.setProxy(px);
   if (S.lens) { S.lensKey = null; loadLens(); }
@@ -1885,6 +1889,10 @@ function draw() {
     if (!S.px || S.view !== 'develop') return;
     const rec = S.before ? { ...defaultRecipe(S.mode), geometry: S.recipe.geometry } : S.recipe;
     local.syncBrush();
+    syncErase();
+    syncAi();
+    const want = (!S.before && S.pxErase) || S.pxBase; // before/after: the photo without removals
+    if (want && R.px !== want) { S.px = want; R.setProxy(want); }
     if (!S.before && (S.recipe.lensBlur?.amount > 0 || S.showDepth)) loadDepth();
     R.render(rec, S.mode, { view: viewRect, geometry: displayGeo(), bg: S.tool === 'crop' ? [0.06, 0.06, 0.06] : [0, 0, 0], clip: S.clip, showMask: S.before ? -1 : local.showMask(), showDepth: S.showDepth && !S.before });
     if (S.tool === 'mask' || S.tool === 'heal') local.drawOverlay();
@@ -2828,6 +2836,87 @@ function sampleSource(u, v, rad = 3) {
   }
   return n ? acc.map((a) => a / n) : null;
 }
+// ---------------------------------------------------------------- AI: remove objects, sky / subject masks
+// Removals change the photo itself: the server applies them (LaMa) and sends
+// the preview payload of the patched photo, which replaces the proxy.
+function syncErase() {
+  if (!S.recipe || !S.pxBase) return;
+  const ops = S.recipe.erase || [];
+  const want = ops.length ? JSON.stringify([S.id, ops, S.recipe.lens]) : '';
+  if (want === S.eraseWant) return;
+  S.eraseWant = want;
+  clearTimeout(S.eraseTimer);
+  const seq = ++S.eraseSeq;
+  if (!want) {
+    if (S.pxErase) { S.pxErase = null; draw(); }
+    aiBadge();
+    return;
+  }
+  S.eraseTimer = setTimeout(() => fetchErase(seq, ops), 250);
+}
+async function fetchErase(seq, ops) {
+  const id = S.id;
+  S.eraseBusy = seq; aiBadge();
+  try {
+    const r = await authFetch(`/api/erase-proxy/${id}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ erase: ops, lens: S.recipe.lens, size: previewSize() }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText || `Fehler ${r.status}`);
+    const px = parseProxy(await r.arrayBuffer());
+    if (seq !== S.eraseSeq || S.id !== id) return;
+    S.pxErase = px;
+    layout(); draw();
+  } catch (e) {
+    if (seq === S.eraseSeq && S.id === id) toast(`Entfernen: ${e.message}`, { error: true });
+  } finally {
+    if (S.eraseBusy === seq) { S.eraseBusy = null; aiBadge(); local.drawOverlay(); }
+  }
+}
+const AI_NAMES = { sky: 'Himmel', subject: 'Motiv' };
+function syncAi() {
+  if (!S.recipe || !S.id) return;
+  for (const m of (S.recipe.masks || []).slice(0, 8)) {
+    if (AI_NAMES[m.type] && !S.ai[m.type] && S.aiInfo?.[m.type]?.available !== false) loadAi(m.type);
+  }
+}
+async function loadAi(kind) {
+  const id = S.id;
+  S.ai[kind] = 'loading'; aiBadge();
+  try {
+    const r = await authFetch(`/api/aimask/${id}/${kind}`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText || `Fehler ${r.status}`);
+    const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0);
+    const rgba = g.getImageData(0, 0, c.width, c.height).data;
+    const data = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < data.length; i++) data[i] = rgba[i * 4];
+    if (S.id !== id) return;
+    R.setAi(kind, { w: c.width, h: c.height, data });
+    S.ai[kind] = 'ok';
+    let cover = 0;
+    for (let i = 0; i < data.length; i += 7) cover += data[i];
+    if (cover / (data.length / 7) < 2) toast(kind === 'sky' ? 'Kein Himmel gefunden.' : 'Kein Motiv gefunden.');
+    draw();
+  } catch (e) {
+    if (S.id === id) { S.ai[kind] = 'error'; toast(`${AI_NAMES[kind]}: ${e.message}`, { error: true }); }
+  } finally {
+    if (S.id === id) { aiBadge(); local.renderMasks(); }
+  }
+}
+function aiBadge() {
+  const b = $('#ai-badge');
+  if (!b) return;
+  const what = [];
+  if (S.eraseBusy) what.push('Wird entfernt…');
+  for (const k in AI_NAMES) if (S.ai?.[k] === 'loading') what.push(`${AI_NAMES[k]} wird erkannt…`);
+  b.querySelector('.txt').textContent = what.join(' · ');
+  b.classList.toggle('hidden', !what.length);
+}
+
 // ---------------------------------------------------------------- lens blur (depth map from the server)
 /** force: try again after an error (an automatic call never repeats a failed one) */
 async function loadDepth(force = false) {
@@ -3309,10 +3398,10 @@ function renderPresets() {
 }
 function applyPartial(part, label, full) {
   if (!S.recipe) return;
-  const geo = clone(S.recipe.geometry);
+  const geo = clone(S.recipe.geometry), erase = clone(S.recipe.erase || []);
   const r = full ? defaultRecipe(S.mode) : clone(S.recipe);
   deepAssign(r, clone(part));
-  r.geometry = geo;
+  r.geometry = geo; r.erase = erase; // both belong to this photo
   S.recipe = mergeRecipe(r, S.mode);
   refreshControls(); draw(); commit(label);
 }
@@ -3322,7 +3411,8 @@ function deepAssign(d, s) {
     else d[k] = v;
   }
 }
-function withoutGeometry(r) { const c = clone(r); delete c.geometry; return c; }
+// removals (KI) are places in this photo: never part of presets / copied settings
+function withoutGeometry(r) { const c = clone(r); delete c.geometry; delete c.erase; return c; }
 
 $('#btn-preset-save').addEventListener('click', async () => {
   if (!S.recipe) return;
@@ -3824,7 +3914,7 @@ function init() {
   catch (e) { document.body.innerHTML = `<p style="padding:40px">${e.message}</p>`; return; }
   local = initLocal({
     S, R, h, $, toast, draw, commit: (l) => commit(l), refreshControls, slider, check, eventToOut, outToSrc, srcToOut,
-    displayGeo, stage, canvas, setTool, viewRect: () => viewRect,
+    displayGeo, stage, canvas, setTool, viewRect: () => viewRect, aiInfo: () => S.aiInfo, aiState: (k) => S.ai?.[k], eraseBusy: () => !!S.eraseBusy,
     samplePx: (u, v) => {
       const px = S.px; if (!px) return null;
       const x = Math.round(u * px.w - 0.5), y = Math.round(v * px.h - 0.5);
@@ -3844,6 +3934,7 @@ function init() {
   angleCtl.refresh = () => { angleWatcher(); origRefresh(); if (S.tool === 'crop') drawCropOverlay(); };
   new ResizeObserver(() => { layout(); draw(); }).observe(stage);
   checkStatus();
+  api('/api/ai').then((a) => { S.aiInfo = a; local.renderMasks(); local.renderSpots(); }).catch(() => {});
   loadAlbums();
   loadPresets();
   route();

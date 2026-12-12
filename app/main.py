@@ -31,6 +31,7 @@ from . import lens as LZ
 from . import merge as MG
 from . import denoise as DN
 from . import depth as DP
+from . import retouch as RT
 from . import video as VID
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
@@ -67,6 +68,8 @@ APP_VERSION = os.environ.get("APP_VERSION") or _app_version()
 (DATA / "drafts").mkdir(parents=True, exist_ok=True)
 (DATA / "proxies").mkdir(parents=True, exist_ok=True)
 (DATA / "depth").mkdir(parents=True, exist_ok=True)
+(DATA / "erase").mkdir(parents=True, exist_ok=True)
+(DATA / "aimask").mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Immich Darkroom")
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
@@ -166,6 +169,10 @@ class Loaded:
         self._depth = None
         self._lb = None
         self._dlock = threading.Lock()
+        self._src = None  # [erase key, patched image, its blur maps or None, {size: proxy}]
+        self._elock = threading.Lock()
+        self._ai: dict[str, np.ndarray] = {}
+        self._alock = threading.Lock()
 
     @property
     def maps(self):
@@ -197,17 +204,99 @@ class Loaded:
                 self._depth = d
             return self._depth
 
+    def _erase_base(self, recipe: dict) -> str:
+        # the lens settings belong to it: strokes are mapped through the correction
+        lens = json.dumps((recipe or {}).get("lens") or {}, sort_keys=True)
+        return hashlib.sha1(f"{self.asset.get('checksum') or self.asset['id']}|{lens}".encode()).hexdigest()
+
+    def erase_key(self, recipe: dict) -> tuple[str | None, list]:
+        """identity of the recipe's removals (None: nothing removed)"""
+        ops = RT.clean_ops((recipe or {}).get("erase"))
+        if not ops:
+            return None, ops
+        return hashlib.sha1(f"{self._erase_base(recipe)}|{json.dumps(ops, sort_keys=True)}".encode()).hexdigest(), ops
+
+    def _patched(self, recipe: dict):
+        key, ops = self.erase_key(recipe)
+        if key is None:
+            return None
+        with self._elock:
+            if self._src is None or self._src[0] != key:
+                H, W = self.img.shape[:2]
+                lctx = E.lens_ctx(E.merge_recipe(recipe, self.mode), self.lens_profile(recipe), W, H)
+                img = RT.apply_erase(self.img, ops, lctx, DATA / "erase", self._erase_base(recipe))
+                self._src = [key, img, None, {}]
+            return self._src
+
+    def source(self, recipe: dict):
+        """(image, blur maps) to develop: the photo with the recipe's removals"""
+        s = self._patched(recipe)
+        if s is None:
+            return self.img, self.maps
+        with self._elock:
+            if s[2] is None:
+                s[2] = E.blur_maps(s[1])
+            return s[1], s[2]
+
+    def erase_proxy(self, recipe: dict, size: int) -> bytes:
+        """preview payload of the photo with its removals"""
+        s = self._patched(recipe)
+        if s is None:
+            return self.proxy_payload(size)
+        with self._elock:
+            if size not in s[3]:
+                H, W = self.img.shape[:2]
+                s[3][size] = build_proxy(s[1], self.mode, W, H, size)
+            return s[3][size]
+
+    def ai_map(self, kind: str) -> np.ndarray:
+        """AI mask map (sky / subject), computed once and kept on disk"""
+        import cv2
+
+        with self._alock:
+            if kind not in self._ai:
+                H, W = self.img.shape[:2]
+                aw, ah = RT.ai_size(W, H)
+                p = _aimask_path(self.asset, kind)
+                m = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE) if p.exists() else None
+                if m is None or m.shape != (ah, aw):
+                    m = RT.KINDS[kind](self.img)
+                    tmp = p.with_name(p.stem + ".tmp.png")
+                    cv2.imwrite(str(tmp), m)
+                    tmp.replace(p)
+                self._ai[kind] = m
+            return self._ai[kind]
+
+    def ai_maps(self, recipe: dict) -> dict:
+        """the AI maps the recipe's masks use (a mask whose model is missing stays empty)"""
+        out = {}
+        kinds = RT.ai_kinds(recipe)
+        inf = RT.info() if kinds else {}
+        for k in kinds:
+            if inf[k]["available"]:
+                try:
+                    out[k] = self.ai_map(k)
+                except Exception:
+                    log.exception("AI mask %s failed", k)
+        return out
+
+    def develop(self, recipe: dict) -> dict:
+        """keyword arguments for E.render_parallel"""
+        img, maps = self.source(recipe)
+        return {"img": img, "maps": maps, "mode": self.mode, "recipe": recipe, "lens": self.lens_profile(recipe),
+                "lblur": self.lens_blur(recipe), "ai": self.ai_maps(recipe)}
+
     def lens_blur(self, recipe: dict) -> np.ndarray | None:
         """blur layer for the recipe's lens blur (None when off / no model)"""
         if not E.lens_blur_on(recipe) or not DP.info()["available"]:
             return None
         lb = recipe["lensBlur"]
-        key = (lb["amount"], lb["focus"], lb["range"], lb.get("boost", 0))
+        key = (lb["amount"], lb["focus"], lb["range"], lb.get("boost", 0), self.erase_key(recipe)[0])
         d = self.depth()
         with self._dlock:
             if self._lb and self._lb[0] == key:
                 return self._lb[1]
-        lay = E.lens_blur_layer(self.img, d, recipe)
+        lay = E.lens_blur_layer(self.source(recipe)[0], d, recipe)
         with self._dlock:
             self._lb = (key, lay)
         return lay
@@ -259,6 +348,12 @@ def _depth_path(asset: dict) -> Path:
     key = asset.get("checksum") or asset["id"]
     name = hashlib.sha1(f"{key}:depth:1".encode()).hexdigest()[:12]
     return DATA / "depth" / f"{asset['id']}-{name}.png"
+
+
+def _aimask_path(asset: dict, kind: str) -> Path:
+    key = asset.get("checksum") or asset["id"]
+    name = hashlib.sha1(f"{key}:{kind}:{RT.AI_EDGE}:1".encode()).hexdigest()[:12]
+    return DATA / "aimask" / f"{asset['id']}-{kind}-{name}.png"
 
 
 def _proxy_cache_path(asset: dict, size: int) -> Path:
@@ -1060,7 +1155,7 @@ async def tile(asset_id: str, body: dict = Body(...)):
         raise HTTPException(400, "region too large")
 
     def work():
-        y = E.render_parallel(ld.img, ld.maps, ld.mode, recipe, scale=scale, region=reg, lens=ld.lens_profile(recipe), lblur=ld.lens_blur(recipe))
+        y = E.render_parallel(**ld.develop(recipe), scale=scale, region=reg)
         return E.to_jpeg(y, 92)
 
     async with ld.lock:
@@ -1100,6 +1195,47 @@ async def depth_map(asset_id: str):
     ld = await load(asset_id)
     d = await run_in_threadpool(ld.depth)
     return Response(DP.encode(d), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/ai")
+async def ai_info():
+    """which AI tools work here (models present)"""
+    return RT.info()
+
+
+@app.get("/api/aimask/{asset_id}/{kind}")
+async def ai_mask(asset_id: str, kind: str):
+    """AI mask map (sky / subject): 8-bit PNG (255 = inside) in source orientation"""
+    import cv2
+
+    if kind not in RT.KINDS:
+        raise HTTPException(404, "unknown mask")
+    inf = RT.info()[kind]
+    if not inf["available"]:
+        raise HTTPException(503, inf["reason"])
+    ld = await load(asset_id)
+    m = await run_in_threadpool(ld.ai_map, kind)
+    png = cv2.imencode(".png", m)[1].tobytes()
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/erase-proxy/{asset_id}")
+async def erase_proxy(asset_id: str, body: dict = Body(...)):
+    """preview payload (like /api/proxy) of the photo with its removals.
+    body: {erase, lens, size}"""
+    ops = RT.clean_ops(body.get("erase"))
+    inf = RT.info()["erase"]
+    if ops and not inf["available"]:
+        raise HTTPException(503, inf["reason"])
+    size = int(body.get("size") or 0)
+    size = PROXY_SIZE if size <= 0 else max(512, min(PROXY_SIZE, round(size / 256) * 256))
+    ld = await load(asset_id)
+    recipe = {"erase": ops, "lens": body.get("lens") or {}}
+    try:
+        data = await run_in_threadpool(ld.erase_proxy, recipe, size)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store", "Content-Encoding": "gzip"})
 
 
 @app.get("/api/lens-search")
@@ -1209,7 +1345,7 @@ async def sync_settings(body: dict = Body(...)):
     part = body.get("recipe")
     if not ids or not isinstance(part, dict):
         raise HTTPException(400, "Keine Fotos oder Einstellungen")
-    part = {k: v for k, v in part.items() if k != "geometry"}
+    part = {k: v for k, v in part.items() if k not in ("geometry", "erase")}  # both belong to one photo
     replace = body.get("replace", True)  # True: like "paste" (other settings back to default)
     done, originals = [], []
     for i in ids:
@@ -1228,6 +1364,8 @@ async def sync_settings(body: dict = Body(...)):
         rec = dict(part) if replace else _deep_merge(json.loads(json.dumps(base)), part)
         if base.get("geometry"):
             rec["geometry"] = base["geometry"]
+        if base.get("erase"):
+            rec["erase"] = base["erase"]
         _draft_path(oid).write_text(json.dumps({"draftV": 2, "recipe": rec, "editId": edit_id}))
         done.append(oid)
     return {"ok": True, "count": len(done), "ids": done}
@@ -1403,7 +1541,7 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
     uid = uuid.uuid4().hex
 
     def work():
-        y = E.render_parallel(ld.img, ld.maps, ld.mode, recipe, scale=1.0, lens=ld.lens_profile(recipe), lblur=ld.lens_blur(recipe))
+        y = E.render_parallel(**ld.develop(recipe), scale=1.0)
         h, w = y.shape[:2]
         if fmt == "tiff":
             out, ext, mime = E.to_tiff16(y), "tif", "image/tiff"
@@ -1589,7 +1727,7 @@ class Downloads:
         uid = uuid.uuid4().hex
 
         def work():
-            y = E.render_parallel(ld.img, ld.maps, ld.mode, recipe, scale=1.0, lens=ld.lens_profile(recipe), lblur=ld.lens_blur(recipe))
+            y = E.render_parallel(**ld.develop(recipe), scale=1.0)
             if opts["long"]:
                 y = E.resize_long(y, opts["long"])
             wm = opts.get("watermark") or {}

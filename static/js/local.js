@@ -5,6 +5,8 @@
 export const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'saturation', 'clarity', 'dehaze', 'texture'];
 export const MAX_MASKS = 8;
 export const MAX_SPOTS = 32;
+export const MAX_ERASE = 24;
+const AI_MASK = { sky: 'Himmel', subject: 'Motiv' };
 export const BRUSH_RES = 1024;
 
 export function newMask(type, n) {
@@ -130,6 +132,9 @@ export function initLocal(ctx) {
   S.brush = { size: 0.04, feather: 60, flow: 80, erase: false, paint: false };
   S.spotOpts = { size: 0.015, feather: 50, opacity: 100, mode: 'heal' };
   S.spotSel = -1;
+  S.eraseSize = 0.03;
+  const aiOk = (k) => ctx.aiInfo?.()?.[k]?.available !== false;
+  const aiWhy = (k) => ctx.aiInfo?.()?.[k]?.reason || '';
 
   // ---------------------------------------------------------------- coordinates
   const asp = () => { const L = Math.max(S.px.w, S.px.h); return [S.px.w / L, S.px.h / L]; };
@@ -213,7 +218,7 @@ export function initLocal(ctx) {
     S.recipe.masks = S.recipe.masks || [];
     if (S.recipe.masks.length >= MAX_MASKS) { toast(`Höchstens ${MAX_MASKS} Masken`, { error: true }); return; }
     const m = newMask(type, S.recipe.masks.length + 1);
-    m.name = { linear: 'Linearer Verlauf', radial: 'Radialer Verlauf', brush: 'Pinsel' }[type] + ` ${S.recipe.masks.length + 1}`;
+    m.name = { linear: 'Linearer Verlauf', radial: 'Radialer Verlauf', brush: 'Pinsel', ...AI_MASK }[type] + ` ${S.recipe.masks.length + 1}`;
     if (type === 'brush') S.brush.paint = true;
     else S.brush.paint = false;
     S.recipe.masks.push(m);
@@ -221,6 +226,7 @@ export function initLocal(ctx) {
     ctx.commit(`Maske hinzugefügt: ${m.name}`);
     ctx.setTool('mask');
     renderMasks();
+    if (AI_MASK[type]) { ctx.draw(); return; }
     toast(type === 'brush' ? 'Auf dem Foto malen' : type === 'linear' ? 'Auf dem Foto ziehen: Verlauf von voller zu keiner Wirkung' : 'Auf dem Foto ziehen: Mitte nach außen', { ms: 2500 });
   }
   function renderMasks() {
@@ -232,7 +238,11 @@ export function initLocal(ctx) {
     masksBox.append(h('div', { class: 'btnrow wrap' },
       h('button', { class: 'small', onclick: () => addMask('linear') }, '+ Linear'),
       h('button', { class: 'small', onclick: () => addMask('radial') }, '+ Radial'),
-      h('button', { class: 'small', onclick: () => addMask('brush') }, '+ Pinsel')));
+      h('button', { class: 'small', onclick: () => addMask('brush') }, '+ Pinsel'),
+      ...Object.entries(AI_MASK).map(([k, label]) => h('button', {
+        class: 'small', 'data-ai': k, disabled: !aiOk(k), onclick: () => addMask(k),
+        title: aiOk(k) ? (k === 'sky' ? 'Himmel automatisch erkennen (KI)' : 'Hauptmotiv automatisch erkennen (KI)') : aiWhy(k),
+      }, `+ ${label}`))));
     if (!masks.length) {
       masksBox.append(h('div', { class: 'hint' }, 'Masken wirken nur auf einen Teil des Fotos – z. B. den Himmel abdunkeln oder ein Gesicht aufhellen.'));
       return;
@@ -242,6 +252,9 @@ export function initLocal(ctx) {
       const eye = h('button', { class: 'eye' + (m.on === false ? ' off' : ''), title: 'Ein/aus' }, m.on === false ? '○' : '●');
       eye.addEventListener('click', (e) => { e.stopPropagation(); m.on = m.on === false; ctx.commit(`${m.name}: ${m.on ? 'an' : 'aus'}`); renderMasks(); ctx.draw(); });
       const li = h('li', { class: i === S.maskSel ? 'current' : '' }, eye, h('span', { class: 'grow' }, m.name));
+      const st = AI_MASK[m.type] && ctx.aiState?.(m.type);
+      if (st === 'loading') li.append(h('span', { class: 'muted' }, 'wird erkannt…'));
+      else if (st === 'error') li.append(h('span', { class: 'muted' }, 'Fehler'));
       li.addEventListener('click', () => { S.maskSel = i === S.maskSel ? -1 : i; S.brush.paint = m.type === 'brush'; ctx.setTool(S.maskSel >= 0 ? 'mask' : null); renderMasks(); });
       ul.append(li);
     });
@@ -306,13 +319,20 @@ export function initLocal(ctx) {
     spotsBox.innerHTML = '';
     if (!S.recipe) return;
     const o = S.spotOpts, n = (S.recipe.spots || []).length;
-    const mode = h('select', {}, h('option', { value: 'heal' }, 'Reparieren'), h('option', { value: 'clone' }, 'Kopieren (Stempel)'));
+    const mode = h('select', {}, h('option', { value: 'heal' }, 'Reparieren'), h('option', { value: 'clone' }, 'Kopieren (Stempel)'),
+      h('option', { value: 'erase', disabled: !aiOk('erase'), title: aiWhy('erase') }, 'Entfernen (KI)'));
     mode.value = o.mode;
     const apply = () => {
       const sp = S.recipe.spots?.[S.spotSel];
       if (sp) { sp.r = o.size; sp.feather = o.feather; sp.opacity = o.opacity; sp.mode = o.mode; updateGain(sp); ctx.draw(); drawOverlay(); }
     };
-    mode.addEventListener('change', () => { o.mode = mode.value; apply(); if (S.spotSel >= 0) ctx.commit('Reparieren: Modus'); });
+    mode.addEventListener('change', () => {
+      const was = o.mode;
+      o.mode = mode.value;
+      if (o.mode === 'erase') { S.spotSel = -1; renderSpots(); drawOverlay(); if (S.tool !== 'heal') ctx.setTool('heal'); return; }
+      if (was === 'erase') { renderSpots(); drawOverlay(); return; }
+      apply(); if (S.spotSel >= 0) ctx.commit('Reparieren: Modus');
+    });
     const ui = (k, label, min, max, step) => {
       const r = h('input', { type: 'range', min, max, step, value: o[k] });
       r.addEventListener('input', () => { o[k] = +r.value; apply(); drawOverlay(); });
@@ -321,6 +341,19 @@ export function initLocal(ctx) {
     };
     const tool = h('button', { class: 'small' + (S.tool === 'heal' ? ' active' : '') }, S.tool === 'heal' ? 'Werkzeug aktiv' : 'Werkzeug (Q)');
     tool.addEventListener('click', () => ctx.setTool(S.tool === 'heal' ? null : 'heal'));
+    if (o.mode === 'erase') {
+      const ops = S.recipe.erase || [];
+      const r = h('input', { type: 'range', min: 0.005, max: 0.2, step: 0.001, value: S.eraseSize });
+      r.addEventListener('input', () => { S.eraseSize = +r.value; drawOverlay(); });
+      spotsBox.append(
+        h('div', { class: 'row gap' }, tool, h('span', { class: 'grow' }), mode),
+        h('div', { class: 'slider' }, h('label', {}, 'Pinselgröße'), r, h('span', { class: 'val' })),
+        h('div', { class: 'row gap' }, h('span', { class: 'muted grow', id: 'erase-count' }, `${ops.length} ${ops.length === 1 ? 'Entfernung' : 'Entfernungen'}`),
+          ops.length ? h('button', { class: 'small', onclick: () => { S.recipe.erase = ops.slice(0, -1); ctx.commit('Entfernen: letzte zurückgenommen'); renderSpots(); ctx.draw(); } }, 'Letzte zurücknehmen') : null,
+          ops.length ? h('button', { class: 'small', onclick: () => { S.recipe.erase = []; ctx.commit('Entfernen: alle zurückgenommen'); renderSpots(); ctx.draw(); } }, 'Alle') : null),
+        h('div', { class: 'hint' }, 'Über das störende Objekt malen (ganz bedecken, gern etwas großzügiger). Die KI füllt die Stelle passend zur Umgebung. Jede Entfernung baut auf den vorigen auf; das Original bleibt erhalten.'));
+      return;
+    }
     spotsBox.append(
       h('div', { class: 'row gap' }, tool, h('span', { class: 'grow' }), mode),
       ui('size', 'Größe', 0.003, 0.12, 0.001),
@@ -382,6 +415,19 @@ export function initLocal(ctx) {
     const on = S.px && S.recipe && (S.tool === 'mask' || S.tool === 'heal');
     svg.classList.toggle('hidden', !on);
     if (!on) return;
+    if (S.tool === 'heal' && S.spotOpts.mode === 'erase') {
+      const stroke = (st, cls) => {
+        const pts = [];
+        for (let k = 0; k < st.pts.length; k += 2) pts.push(toScreen([st.pts[k], st.pts[k + 1]]));
+        if (pts.length === 1) pts.push([pts[0][0] + 0.01, pts[0][1]]);
+        svg.append(el('path', { d: poly(pts), class: cls, 'stroke-width': 2 * st.r * scale([st.pts[0], st.pts[1]]) }));
+      };
+      if (eraseLive) stroke(eraseLive, 'erase-stroke');
+      else if (ctx.eraseBusy?.()) for (const st of (S.recipe.erase || []).at(-1)?.strokes || []) stroke(st, 'erase-stroke busy');
+      const cur = S.cursor;
+      if (cur && !eraseLive) svg.append(el('circle', { cx: cur[0], cy: cur[1], r: S.eraseSize * scale(cur[2]), class: 'brush erase' }));
+      return;
+    }
     if (S.tool === 'heal') {
       (S.recipe.spots || []).forEach((sp, i) => {
         const sel = i === S.spotSel;
@@ -427,7 +473,7 @@ export function initLocal(ctx) {
   }
 
   // ---------------------------------------------------------------- pointer
-  let drag = null;
+  let drag = null, eraseLive = null;
   svg.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     if (!S.px || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -435,6 +481,13 @@ export function initLocal(ctx) {
     const P = fromEvent(e);
     const part = e.target.dataset?.part;
     try { svg.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (S.tool === 'heal' && S.spotOpts.mode === 'erase') {
+      if ((S.recipe.erase || []).length >= MAX_ERASE) { toast(`Höchstens ${MAX_ERASE} Entfernungen`, { error: true }); return; }
+      eraseLive = { pts: [+P[0].toFixed(5), +P[1].toFixed(5)], r: +S.eraseSize.toFixed(4) };
+      drag = { kind: 'erase', id: e.pointerId, last: P };
+      drawOverlay();
+      return;
+    }
     if (S.tool === 'heal') {
       const sp = S.recipe.spots || (S.recipe.spots = []);
       if (part) {
@@ -469,9 +522,18 @@ export function initLocal(ctx) {
     drag = { kind: 'geo', part: part || 'new', id: e.pointerId, start: P, orig: m.geo ? { ...m.geo } : null, moved: false };
   });
   svg.addEventListener('pointermove', (e) => {
-    if (S.px && S.tool === 'mask') { const P = fromEvent(e); const sr = ctx.stage.getBoundingClientRect(); S.cursor = [e.clientX - sr.left, e.clientY - sr.top, P]; }
-    if (!drag || e.pointerId !== drag.id) { if (S.tool === 'mask') drawOverlay(); return; }
+    const erasing = S.tool === 'heal' && S.spotOpts.mode === 'erase';
+    if (S.px && (S.tool === 'mask' || erasing)) { const P = fromEvent(e); const sr = ctx.stage.getBoundingClientRect(); S.cursor = [e.clientX - sr.left, e.clientY - sr.top, P]; }
+    if (!drag || e.pointerId !== drag.id) { if (S.tool === 'mask' || erasing) drawOverlay(); return; }
     const P = fromEvent(e);
+    if (drag.kind === 'erase') {
+      if (Math.hypot(P[0] - drag.last[0], P[1] - drag.last[1]) >= eraseLive.r * 0.25 && eraseLive.pts.length < 8000) {
+        eraseLive.pts.push(+P[0].toFixed(5), +P[1].toFixed(5));
+        drag.last = P;
+      }
+      drawOverlay();
+      return;
+    }
     if (drag.kind === 'spot') {
       const s = S.recipe.spots[S.spotSel], dx = P[0] - drag.start[0], dy = P[1] - drag.start[1];
       if (drag.part === 'src') { s.sx = drag.orig.sx + dx; s.sy = drag.orig.sy + dy; }
@@ -517,13 +579,20 @@ export function initLocal(ctx) {
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag; drag = null;
+    if (d.kind === 'erase') {
+      const st = eraseLive; eraseLive = null;
+      if (e.type === 'pointercancel' || !st) { drawOverlay(); return; }
+      S.recipe.erase = [...(S.recipe.erase || []), { id: Math.random().toString(36).slice(2, 10), strokes: [st] }];
+      ctx.commit('Entfernen'); renderSpots(); ctx.draw(); drawOverlay();
+      return;
+    }
     if (d.kind === 'paint') { liveEnd(); ctx.commit('Maske: Pinsel'); return; }
     if (d.kind === 'spot') { if (d.moved) ctx.commit('Reparieren: verschoben'); return; }
     if (d.moved) ctx.commit(`Maske: ${selMask()?.name || ''}`);
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
-  svg.addEventListener('pointerleave', () => { S.cursor = null; if (S.tool === 'mask') drawOverlay(); });
+  svg.addEventListener('pointerleave', () => { S.cursor = null; if (S.tool === 'mask' || S.tool === 'heal') drawOverlay(); });
 
   function key(e) {
     if (S.tool === 'heal' && (e.key === 'Delete' || e.key === 'Backspace') && S.spotSel >= 0) { deleteSpot(S.spotSel); return true; }
@@ -531,7 +600,8 @@ export function initLocal(ctx) {
     if ((e.key === 'o' || e.key === 'O') && S.tool === 'mask') { S.maskShow = !S.maskShow; renderMasks(); ctx.draw(); return true; }
     if ((e.key === '[' || e.key === ']') && (S.tool === 'mask' || S.tool === 'heal')) {
       const f = e.key === ']' ? 1.2 : 1 / 1.2;
-      if (S.tool === 'mask') S.brush.size = Math.min(0.25, Math.max(0.005, S.brush.size * f)); else { S.spotOpts.size = Math.min(0.12, Math.max(0.003, S.spotOpts.size * f)); renderSpots(); }
+      if (S.tool === 'mask') S.brush.size = Math.min(0.25, Math.max(0.005, S.brush.size * f));
+      else if (S.spotOpts.mode === 'erase') { S.eraseSize = Math.min(0.2, Math.max(0.005, S.eraseSize * f)); renderSpots(); } else { S.spotOpts.size = Math.min(0.12, Math.max(0.003, S.spotOpts.size * f)); renderSpots(); }
       drawOverlay(); return true;
     }
     return false;

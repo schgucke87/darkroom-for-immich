@@ -33,6 +33,7 @@ export function defaultRecipe(mode = 'raw') {
     lensBlur: { amount: 0, focus: 50, range: 20, boost: 0, fx: null, fy: null },
     masks: [],
     spots: [],
+    erase: [],
   };
 }
 

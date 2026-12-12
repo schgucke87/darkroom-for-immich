@@ -87,6 +87,7 @@ def default_recipe(mode: str = "raw") -> dict:
         "lensBlur": {"amount": 0, "focus": 50, "range": 20, "boost": 0, "fx": None, "fy": None},
         "masks": [],
         "spots": [],
+        "erase": [],
     }
 
 
@@ -755,11 +756,32 @@ def _brush_cached(strokes, bw, bh, ax, ay):
     return _brush_cache[key]
 
 
-def mask_weight(m: dict, Px, Py, lum, W: int, H: int, cu, cv):
-    """Weight in [0, 1] of one mask.  Mirrored in the shader (maskW)."""
+AI_MASKS = ("sky", "subject")
+
+
+def ai_weight(amap, su, sv):
+    """AI mask map (uint8, source orientation) at source uv; like the shader's
+    linear sampling of an 8-bit texture."""
+    ah, aw = amap.shape[:2]
+    f = amap.astype(np.float32) / np.float32(255.0)
+    return cv2.remap(f, (su * aw - 0.5).astype(np.float32), (sv * ah - 0.5).astype(np.float32),
+                     cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def mask_weight(m: dict, Px, Py, lum, W: int, H: int, cu, cv, suv=None, ai=None):
+    """Weight in [0, 1] of one mask.  Mirrored in the shader (maskW).
+    AI masks (sky, subject) are sampled at the source uv `suv` (they belong to
+    the photo, not to the corrected frame) from the maps in `ai`."""
     t = m.get("type")
     g = m.get("geo") or {}
-    if t == "linear" and g:
+    if t in AI_MASKS:
+        amap = (ai or {}).get(t)
+        if amap is None:
+            w = np.zeros_like(Px)
+        else:
+            su, sv = suv if suv is not None else (cu, cv)
+            w = ai_weight(amap, su, sv)
+    elif t == "linear" and g:
         ax_, ay_, bx_, by_ = g.get("ax", 0), g.get("ay", 0), g.get("bx", 0), g.get("by", 0.1)
         dx, dy = bx_ - ax_, by_ - ay_
         ll = max(dx * dx + dy * dy, 1e-9)
@@ -795,7 +817,7 @@ def active_masks(r: dict) -> list:
     return [m for m in (r.get("masks") or [])[:MAX_MASKS] if m.get("on", True) and any((m.get("adj") or {}).get(k) for k in MASK_ADJ)]
 
 
-def local_totals(r, mode, cu, cv, rgb, W, H) -> dict:
+def local_totals(r, mode, cu, cv, rgb, W, H, suv=None, ai=None) -> dict:
     """Global settings + the weighted sum of all masks' adjustments
     (scalars when there are no masks, else per-pixel arrays)."""
     tot = {k: float(r[k]) for k in MASK_ADJ}
@@ -810,7 +832,7 @@ def local_totals(r, mode, cu, cv, rgb, W, H) -> dict:
         Yg = (rgb * wb_mult(r["temp"], r["tint"]) * np.float32(2.0 ** float(r["exposure"]))) @ YC
         lum = np.clip(tone_raw(Yg, tone_params(r)) if mode == "raw" else tone_display(Yg, r), 0, 1)
     for m in masks:
-        w = mask_weight(m, Px, Py, lum, W, H, cu, cv)
+        w = mask_weight(m, Px, Py, lum, W, H, cu, cv, suv, ai)
         adj = m.get("adj") or {}
         for k in MASK_ADJ:
             if adj.get(k):
@@ -891,6 +913,7 @@ def render(
     ref_long_edge: int | None = None,
     lens: dict | None = None,
     lblur: np.ndarray | None = None,
+    ai: dict | None = None,
 ) -> np.ndarray:
     """Develop `img` (linear Rec.2020, already at the resolution to sample
     from) with `recipe`.  `scale` = output pixels per source pixel.  Returns
@@ -919,7 +942,7 @@ def render(
         rgb, lt, lc, lb = apply_spots(img, maps, r["spots"], cu, cv, lctx, rgb, lt, lc, lb, W, H)
     if lblur is not None and lens_blur_on(r):
         rgb, lt = apply_lens_blur(rgb, lt, lblur, uvs[1], gain)
-    loc = local_totals(r, mode, cu, cv, rgb, W, H)
+    loc = local_totals(r, mode, cu, cv, rgb, W, H, uvs[1], ai)
     col = lambda x: x[..., None] if np.ndim(x) else x
     oscale = scale  # output px per source px
     ref = ref_long_edge or max(W, H)
@@ -1056,7 +1079,7 @@ def render(
 
 
 def render_parallel(img, maps, mode, recipe, scale=1.0, region=None, workers=None, ref_long_edge=None, lens=None,
-                    lblur=None):
+                    lblur=None, ai=None):
     """render() split into horizontal strips rendered in threads (numpy and
     OpenCV release the GIL).  Spatial ops get padding per strip, so the result
     matches a single render()."""
@@ -1073,7 +1096,7 @@ def render_parallel(img, maps, mode, recipe, scale=1.0, region=None, workers=Non
     bounds = [y0 + rows * i // n for i in range(n + 1)]
     jobs = [(x0, bounds[i], x1, bounds[i + 1]) for i in range(n)]
     with cf.ThreadPoolExecutor(workers) as ex:
-        parts = list(ex.map(lambda reg: render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur), jobs))
+        parts = list(ex.map(lambda reg: render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur, ai), jobs))
     return np.concatenate(parts, axis=0)
 
 
