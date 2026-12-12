@@ -272,7 +272,9 @@ async function loadGrid(reset) {
     const start = L.items.length;
     L.items.push(...res.items);
     L.next = res.nextPage;
-    L.page += 1;
+    // the server may read several Immich pages for one answer (filters it checks itself):
+    // carry on where it stopped, not at page + 1 (that loaded the same photos again)
+    L.page = res.nextPage || L.page + 1;
     appendItems(res.items);
     $('#grid-more').textContent = L.items.length ? (L.next ? '' : `${L.items.length} ${L.items.length === 1 ? 'Foto' : 'Fotos'}`) : L.drafts ? 'Keine ungespeicherten Entwürfe' : activeFilters() ? 'Keine Fotos für diese Filter' : 'Keine Fotos gefunden';
     updateSelBar();

@@ -111,6 +111,20 @@ def _dims(a):
         a["dims"] = (w, h)
     return a["dims"]
 
+def make_bulk(n, d):
+    """MOCK_BULK=n: n more small photos for paging, every 10th a RAW (a copy of the
+    CR2 in MOCK_DIR), older than the normal test photos"""
+    raw = next((f.read_bytes() for f in sorted(d.iterdir()) if f.suffix.lower() == ".cr2"), None)
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (64, 48), (90, 120, 150)).save(buf, "JPEG"); jpg = buf.getvalue()
+    first = {}
+    for i in range(n):
+        t = f"2022-{1 + i // 280 % 12:02d}-{1 + i // 10 % 28:02d}T{10 + i % 10:02d}:00:00.000Z"
+        ext = "CR2" if raw and i % 10 == 0 else "jpg"
+        aid = add_asset(f"BULK_{i:04d}.{ext}", raw if ext == "CR2" else jpg, created=t)  # same bytes, no copies
+        ASSETS[aid]["checksum"] = base64.b64encode(hashlib.sha1(aid.encode()).digest()).decode()
+        ASSETS[aid]["thumbOf"] = first.setdefault(ext, aid)  # one thumbnail per kind
+
 @app.on_event("startup")
 def load():
     d = Path(os.environ.get("MOCK_DIR", "."))
@@ -118,6 +132,8 @@ def load():
         if f.is_file():
             add_asset(f.name, f.read_bytes(), created=f"2023-05-{i+1:02d}T10:00:00.000Z", fav=(i == 0))
     ids = list(ASSETS)
+    if os.environ.get("MOCK_BULK"):
+        make_bulk(int(os.environ["MOCK_BULK"]), d)
     if os.environ.get("MOCK_VIDEOS"):
         make_videos(Path(os.environ.get("MOCK_VIDEO_DIR") or "/tmp/mock-videos"))
     ALBUMS["a1"] = {"id": str(uuid.uuid4()), "albumName": "Urlaub", "assets": set(ids[:1])}
@@ -204,7 +220,7 @@ THUMBS = {}
 @app.get("/api/assets/{aid}/thumbnail")
 def thumbnail(aid: str, size: str = "thumbnail"):
     a = get(aid)
-    key = (aid, size == "preview")
+    key = (a.get("thumbOf", aid), size == "preview")
     if key not in THUMBS and a["type"] == "VIDEO":
         THUMBS[key] = _video_frame(a["data"], 1440 if size == "preview" else 400)
     if key not in THUMBS:

@@ -1,0 +1,73 @@
+// Loading more photos while scrolling, with filters the server checks itself (RAW):
+// no photo may come twice, also after opening one and going back.
+// Needs a fresh mock started with MOCK_BULK=600 (600 more photos, every 10th a RAW).
+// Usage: node tests/paging.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const errs = [];
+const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+await ctx.addInitScript(() => { if (!localStorage.getItem('darkroom-settings')) localStorage.setItem('darkroom-settings', JSON.stringify({ v: 2 })); });
+const page = await ctx.newPage();
+page.on('pageerror', (e) => errs.push(e.message));
+
+const idle = () => page.waitForFunction(() => document.body.dataset.view === 'library' && !window.__darkroom.lib.loading);
+/** scroll down until everything is loaded; returns [cells, distinct ids] */
+async function loadAll() {
+  for (let i = 0; i < 60; i++) {
+    await idle();
+    if (await page.evaluate(() => !window.__darkroom.lib.next)) break;
+    await page.evaluate(() => document.querySelector('#grid-more').scrollIntoView());
+    await page.waitForTimeout(250);
+  }
+  await idle();
+  return page.$$eval('#grid .cell', (cs) => [cs.length, new Set(cs.map((c) => c.dataset.id)).size]);
+}
+
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell');
+let [n, distinct] = await loadAll();
+ok(n === 603 && distinct === 603, `no filter: ${n} tiles, ${distinct} different`);
+
+await page.click('#btn-filter');
+await page.locator('#filter-panel label', { hasText: 'Dateityp' }).locator('select').selectOption('raw');
+await page.waitForTimeout(300);
+[n, distinct] = await loadAll();
+ok(n === 62 && distinct === 62, `RAW filter: ${n} tiles, ${distinct} different`);
+const ids = await page.evaluate(() => window.__darkroom.lib.items.map((a) => a.id));
+ok(new Set(ids).size === ids.length, 'RAW filter: no photo twice in the list');
+await page.click('#btn-filter');
+
+// open a photo far down, go back with the arrow at the top left
+const cell = page.locator('#grid .cell').nth(40);
+await cell.scrollIntoViewIfNeeded();
+const opened = await cell.getAttribute('data-id');
+await cell.click();
+await page.waitForFunction(() => document.body.dataset.view === 'viewer');
+await page.waitForTimeout(400);
+await page.click('#m-back');
+await idle();
+await page.waitForTimeout(800); // scrolling back to the photo may load more
+[n, distinct] = await loadAll();
+ok(n === 62 && distinct === 62, `back from the viewer: ${n} tiles, ${distinct} different`);
+ok(await page.locator(`#grid .cell[data-id="${opened}"]`).count() === 1, 'the opened photo once');
+
+// same via the editor
+await page.locator('#grid .cell').nth(55).click();
+await page.waitForFunction(() => document.body.dataset.view === 'viewer');
+await page.click('#btn-view-edit');
+await page.waitForFunction(() => document.body.dataset.view === 'develop');
+await page.click('#m-back');
+await page.waitForFunction(() => document.body.dataset.view === 'viewer');
+await page.click('#m-back');
+await idle();
+await page.waitForTimeout(800);
+[n, distinct] = await loadAll();
+ok(n === 62 && distinct === 62, `back from the editor: ${n} tiles, ${distinct} different`);
+await page.screenshot({ path: `${out}/paging_raw.png` });
+
+ok(!errs.length, 'no errors ' + JSON.stringify(errs));
+await browser.close();
