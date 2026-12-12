@@ -266,6 +266,7 @@ async function loadGrid(reset) {
   if (reset) { L.items = []; L.page = 1; L.next = null; clearGrid(); refreshDraftCount(); renderMemories(); }
   else if (!L.next) return;
   L.loading = true;
+  let more = false;
   $('#grid-more').innerHTML = '<span class="spinner"></span>';
   try {
     const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters } });
@@ -276,6 +277,7 @@ async function loadGrid(reset) {
     // carry on where it stopped, not at page + 1 (that loaded the same photos again)
     L.page = res.nextPage || L.page + 1;
     appendItems(res.items);
+    more = !!L.next;
     $('#grid-more').textContent = L.items.length ? (L.next ? '' : `${L.items.length} ${L.items.length === 1 ? 'Foto' : 'Fotos'}`) : L.drafts ? 'Keine ungespeicherten Entwürfe' : activeFilters() ? 'Keine Fotos für diese Filter' : 'Keine Fotos gefunden';
     updateSelBar();
   } catch (e) {
@@ -283,7 +285,15 @@ async function loadGrid(reset) {
   } finally {
     L.loading = false;
     if (L.pendingReset) { L.pendingReset = false; loadGrid(true); }
+    // few matches (e.g. RAWs among many photos): the end of the list is still in view, so the
+    // scroll watcher will not fire again; carry on searching by itself
+    else if (more && moreInView()) requestAnimationFrame(() => loadGrid(false));
   }
+}
+function moreInView() {
+  if (S.view !== 'library') return false;
+  const w = $('#grid-wrap').getBoundingClientRect(), m = $('#grid-more').getBoundingClientRect();
+  return w.height > 0 && m.top < w.bottom + 600;
 }
 
 // ---------------------------------------------------------------- library: grid or timeline (by day, like Immich)

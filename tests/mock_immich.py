@@ -112,15 +112,17 @@ def _dims(a):
     return a["dims"]
 
 def make_bulk(n, d):
-    """MOCK_BULK=n: n more small photos for paging, every 10th a RAW (a copy of the
-    CR2 in MOCK_DIR), older than the normal test photos"""
+    """MOCK_BULK=n: n more small photos for paging, every 10th a RAW (the CR2 in
+    MOCK_DIR), older than the normal test photos"""
     raw = next((f.read_bytes() for f in sorted(d.iterdir()) if f.suffix.lower() == ".cr2"), None)
     from PIL import Image
     buf = io.BytesIO(); Image.new("RGB", (64, 48), (90, 120, 150)).save(buf, "JPEG"); jpg = buf.getvalue()
     first = {}
     for i in range(n):
         t = f"2022-{1 + i // 280 % 12:02d}-{1 + i // 10 % 28:02d}T{10 + i % 10:02d}:00:00.000Z"
-        ext = "CR2" if raw and i % 10 == 0 else "jpg"
+        # MOCK_BULK_RAWS=k: only k RAWs, all among the oldest photos (rare RAWs, far down)
+        k = int(os.environ.get("MOCK_BULK_RAWS") or 0)
+        ext = "CR2" if raw and i % 10 == 0 and (not k or i < k * 10) else "jpg"
         aid = add_asset(f"BULK_{i:04d}.{ext}", raw if ext == "CR2" else jpg, created=t)  # same bytes, no copies
         ASSETS[aid]["checksum"] = base64.b64encode(hashlib.sha1(aid.encode()).digest()).decode()
         ASSETS[aid]["thumbOf"] = first.setdefault(ext, aid)  # one thumbnail per kind
