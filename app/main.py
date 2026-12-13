@@ -1538,6 +1538,27 @@ async def put_presets(body: list = Body(...)):
     return {"ok": True}
 
 
+@app.get("/api/auto-presets")
+async def get_auto_presets():
+    """profiles for the automatic tones: {"active": id | None, "presets": [{id, name, ev, contrast, ...}]}"""
+    p = DATA / "auto-presets.json"
+    try:
+        d = json.loads(p.read_text()) if p.exists() else {}
+    except ValueError:
+        d = {}
+    return {"active": d.get("active"), "presets": d.get("presets") or []}
+
+
+@app.put("/api/auto-presets")
+async def put_auto_presets(body: dict = Body(...)):
+    presets = body.get("presets")
+    if not isinstance(presets, list) or not all(isinstance(x, dict) and str(x.get("name", "")).strip() for x in presets):
+        raise HTTPException(400, "Ungültige Auto-Profile")
+    active = body.get("active")
+    (DATA / "auto-presets.json").write_text(json.dumps({"active": active if isinstance(active, str) else None, "presets": presets}))
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ drafts: list, sync, batch save
 def _draft_ids() -> list[str]:
     files = sorted((DATA / "drafts").glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)

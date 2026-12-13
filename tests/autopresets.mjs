@@ -1,0 +1,167 @@
+// Auto profiles: choose built-in ones, create / edit / delete own ones with a live
+// preview, persistence on the server, long press on the phone.
+// Usage: node tests/autopresets.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const mock = process.env.MOCK || 'http://localhost:2283';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const state = async () => (await fetch(mock + '/mock/state', { headers: { 'x-api-key': 'test-key' } })).json();
+const server = async () => (await fetch(base + '/api/auto-presets')).json();
+const assets = Object.values((await state()).assets);
+const jpg = assets.find((a) => a.originalFileName === 'PHONE_0003.jpg');
+const KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'];
+
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+page.on('pageerror', (e) => errs.push(e.message));
+page.on('dialog', (d) => d.accept());
+await page.addInitScript(() => localStorage.setItem('darkroom-settings', JSON.stringify({ prefetch: 'off', v: 2 })));
+const S = (fn, arg) => page.evaluate(fn, arg);
+const vals = () => S((k) => Object.fromEntries(k.map((x) => [x, window.__darkroom.recipe[x]])), KEYS);
+const open = async () => {
+  await page.goto(`${base}/#/edit/${jpg.id}`);
+  await page.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe);
+  await page.waitForTimeout(400);
+};
+const setRange = (k, v) => S(([k, v]) => {
+  const r = document.querySelector(`#auto-menu input[type=range][data-k=${k}]`);
+  r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true }));
+}, [k, v]);
+
+await open();
+// ---- the menu lists the built-in profiles, Standard is active
+await page.locator('.auto-more').click();
+await page.waitForSelector('#auto-menu');
+const names = await page.locator('#auto-menu .ap-pick').evaluateAll((b) => b.map((x) => x.dataset.id));
+ok(names.join() === 'std,natural,punchy,bright,moody', `built-in profiles listed (${names})`);
+ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'Standard is active');
+await page.screenshot({ path: `${out}/auto-menu.png` });
+await page.mouse.click(700, 450); // outside: closes
+ok(!(await page.locator('#auto-menu').count()), 'list closes on an outside click');
+
+// ---- Auto with Standard, click again = undo
+await page.locator('.auto-btn').click();
+await page.waitForTimeout(300);
+const std = await vals();
+ok(std.exposure !== 0 || std.contrast !== 0, `Standard applied ${JSON.stringify(std)}`);
+await page.locator('.auto-btn').click();
+await page.waitForTimeout(200);
+ok(Object.values(await vals()).every((v) => v === 0), 'second click takes it back');
+
+// ---- choosing a built-in profile applies it and is remembered on the server
+await page.locator('.auto-more').click();
+await page.locator('#auto-menu .ap-pick[data-id=punchy]').click();
+await page.waitForTimeout(400);
+const punchy = await vals();
+ok(punchy.vibrance >= std.vibrance && punchy.dehaze >= std.dehaze, `"Kräftig" is more colourful (vib ${std.vibrance} → ${punchy.vibrance})`);
+ok((await server()).active === 'punchy', 'active profile stored on the server');
+
+// ---- new profile: live preview without history entries, cancel restores
+const hist0 = await S(() => window.__darkroom.history.length);
+await page.locator('.auto-more').click();
+await page.locator('#btn-auto-new').click();
+await page.waitForSelector('#auto-menu.ap-edit');
+ok(await page.locator('#auto-menu input[data-k=vibrance]').inputValue() === '170', 'new profile starts from the active one');
+await setRange('ev', 0.5);
+await page.waitForTimeout(500);
+const prev = await vals();
+ok(prev.exposure > punchy.exposure + 0.2, `live preview: brighter (${punchy.exposure} → ${prev.exposure})`);
+ok(await S(() => window.__darkroom.history.length) === hist0, 'preview adds no history steps');
+await page.mouse.click(700, 450); // clicking the photo keeps the editor open
+ok(await page.locator('#auto-menu.ap-edit').count() === 1, 'editor stays open while looking at the photo');
+await page.screenshot({ path: `${out}/auto-edit.png` });
+await page.locator('#auto-menu button', { hasText: 'Abbrechen' }).click();
+await page.waitForTimeout(200);
+ok(JSON.stringify(await vals()) === JSON.stringify(punchy), 'cancel restores the sliders');
+
+// ---- validation: name required and unique
+await page.locator('.auto-more').click();
+await page.locator('#btn-auto-new').click();
+await page.locator('#ap-save').click();
+ok(await page.locator('#auto-menu.ap-edit').count() === 1 && !(await server()).presets.length, 'empty name is refused');
+await page.locator('#ap-name').fill('kräftig');
+await page.locator('#ap-save').click();
+ok(!(await server()).presets.length, 'duplicate name is refused');
+
+// ---- save "Landschaft": own values, active, one history step
+await page.locator('#ap-name').fill('Landschaft');
+for (const [k, v] of Object.entries({ ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100 })) await setRange(k, v);
+await setRange('ev', 0.5);
+await setRange('vibrance', 0);
+await S(() => { const c = document.querySelector('#ap-scene'); c.checked = false; c.dispatchEvent(new Event('change')); });
+await page.waitForTimeout(300);
+await page.locator('#ap-save').click();
+await page.waitForTimeout(500);
+let sv = await server();
+const land = sv.presets[0];
+ok(sv.presets.length === 1 && land.name === 'Landschaft' && sv.active === land.id, 'profile saved and active');
+ok(land.ev === 0.5 && land.vibrance === 0 && land.scene === false && land.dehaze === 100, `stored values ${JSON.stringify(land)}`);
+const lv = await vals();
+ok(lv.vibrance === 0 && Math.abs(lv.exposure - (std.exposure + 0.5)) < 0.2, `applied: exposure ${std.exposure} → ${lv.exposure}, vibrance 0`);
+ok(await S(() => window.__darkroom.history.length) === hist0 + 1, 'saving adds one history step');
+ok(await S(() => window.__darkroom.history.at(-1).label) === 'Auto-Tonwert (Landschaft)', 'history label names the profile');
+
+// ---- after a reload Auto uses "Landschaft", same result
+await S(() => { const r = window.__darkroom.recipe; ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'].forEach((k) => { r[k] = 0; }); });
+await page.reload();
+await page.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe);
+await page.waitForTimeout(500);
+ok((await page.locator('.auto-btn').getAttribute('title')).includes('Landschaft'), 'button names the active profile after a reload');
+await page.locator('.auto-btn').click();
+await page.waitForTimeout(300);
+const again = await vals();
+ok(again.vibrance === 0 && Math.abs(again.exposure - lv.exposure) < 0.02, `same result after reload (${again.exposure})`);
+
+// ---- edit: rename
+await page.locator('.auto-more').click();
+ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === land.id, 'own profile marked active');
+await page.locator('#auto-menu .ap-act[title=Bearbeiten]').click();
+ok(await page.locator('#ap-name').inputValue() === 'Landschaft' && await page.locator('#auto-menu input[data-k=ev]').inputValue() === '0.5', 'editor shows the stored values');
+await page.locator('#ap-name').fill('Berge');
+await page.locator('#ap-save').click();
+await page.waitForTimeout(400);
+sv = await server();
+ok(sv.presets.length === 1 && sv.presets[0].name === 'Berge' && sv.presets[0].id === land.id, 'renamed in place');
+
+// ---- delete
+await page.locator('.auto-more').click();
+await page.locator('#auto-menu .ap-del').click();
+await page.waitForTimeout(400);
+sv = await server();
+ok(!sv.presets.length && sv.active === null, 'deleted; back to Standard');
+ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'menu shows Standard active');
+await page.keyboard.press('Escape');
+ok(!(await page.locator('#auto-menu').count()), 'Escape closes');
+await page.close();
+
+// ---- phone: long press on Auto opens the profiles as a sheet, tap applies
+const ctx = await browser.newContext({ ...devices['Pixel 7'], deviceScaleFactor: 1 });
+const mp = await ctx.newPage();
+mp.on('pageerror', (e) => errs.push(e.message));
+await mp.goto(`${base}/#/edit/${jpg.id}`);
+await mp.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe);
+await mp.waitForTimeout(400);
+const mvals = () => mp.evaluate(() => JSON.stringify(['exposure', 'vibrance', 'contrast'].map((k) => window.__darkroom.recipe[k])));
+const m0 = await mvals(); // the desktop session left a draft: compare with that
+const b = await mp.locator('#m-bar [data-act=auto]').boundingBox();
+await mp.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+await mp.mouse.down();
+await mp.waitForTimeout(800);
+await mp.mouse.up();
+await mp.waitForTimeout(200);
+ok(await mp.locator('#auto-menu.sheet').count() === 1, 'long press opens the profile sheet');
+ok(await mvals() === m0, 'long press does not apply Auto');
+await mp.screenshot({ path: `${out}/auto-mobile.png` });
+await mp.locator('#auto-menu .ap-pick[data-id=bright]').tap();
+await mp.waitForTimeout(400);
+ok(await mvals() !== m0 && (await server()).active === 'bright', 'tap on a profile applies it');
+await mp.locator('#m-bar [data-act=auto]').tap();
+await mp.waitForTimeout(300);
+ok(await mvals() === m0, 'short tap again takes it back');
+await ctx.close();
+
+ok(!errs.length, `no page errors ${errs.join(' | ')}`);
+await browser.close();

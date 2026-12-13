@@ -904,3 +904,26 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
   body.mobile .ve-main { flex: 1; height: auto; }
   body.mobile .ve-side { flex: none; width: min(320px, 42vw); border-top: none; border-left: 1px solid var(--line); }
 }
+
+/* auto profiles */
+.auto-split { display: inline-flex; }
+.auto-split .auto-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.auto-split .auto-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 5px; padding-right: 5px; }
+.auto-menu { width: 330px; max-height: calc(100vh - 24px); overflow: auto; z-index: 70; }
+.auto-menu.sheet { left: 8px; right: 8px; bottom: calc(var(--mbar-h, 64px) + 10px + env(safe-area-inset-bottom)); width: auto; max-height: 55vh; }
+.auto-menu .menu-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px 4px; }
+.auto-menu .ap-row { display: flex; align-items: stretch; gap: 2px; }
+.auto-menu .ap-row .ap-pick { flex: 1; min-width: 0; }
+.auto-menu .ap-row .ap-act { width: auto; flex: none; padding: 8px 9px; color: var(--muted); }
+.auto-menu .ap-row .ap-act:hover { color: #fff; }
+.auto-menu .ap-row .ap-del:hover { color: #ff8a8a; }
+.auto-menu .ap-field { display: flex; align-items: center; gap: 10px; padding: 6px 10px 10px; }
+.auto-menu .ap-field input { flex: 1; min-width: 0; }
+.auto-menu .ap-slider { display: grid; grid-template-columns: 112px 1fr 62px; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.auto-menu .ap-slider input { width: 100%; }
+.auto-menu .ap-val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.auto-menu .ap-check { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; font-size: 12px; }
+.auto-menu .ap-hint { padding: 4px 10px; font-size: 11px; color: var(--muted); }
+.auto-menu .ap-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 10px 6px; }
+.auto-menu .ap-buttons button { width: auto; display: inline-block; border: 1px solid var(--line); padding: 6px 14px; }
+.auto-menu .ap-buttons button.primary { background: var(--grad); border-color: transparent; color: #fff; }

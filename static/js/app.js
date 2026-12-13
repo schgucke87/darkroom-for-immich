@@ -2707,7 +2707,9 @@ function buildPanels() {
     h('div', { class: 'sub', 'data-m': 'light' }, 'Tonwert', h('span', { class: 'sub-acts' },
       // clipping in the photo: also on the phone, where there is no histogram
       h('button', { class: 'small clip-btn' + (S.clip ? ' on' : ''), onclick: () => toggleClip(3), title: 'Ausgefressene Lichter rot, abgesoffene Tiefen blau im Foto zeigen (J)' }, '◭ Clipping'),
-      h('button', { class: 'small auto-btn', onclick: () => { if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 }); }, title: 'Automatische Tonwerte' }, 'Auto'))),
+      h('span', { class: 'auto-split' },
+        h('button', { class: 'small auto-btn', onclick: () => { if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 }); }, title: 'Automatische Tonwerte' }, 'Auto'),
+        h('button', { class: 'small auto-more', title: 'Auto-Profil wählen oder anlegen', 'aria-label': 'Auto-Profile', onclick: (e) => ($('#auto-menu') ? closeAutoMenu() : openAutoMenu(e.currentTarget)) }, '▾')))),
     ...['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].map((k, i) => M(slider(k, ['Belichtung', 'Kontrast', 'Lichter', 'Tiefen', 'Weiß', 'Schwarz'][i], k === 'exposure' ? -5 : -100, k === 'exposure' ? 5 : 100, k === 'exposure' ? 0.01 : 1), 'light')),
     h('div', { class: 'sub', 'data-m': 'effects' }, 'Präsenz'),
     M(slider('texture', 'Struktur', -100, 100), 'effects'),
@@ -3279,18 +3281,24 @@ function findValue(rec, key, end, ok, steps = 7) {
 }
 const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'];
 const autoSnap = (r) => JSON.stringify(AUTO_KEYS.map((k) => r[k]));
-function autoTone() {
+/**
+ * autoTone(p, opts): p is an auto profile (see AUTO_DEF), default the active one.
+ * opts.force: always apply (no undo on a second click); opts.silent: no history entry
+ * (live preview while a profile is edited).
+ */
+function autoTone(p = activeAutoProfile(), opts = {}) {
   if (!S.px) return;
+  p = { ...AUTO_DEF, ...p };
   // second click (nothing changed since): take the automatic back
   const a = S.autoUndo;
-  if (a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
+  if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
     AUTO_KEYS.forEach((k) => { S.recipe[k] = a.before[k]; });
     S.autoUndo = null;
     refreshControls(); draw(); commit('Auto zurückgenommen');
     updateAutoButtons();
     return 'undone';
   }
-  const before = Object.fromEntries(AUTO_KEYS.map((k) => [k, S.recipe[k]]));
+  const before = opts.before || Object.fromEntries(AUTO_KEYS.map((k) => [k, S.recipe[k]]));
   const t0 = performance.now();
   const rec = clone(S.recipe);
   Object.assign(rec, { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, dehaze: 0, vibrance: 0 });
@@ -3301,49 +3309,56 @@ function autoTone() {
   //    be dark: they get a lower target and gentler shadow lifting.
   const base = measure(rec);
   const ratio = base.q(0.98) / (base.q(0.5) + 0.01);
-  const night = base.key < 0.08 && ratio > 3;
-  const lowKey = !night && ratio > 3.5;
+  const night = p.scene && base.key < 0.08 && ratio > 3;
+  const lowKey = p.scene && !night && ratio > 3.5;
   const target = night ? 0.15 : lowKey ? 0.32 : 0.42;
   const maxShadows = night ? 15 : lowKey ? 45 : 70;
+  // profile strengths: 100 % = standard; the value found is scaled before the next step measures
+  const st = (key, v) => Math.round(clamp(v * p[key] / 100, -100, 100));
   const expoFor = (tgt) => {
     let a = -2.5, b = night ? 1.5 : 3;
     for (let i = 0; i < 12; i++) { rec.exposure = (a + b) / 2; if (measure(rec).key < tgt) a = rec.exposure; else b = rec.exposure; }
     return round((a + b) / 2, 2);
   };
-  rec.exposure = expoFor(target);
+  const ev = clamp(+p.ev || 0, -2, 2);
+  rec.exposure = round(clamp(expoFor(target) + ev, -5, 5), 2);
 
   // 2. highlights: recover until hardly anything is clipped
-  rec.highlights = Math.round(findValue(rec, 'highlights', -90, (m) => m.clipHi < 0.003 && m.q(0.995) < 0.97));
+  if (p.highlights) rec.highlights = st('highlights', findValue(rec, 'highlights', -90, (m) => m.clipHi < 0.003 && m.q(0.995) < 0.97));
   // 3. shadows: open up blocked shadows (max +70)
-  rec.shadows = Math.round(findValue(rec, 'shadows', maxShadows, (m) => m.q(0.08) >= (night ? 0.03 : 0.085)));
+  if (p.shadows) rec.shadows = st('shadows', findValue(rec, 'shadows', maxShadows, (m) => m.q(0.08) >= (night ? 0.03 : 0.085)));
   // brightness again after highlights/shadows
   const tmp = rec.exposure;
-  rec.exposure = round(clamp(expoFor(target), tmp - 1, tmp + 1), 2);
+  rec.exposure = round(clamp(expoFor(target) + ev, tmp - 1, tmp + 1), 2);
 
   // 4. white point: bright end near white without new clipping
   let m = measure(rec);
-  if (m.q(0.998) < 0.9) rec.whites = Math.round(findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 || x.clipHi > 0.003));
-  else if (m.clipHi > 0.004) rec.whites = Math.round(findValue(rec, 'whites', -60, (x) => x.clipHi <= 0.003));
+  if (!p.whites) { /* off in this profile */ }
+  else if (m.q(0.998) < 0.9) rec.whites = st('whites', findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 || x.clipHi > 0.003));
+  else if (m.clipHi > 0.004) rec.whites = st('whites', findValue(rec, 'whites', -60, (x) => x.clipHi <= 0.003));
   // 5. black point: true blacks, but don't crush
   m = measure(rec);
-  if (!night && m.q(0.003) > 0.05) rec.blacks = Math.round(findValue(rec, 'blacks', -40, (x) => x.q(0.003) <= 0.035 || x.clipLo > 0.004));
-  else if (m.clipLo > 0.01) rec.blacks = Math.round(findValue(rec, 'blacks', 50, (x) => x.clipLo <= 0.006));
+  if (!p.blacks) { /* off */ }
+  else if (!night && m.q(0.003) > 0.05) rec.blacks = st('blacks', findValue(rec, 'blacks', -40, (x) => x.q(0.003) <= 0.035 || x.clipLo > 0.004));
+  else if (m.clipLo > 0.01) rec.blacks = st('blacks', findValue(rec, 'blacks', 50, (x) => x.clipLo <= 0.006));
 
-  // 6. contrast from the spread of mid tones; 7. haze; 8. colourfulness
+  // 6. contrast from the spread of mid tones (+ the profile's shift); 7. haze; 8. colourfulness
   m = measure(rec);
   const spread = m.q(0.75) - m.q(0.25);
-  rec.contrast = spread < 0.24 ? Math.round(clamp((0.3 - spread) * 220, 0, 35)) : spread > 0.45 ? -Math.round(clamp((spread - 0.45) * 150, 0, 20)) : (S.mode === 'raw' ? 8 : 0);
+  const c0 = spread < 0.24 ? Math.round(clamp((0.3 - spread) * 220, 0, 35)) : spread > 0.45 ? -Math.round(clamp((spread - 0.45) * 150, 0, 20)) : (S.mode === 'raw' ? 8 : 0);
+  rec.contrast = Math.round(clamp(c0 + (+p.contrast || 0), -100, 100));
   m = measure(rec);
-  if (m.q(0.02) > 0.1 && m.chroma < 0.16) rec.dehaze = Math.round(clamp((m.q(0.02) - 0.08) * 160, 0, 25));
+  if (p.dehaze && m.q(0.02) > 0.1 && m.chroma < 0.16) rec.dehaze = st('dehaze', clamp((m.q(0.02) - 0.08) * 160, 0, 25));
   m = measure(rec);
-  rec.vibrance = night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3;
+  rec.vibrance = st('vibrance', night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3);
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
   Object.assign(S.recipe, {
     exposure: rec.exposure, contrast: rec.contrast, highlights: rec.highlights, shadows: rec.shadows,
     whites: rec.whites, blacks: rec.blacks, dehaze: rec.dehaze, vibrance: rec.vibrance,
   });
-  refreshControls(); draw(); commit('Auto-Tonwert');
+  refreshControls(); draw();
+  if (!opts.silent) commit(p.name && p.id !== 'std' ? `Auto-Tonwert (${p.name})` : 'Auto-Tonwert');
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
@@ -3355,9 +3370,179 @@ function updateAutoButtons() {
   const on = !!(a && S.recipe && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after);
   document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => {
     b.classList.toggle('on', on);
-    b.title = on ? 'Automatik zurücknehmen' : 'Automatische Tonwerte';
+    const prof = activeAutoProfile();
+    b.title = on ? 'Automatik zurücknehmen' : `Automatische Tonwerte${prof.id === 'std' ? '' : ` – Profil „${prof.name}“`}`;
   });
 }
+
+// ---------------------------------------------------------------- auto profiles
+/**
+ * An auto profile steers autoTone(): ev shifts the target brightness, contrast is
+ * added to the contrast found, the other values scale what each step finds
+ * (100 % = standard, 0 = leave the slider alone), scene = detect night / low-key shots.
+ */
+const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true };
+const AUTO_PARAMS = [
+  { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
+  { k: 'contrast', label: 'Kontrast', min: -30, max: 30, step: 1, fmt: (v) => `${v > 0 ? '+' : ''}${v}`, title: 'Wird zum gefundenen Kontrast addiert' },
+  { k: 'highlights', label: 'Lichter retten', min: 0, max: 200, step: 5, pct: true, title: 'Wie stark ausgefressene Lichter zurückgeholt werden' },
+  { k: 'shadows', label: 'Tiefen aufhellen', min: 0, max: 200, step: 5, pct: true, title: 'Wie stark abgesoffene Schatten geöffnet werden' },
+  { k: 'whites', label: 'Weißpunkt', min: 0, max: 200, step: 5, pct: true, title: 'Wie weit die hellsten Stellen an Weiß herangeführt werden' },
+  { k: 'blacks', label: 'Schwarzpunkt', min: 0, max: 200, step: 5, pct: true, title: 'Wie weit die dunkelsten Stellen an Schwarz herangeführt werden' },
+  { k: 'dehaze', label: 'Dunst entfernen', min: 0, max: 200, step: 5, pct: true, title: 'Nur bei flauen, dunstigen Fotos' },
+  { k: 'vibrance', label: 'Dynamik', min: 0, max: 200, step: 5, pct: true, title: 'Farbigkeit: blasse Fotos bekommen mehr' },
+];
+const BUILTIN_AUTO = [
+  { id: 'std', name: 'Standard', builtin: true },
+  { id: 'natural', name: 'Natürlich', builtin: true, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50 },
+  { id: 'punchy', name: 'Kräftig', builtin: true, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170 },
+  { id: 'bright', name: 'Hell & luftig', builtin: true, ev: 0.3, contrast: -8, shadows: 140, blacks: 50, vibrance: 110 },
+  { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70 },
+].map((p) => ({ ...AUTO_DEF, ...p }));
+S.autoPresets = { active: null, presets: [] };
+const allAutoProfiles = () => [...BUILTIN_AUTO, ...S.autoPresets.presets];
+function activeAutoProfile() {
+  return allAutoProfiles().find((p) => p.id === S.autoPresets.active) || BUILTIN_AUTO[0];
+}
+async function loadAutoPresets() {
+  try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [] }; }
+  updateAutoButtons();
+}
+async function storeAutoPresets() {
+  try { await api('/api/auto-presets', { method: 'PUT', json: S.autoPresets }); } catch (e) { toast('Auto-Profile: ' + e.message, { error: true }); }
+}
+function autoSummary(p) {
+  const parts = [];
+  if (p.ev) parts.push(`${p.ev > 0 ? '+' : ''}${(+p.ev).toFixed(2)} EV`);
+  if (p.contrast) parts.push(`Kontrast ${p.contrast > 0 ? '+' : ''}${p.contrast}`);
+  for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== 100) parts.push(`${d.label} ${p[d.k]} %`);
+  if (!p.scene) parts.push('ohne Szenenerkennung');
+  return parts.join(' · ') || 'Ausgewogene Automatik';
+}
+function closeAutoMenu(restore = true) {
+  const m = $('#auto-menu');
+  if (!m) return;
+  if (restore && m.__cancel) m.__cancel();
+  m.remove();
+}
+function placeAutoMenu(menu, anchor) {
+  document.body.append(menu);
+  const r = anchor?.getBoundingClientRect();
+  if (S.mobile || !r || !r.width) { // phone: above the bottom bar, full width
+    menu.classList.add('sheet');
+    return;
+  }
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, r.bottom + 6))}px`;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth))}px`;
+}
+/** the list of profiles: choose (and apply), edit, delete, create */
+function openAutoMenu(anchor) {
+  closeAutoMenu();
+  const menu = h('div', { id: 'auto-menu', class: 'menu auto-menu', role: 'menu' });
+  menu.append(h('div', { class: 'menu-title' }, 'Auto-Profil'));
+  const act = activeAutoProfile();
+  for (const p of allAutoProfiles()) {
+    const row = h('div', { class: 'ap-row' });
+    const b = h('button', { role: 'menuitem', class: 'ap-pick' + (p.id === act.id ? ' current' : ''), 'data-id': p.id, title: 'Auswählen und anwenden',
+      onclick: async () => {
+        S.autoPresets.active = p.id === 'std' ? null : p.id;
+        closeAutoMenu(false);
+        updateAutoButtons();
+        storeAutoPresets();
+        if (S.recipe && S.px) { autoTone(p, { force: true }); toast(`Auto „${p.name}“ angewendet.`, { ms: 1500 }); }
+      } }, (p.id === act.id ? '✓ ' : '') + p.name, h('small', {}, autoSummary(p)));
+    row.append(b);
+    if (!p.builtin) {
+      row.append(h('button', { class: 'ap-act', title: 'Bearbeiten', 'aria-label': `${p.name} bearbeiten`, onclick: () => editAutoProfile(p, anchor) }, '✎'));
+      row.append(h('button', { class: 'ap-act ap-del', title: 'Löschen', 'aria-label': `${p.name} löschen`,
+        onclick: async () => {
+          if (!confirm(`Auto-Profil „${p.name}“ löschen?`)) return;
+          S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
+          if (S.autoPresets.active === p.id) S.autoPresets.active = null;
+          await storeAutoPresets();
+          updateAutoButtons();
+          openAutoMenu(anchor);
+        } }, '✕'));
+    }
+    menu.append(row);
+  }
+  menu.append(h('hr'), h('button', { role: 'menuitem', id: 'btn-auto-new', onclick: () => editAutoProfile(null, anchor) }, 'Neues Profil …',
+    h('small', {}, `Ausgehend von „${act.name}“, mit Vorschau am aktuellen Foto`)));
+  placeAutoMenu(menu, anchor);
+}
+/** create (p = null) or edit an own profile; every change is previewed live on the open photo */
+function editAutoProfile(p, anchor) {
+  closeAutoMenu();
+  const base = p || activeAutoProfile();
+  const draft = { ...AUTO_DEF, ...base };
+  const live = !!(S.recipe && S.px);
+  const before = live ? Object.fromEntries(AUTO_KEYS.map((k) => [k, S.recipe[k]])) : null;
+  const beforeUndo = S.autoUndo;
+  const restore = () => {
+    if (!live || !S.recipe) return;
+    AUTO_KEYS.forEach((k) => { S.recipe[k] = before[k]; });
+    S.autoUndo = beforeUndo;
+    refreshControls(); draw(); updateAutoButtons();
+  };
+  let tm = 0;
+  const preview = () => {
+    if (!live) return;
+    clearTimeout(tm);
+    tm = setTimeout(() => { if (S.recipe && S.px) autoTone(draft, { force: true, silent: true, before }); }, 120);
+  };
+  const name = h('input', { type: 'text', id: 'ap-name', maxlength: 40, value: p ? p.name : '', placeholder: 'Name, z. B. „Landschaft“' });
+  const menu = h('div', { id: 'auto-menu', class: 'menu auto-menu ap-edit' });
+  menu.append(h('div', { class: 'menu-title' }, p ? 'Auto-Profil bearbeiten' : 'Neues Auto-Profil'), h('label', { class: 'ap-field' }, h('span', {}, 'Name'), name));
+  for (const d of AUTO_PARAMS) {
+    const r = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, 'data-k': d.k });
+    r.value = String(draft[d.k]);
+    const out = h('span', { class: 'ap-val' });
+    const show = () => { out.textContent = d.pct ? (draft[d.k] ? `${draft[d.k]} %` : 'aus') : d.fmt(+draft[d.k]); };
+    show();
+    const def = AUTO_DEF[d.k];
+    r.addEventListener('input', () => { draft[d.k] = d.step < 1 ? Math.round(+r.value * 100) / 100 : Math.round(+r.value); show(); preview(); });
+    r.addEventListener('dblclick', () => { draft[d.k] = def; r.value = String(def); show(); preview(); });
+    menu.append(h('label', { class: 'ap-slider', title: d.title + ' – Doppelklick: Standard' }, h('span', {}, d.label), r, out));
+  }
+  const scene = h('input', { type: 'checkbox', id: 'ap-scene', checked: draft.scene !== false });
+  scene.addEventListener('change', () => { draft.scene = scene.checked; preview(); });
+  menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
+  menu.append(h('div', { class: 'ap-hint' }, live ? 'Vorschau am aktuellen Foto' : 'Öffne ein Foto, um die Wirkung zu sehen'));
+  const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
+    const nm = name.value.trim();
+    if (!nm) { name.focus(); toast('Bitte einen Namen eingeben.', { ms: 1800 }); return; }
+    if (allAutoProfiles().some((q) => q.name.toLowerCase() === nm.toLowerCase() && q.id !== p?.id)) { name.focus(); toast(`Ein Profil „${nm}“ gibt es schon.`, { ms: 2000 }); return; }
+    clearTimeout(tm);
+    const rec = { ...draft, name: nm, id: p?.id || `u${Date.now().toString(36)}` };
+    delete rec.builtin;
+    if (p) S.autoPresets.presets = S.autoPresets.presets.map((q) => (q.id === p.id ? rec : q));
+    else S.autoPresets.presets.push(rec);
+    S.autoPresets.active = rec.id;
+    menu.__cancel = null;
+    closeAutoMenu(false);
+    if (live && S.recipe && S.px) autoTone(rec, { force: true, before });
+    updateAutoButtons();
+    await storeAutoPresets();
+    toast(`Auto-Profil „${nm}“ gespeichert.`, { ms: 1800 });
+  } }, 'Speichern');
+  menu.append(h('div', { class: 'ap-buttons' },
+    h('button', { onclick: () => { clearTimeout(tm); closeAutoMenu(true); } }, 'Abbrechen'), save));
+  menu.__cancel = () => { clearTimeout(tm); restore(); };
+  name.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') save.click();
+    if (e.key === 'Escape') closeAutoMenu(true);
+  });
+  placeAutoMenu(menu, anchor);
+  preview();
+  name.focus();
+}
+document.addEventListener('pointerdown', (e) => {
+  const m = $('#auto-menu');
+  // the editor stays open while you look at the photo: only the list closes on outside clicks
+  if (m && !m.classList.contains('ap-edit') && !e.target.closest('#auto-menu, .auto-more, #m-bar [data-act=auto]')) closeAutoMenu();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#auto-menu')) { e.stopPropagation(); closeAutoMenu(true); } }, true);
 
 // ---------------------------------------------------------------- crop / rotate
 function cancelCrop() {
@@ -4106,7 +4291,19 @@ function setCat(cat) {
   $$('#develop > .side').forEach((x) => { x.scrollTop = 0; });
 }
 $$('#m-bar [data-cat]').forEach((b) => b.addEventListener('click', () => setCat(b.dataset.cat)));
-$('#m-bar [data-act=auto]').addEventListener('click', () => { if (S.recipe) toast(autoTone() === 'undone' ? 'Automatik zurückgenommen.' : 'Automatische Tonwerte angewendet.', { ms: 1500 }); });
+{ // tap: auto with the active profile; hold (or right click): choose / create profiles
+  const b = $('#m-bar [data-act=auto]');
+  let lp = 0, held = false;
+  b.addEventListener('pointerdown', () => { held = false; clearTimeout(lp); lp = setTimeout(() => { held = true; openAutoMenu(b); }, 550); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => b.addEventListener(t, () => clearTimeout(lp)));
+  b.addEventListener('contextmenu', (e) => { e.preventDefault(); clearTimeout(lp); if (!held) { held = true; openAutoMenu(b); } });
+  b.addEventListener('click', () => {
+    if (held) { held = false; return; }
+    if (!S.recipe) return;
+    const prof = activeAutoProfile();
+    toast(autoTone() === 'undone' ? 'Automatik zurückgenommen.' : `Automatische Tonwerte angewendet${prof.id === 'std' ? '' : ` („${prof.name}“)`}.`, { ms: 1500 });
+  });
+}
 $('#m-back').addEventListener('click', () => {
   if (S.view === 'viewer') { backToLibrary(); return; }
   if (S.view === 'vedit') {
@@ -4225,6 +4422,7 @@ function init() {
   api('/api/ai').then((a) => { S.aiInfo = a; local.renderMasks(); local.renderSpots(); }).catch(() => {});
   loadAlbums();
   loadPresets();
+  loadAutoPresets();
   route();
   if (!location.hash.startsWith('#/edit/')) loadGrid(true);
 }
