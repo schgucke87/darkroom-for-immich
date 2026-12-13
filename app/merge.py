@@ -23,11 +23,12 @@ log = logging.getLogger("darkroom.merge")
 M2020_XYZ = np.array([[0.636958, 0.144617, 0.168881],
                       [0.262700, 0.677998, 0.059302],
                       [0.000000, 0.028073, 1.060985]], np.float64)
-CAMERA_MODEL = "Immich Darkroom Linear"
+CAMERA_MODEL = "Darkroom Linear"
+CAMERA_MODELS = (CAMERA_MODEL, "Immich Darkroom Linear")  # (older files)
 
 
 # ---------------------------------------------------------------- DNG
-def write_dng(lin: np.ndarray, software: str = "Immich Darkroom", camera_model: str = CAMERA_MODEL) -> bytes:
+def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_model: str = CAMERA_MODEL) -> bytes:
     import tifffile
 
     lin = np.nan_to_num(lin, nan=0.0, posinf=0.0, neginf=0.0)
@@ -61,7 +62,7 @@ def read_dng(data: bytes) -> np.ndarray | None:
         with tifffile.TiffFile(io.BytesIO(data)) as tf:
             p = tf.pages[0]
             ucm = p.tags.get(50708)
-            if not ucm or ucm.value != CAMERA_MODEL:
+            if not ucm or ucm.value not in CAMERA_MODELS:
                 return None
             be_t = p.tags.get(50730)
             be = be_t.value[0] / be_t.value[1] if be_t else 0.0

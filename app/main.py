@@ -1,4 +1,7 @@
-"""Immich Darkroom - web app for developing / editing photos stored in Immich."""
+"""Darkroom for Immich - web app for developing / editing photos stored in Immich.
+
+Copyright (C) 2026 schgucke87 and contributors.  Free software under the GNU Affero
+General Public License v3.0 (see LICENSE); not affiliated with Immich or FUTO."""
 from __future__ import annotations
 
 import asyncio
@@ -64,6 +67,9 @@ def _app_version() -> str:
 
 
 APP_VERSION = os.environ.get("APP_VERSION") or _app_version()
+# AGPL-3.0 section 13: users of the web app can get its source.  Point this at your own
+# repository when you run a modified version for others.
+SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/immich-darkroom"
 
 (DATA / "originals").mkdir(parents=True, exist_ok=True)
 (DATA / "drafts").mkdir(parents=True, exist_ok=True)
@@ -73,7 +79,7 @@ APP_VERSION = os.environ.get("APP_VERSION") or _app_version()
 (DATA / "aimask").mkdir(parents=True, exist_ok=True)
 AC.configure(DATA)
 
-app = FastAPI(title="Immich Darkroom")
+app = FastAPI(title="Darkroom for Immich")
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 immich: Immich | None = None
 
@@ -499,9 +505,9 @@ async def status():
         me = await immich.me()
         public = os.environ.get("IMMICH_PUBLIC_URL") or os.environ.get("IMMICH_URL", "")
         public = public.rstrip("/").removesuffix("/api")
-        return {"ok": True, "immich": v, "user": {"name": me.get("name")}, "publicUrl": public, "auth": auth.enabled}
+        return {"ok": True, "immich": v, "user": {"name": me.get("name")}, "publicUrl": public, "auth": auth.enabled, "source": SOURCE_URL}
     except Exception as e:
-        return {"ok": False, "error": str(e), "auth": auth.enabled}
+        return {"ok": False, "error": str(e), "auth": auth.enabled, "source": SOURCE_URL}
 
 
 # Immich's search does not report stacks, so the library would show every
@@ -1573,7 +1579,7 @@ def _exiftool_copy(src: bytes, src_name: str, dst: bytes, dst_ext: str, w: int, 
             "--OtherImage", "--MakerNotes", "--MakerNotes:all", "--Orientation",
             "-Orientation=1", "-n",
             f"-ExifImageWidth={w}", f"-ExifImageHeight={h}",
-            "-Software=Immich Darkroom",
+            "-Software=Darkroom for Immich",
             f"-ImageUniqueID={uid}",
             *(extra or []),
             str(dp),

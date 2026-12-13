@@ -1,9 +1,13 @@
 <img src="static/icons/icon-192.png" width="72" align="right" alt="">
 
-# Immich Darkroom
+# Darkroom for Immich
 
 Eine Web-App, um Fotos aus [Immich](https://immich.app) zu entwickeln, ähnlich wie in Lightroom.
 Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt immer unverändert**.
+
+> Ein unabhängiges Projekt – **nicht** mit Immich oder FUTO verbunden und nicht von ihnen
+> unterstützt. „Lightroom“ ist eine Marke von Adobe und dient hier nur zum Vergleich.
+> Freie Software unter der [GNU AGPL-3.0](#lizenz).
 
 ## Funktionen
 
@@ -304,7 +308,7 @@ wischen = nächstes/vorheriges Foto (das Foto folgt dem Finger, das nächste gle
 kurzes Wischen federt zurück), zwei Finger = zoomen, Doppeltippen = 1:1, gedrückt halten = Vorher,
 waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek lange drücken = auswählen.
 
-## Arbeiten wie in Lightroom: bearbeiten, weiter, später speichern
+## Arbeiten im Fluss: bearbeiten, weiter, später speichern
 
 - **Entwürfe:** Bearbeiten und einfach zum nächsten Foto weiterschalten – die Änderungen bleiben als
   Entwurf beim Foto (auf dem Server, auch nach einem Neustart). In der Bibliothek sind solche Fotos
@@ -475,6 +479,7 @@ Danach: *Docker → Add Container → Template: immich-darkroom*.
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
+| `SOURCE_URL` | Link „Quellcode“ in den Einstellungen (Standard: dieses Repository) – wer eine veränderte Fassung für andere betreibt, trägt hier sein eigenes Repository ein (AGPL-3.0, Abschnitt 13) |
 | `NVIDIA_VISIBLE_DEVICES` | nur `:latest-cuda`: GPU-ID oder `all` (zusätzlich `--runtime=nvidia`) |
 
 Alternativ mit Docker Compose: siehe `docker-compose.yml`.
@@ -623,3 +628,17 @@ N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis 
 - KI-Masken nur für Himmel und Motiv (keine Personen, Hintergrund, Objektauswahl per Klick)
 - Keine Kameraprofile/Kalibrierung und kein Softproof
 - Export nur in sRGB
+
+## Lizenz
+
+Copyright © 2026 schgucke87 und Mitwirkende.
+
+Darkroom for Immich ist freie Software: Du darfst sie unter den Bedingungen der
+**GNU Affero General Public License, Version 3** ([LICENSE](LICENSE)) nutzen, verändern und
+weitergeben. Kurz gesagt: Wer eine veränderte Fassung weitergibt – oder sie über das Netz für
+andere betreibt –, muss den Quellcode dieser Fassung unter derselben Lizenz zugänglich machen.
+Für die eigene Nutzung, auch verändert, gilt nichts davon. Die Software kommt ohne jede Gewährleistung.
+
+Die App zeigt in den Einstellungen einen Link zum Quellcode (`SOURCE_URL`). Das Docker-Image
+enthält Komponenten und KI-Modelle anderer Projekte unter deren eigenen Lizenzen
+(Apache-2.0, MIT, BSD, LGPL, GPL u. a.) – Übersicht in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

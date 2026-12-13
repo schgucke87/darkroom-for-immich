@@ -57,6 +57,11 @@ ADD --chmod=644 --checksum=sha256:60920e99c45464f2ba57bee2ad08c919a52bbf852739e9
     /app/models/isnet_general.onnx
 COPY app ./app
 COPY static ./static
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
+LABEL org.opencontainers.image.title="Darkroom for Immich" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/schgucke87/immich-darkroom" \
+      org.opencontainers.image.description="Fotos aus Immich entwickeln - unabhängiges Projekt, nicht mit Immich/FUTO verbunden"
 
 ENV DATA_DIR=/data \
     PROXY_SIZE=2048 \
