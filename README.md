@@ -203,7 +203,7 @@ Gerechnet wird mit onnxruntime:
 - **CUDA-Image** (`:latest-cuda`): auf einer NVIDIA-Grafikkarte, deutlich schneller. Gebaut mit
   CUDA 12, damit auch Pascal-Karten wie die **GTX 1050 (2 GB)** laufen. Auf Unraid:
   1. Plugin **Nvidia-Driver** installieren (für GTX 10xx einen Treiber bis Version 580 wählen).
-  2. Im Container: Repository `ghcr.io/schgucke87/immich-darkroom:latest-cuda`,
+  2. Im Container: Repository `ghcr.io/schgucke87/darkroom-for-immich:latest-cuda`,
      *Extra Parameters* `--runtime=nvidia`, Variable `NVIDIA_VISIBLE_DEVICES` = GPU-ID aus dem Plugin.
   3. `DENOISE_GPU_MB` (Standard 1500) begrenzt den Grafikspeicher; bei 2 GB so lassen.
 
@@ -444,8 +444,12 @@ in den Immich-Metadaten, also auch solche, die vor dieser Funktion gespeichert w
 ### 1. Image bauen lassen (einmalig)
 
 Repository nach GitHub pushen. Der Workflow `.github/workflows/docker.yml` baut das Image automatisch
-und legt es als `ghcr.io/schgucke87/immich-darkroom:latest` ab, dazu die Variante mit
+und legt es als `ghcr.io/schgucke87/darkroom-for-immich:latest` ab, dazu die Variante mit
 GPU-Unterstützung fürs KI-Entrauschen als `:latest-cuda` (siehe „KI-Entrauschen“).
+Unter dem früheren Namen `ghcr.io/schgucke87/immich-darkroom` wird dasselbe Image weiter
+veröffentlicht, bestehende Installationen bekommen also weiter Updates. Umstellen ist trotzdem
+empfohlen: im Container nur *Repository* auf `ghcr.io/schgucke87/darkroom-for-immich:latest`
+(bzw. `:latest-cuda`) ändern – Daten-Ordner und Einstellungen bleiben, wie sie sind.
 Ist das Repository privat, stelle das Paket in GitHub unter *Packages → Package settings* auf
 „public“ oder hinterlege auf Unraid einen Registry-Login.
 
@@ -458,9 +462,9 @@ Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige R
 
 ### 3. Container anlegen
 
-Lege `unraid/immich-darkroom.xml` unter `/boot/config/plugins/dockerMan/templates-user/my-immich-darkroom.xml`
-ab (das Template zeigt bereits auf `ghcr.io/schgucke87/immich-darkroom:latest`).
-Danach: *Docker → Add Container → Template: immich-darkroom*.
+Lege `unraid/darkroom-for-immich.xml` unter `/boot/config/plugins/dockerMan/templates-user/my-darkroom-for-immich.xml`
+ab (das Template zeigt bereits auf `ghcr.io/schgucke87/darkroom-for-immich:latest`).
+Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 
 | Variable | Bedeutung |
 |---|---|

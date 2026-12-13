@@ -28,7 +28,10 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/immich-darkroom
+          # new name, and the old one so that existing installations keep getting updates
+          images: |
+            ghcr.io/${{ github.repository_owner }}/darkroom-for-immich
+            ghcr.io/${{ github.repository_owner }}/immich-darkroom
           # cpu: latest, 1.2.3, sha-…   cuda: latest-cuda, 1.2.3-cuda, sha-…-cuda
           flavor: |
             suffix=${{ matrix.variant == 'cuda' && '-cuda' || '' }},onlatest=true

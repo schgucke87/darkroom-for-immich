@@ -60,7 +60,7 @@ COPY static ./static
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 LABEL org.opencontainers.image.title="Darkroom for Immich" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
-      org.opencontainers.image.source="https://github.com/schgucke87/immich-darkroom" \
+      org.opencontainers.image.source="https://github.com/schgucke87/darkroom-for-immich" \
       org.opencontainers.image.description="Fotos aus Immich entwickeln - unabhängiges Projekt, nicht mit Immich/FUTO verbunden"
 
 ENV DATA_DIR=/data \

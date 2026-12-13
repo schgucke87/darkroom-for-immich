@@ -3858,7 +3858,7 @@ function openSettings() {
       h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „KI-Berechnung“: die gilt für den Server).`),
       h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
         h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
-        h('a', { href: S.status?.source || 'https://github.com/schgucke87/immich-darkroom', target: '_blank', rel: 'noopener' }, 'Quellcode'),
+        h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
         ' · ein unabhängiges Projekt, nicht mit Immich oder FUTO verbunden.')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => modal(null) }, 'Fertig')),
   ]);

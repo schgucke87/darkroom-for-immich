@@ -1,5 +1,5 @@
 {
-  "name": "immich-darkroom-tests",
+  "name": "darkroom-for-immich-tests",
   "private": true,
   "type": "module",
   "scripts": {

@@ -69,7 +69,7 @@ def _app_version() -> str:
 APP_VERSION = os.environ.get("APP_VERSION") or _app_version()
 # AGPL-3.0 section 13: users of the web app can get its source.  Point this at your own
 # repository when you run a modified version for others.
-SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/immich-darkroom"
+SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/darkroom-for-immich"
 
 (DATA / "originals").mkdir(parents=True, exist_ok=True)
 (DATA / "drafts").mkdir(parents=True, exist_ok=True)
