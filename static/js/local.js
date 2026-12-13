@@ -673,6 +673,6 @@ export function initLocal(ctx) {
   return {
     masksBox, spotsBox, renderMasks, renderSpots, drawOverlay, syncBrush, key,
     reset() { S.maskSel = -1; S.spotSel = -1; cache.clear(); S.brushSig = null; live = null; drag = null; },
-    showMask() { return S.tool === 'mask' && S.maskShow && S.maskSel >= 0 ? S.maskSel : -1; },
+    showMask() { return S.tool === 'mask' && (S.maskShow || S.maskReveal) && S.maskSel >= 0 ? S.maskSel : -1; },
   };
 }

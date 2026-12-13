@@ -2935,6 +2935,7 @@ function syncAi() {
 async function loadAi(kind) {
   const id = S.id;
   S.ai[kind] = 'loading'; aiBadge();
+  S.aiT0 = performance.now(); depthScan(); // the same scan over the photo as for the depth
   try {
     const r = await authFetch(`/api/aimask/${id}/${kind}`);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText || `Fehler ${r.status}`);
@@ -2949,6 +2950,12 @@ async function loadAi(kind) {
     if (S.id !== id) return;
     R.setAi(kind, { w: c.width, h: c.height, data });
     S.ai[kind] = 'ok';
+    // show what was found for a moment (like the depth map): the mask overlay
+    const mi = (S.recipe?.masks || []).findIndex((m) => m.type === kind);
+    if (S.tool === 'mask' && mi >= 0 && S.maskSel === mi && !S.maskShow) {
+      const tk = (S.maskReveal = {});
+      setTimeout(() => { if (S.maskReveal === tk) { S.maskReveal = null; draw(); } }, 1400);
+    }
     let cover = 0;
     for (let i = 0; i < data.length; i += 7) cover += data[i];
     if (cover / (data.length / 7) < 2) toast(kind === 'sky' ? 'Kein Himmel gefunden.' : 'Kein Motiv gefunden.');
@@ -2964,7 +2971,7 @@ function aiBadge() {
   if (!b) return;
   const what = [];
   if (S.eraseBusy && !S.erasePending?.length) what.push('Wird aktualisiert…'); // (new removals: the label sits on the photo)
-  for (const k in AI_NAMES) if (S.ai?.[k] === 'loading') what.push(`${AI_NAMES[k]} wird erkannt…`);
+  // (sky / subject detection: shown on the photo, like the depth scan)
   b.querySelector('.txt').textContent = what.join(' · ');
   b.classList.toggle('hidden', !what.length);
 }
@@ -3020,18 +3027,26 @@ async function loadDepth(force = false) {
   }
 }
 /** overlay over the photo while the depth is estimated: a scan sweeping over the picture */
-function depthScan() {
+function depthScan(frame) {
+  if (!frame && S.scanOn) return; // already running
   const el = $('#depth-scan');
-  const on = S.depthLoading && S.depthLoading === S.id && S.view === 'develop';
+  const depth = S.depthLoading && S.depthLoading === S.id;
+  const ai = Object.keys(AI_NAMES).filter((k) => S.ai?.[k] === 'loading');
+  const on = (depth || ai.length > 0) && S.view === 'develop';
   el.classList.toggle('hidden', !on);
+  S.scanOn = on;
   if (!on) return;
+  const what = [...(depth ? ['Tiefe'] : []), ...ai.map((k) => AI_NAMES[k])];
+  const txt = `${what.join(' und ')} ${what.length > 1 ? 'werden' : 'wird'} erkannt …`;
+  const w = $('#depth-scan-what');
+  if (w.textContent !== txt) w.textContent = txt;
   const sr = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
   const l = Math.max(0, cr.left - sr.left), t = Math.max(0, cr.top - sr.top);
   const r = Math.min(sr.width, cr.right - sr.left), b = Math.min(sr.height, cr.bottom - sr.top);
   Object.assign(el.style, { left: `${l}px`, top: `${t}px`, width: `${Math.max(0, r - l)}px`, height: `${Math.max(0, b - t)}px` });
-  const sec = Math.floor((performance.now() - S.depthT0) / 1000);
+  const sec = Math.floor((performance.now() - (depth ? S.depthT0 : S.aiT0)) / 1000);
   $('#depth-scan-t').textContent = sec >= 2 ? ` ${sec} s` : '';
-  requestAnimationFrame(depthScan);
+  requestAnimationFrame(() => depthScan(true));
 }
 /** median depth (0..100) around source position u,v (radius r, fraction of the long edge) */
 function depthAt(u, v, r = 0.015) {

@@ -67,7 +67,14 @@ await openPanel('Masken');
 await page.waitForSelector('button[data-ai="sky"]:not([disabled])');
 await page.click('button[data-ai="sky"]');
 ok(await page.evaluate(() => window.__darkroom.recipe.masks[0]?.type === 'sky'), 'sky mask added');
+await page.waitForTimeout(300);
+ok(await page.evaluate(() => window.__darkroom.ai.sky === 'ok' || (!document.querySelector('#depth-scan').classList.contains('hidden')
+  && /Himmel wird erkannt/.test(document.querySelector('#depth-scan').textContent))), 'scan over the photo while the sky is detected');
+await page.screenshot({ path: `${out}/ai_sky_scan.png` });
 await page.waitForFunction(() => window.__darkroom.ai.sky === 'ok', null, { timeout: 90000 });
+ok(await page.evaluate(() => !!window.__darkroom.maskReveal), 'found sky shown for a moment');
+await page.screenshot({ path: `${out}/ai_sky_reveal.png` });
+await page.waitForFunction(() => !window.__darkroom.maskReveal && document.querySelector('#depth-scan').classList.contains('hidden'), null, { timeout: 5000 });
 ok(await page.isHidden('#ai-badge'), 'progress badge gone');
 await page.locator('.mask-detail .slider', { hasText: 'Belichtung' }).locator('input.val').fill('-1.5');
 await page.keyboard.press('Enter');
@@ -92,6 +99,12 @@ const p1b = await pixels();
 const t0 = await tile({ ...recipe, masks: [] }), d0 = diff(t0, p0);
 ok(diff(t1, p1b) < d0 + 1.5, `server render matches the preview (${diff(t1, p1b).toFixed(2)}, without masks ${d0.toFixed(2)})`);
 ok(mean(t1, SKY) < mean(p0, SKY) - 25, 'server render: sky darker');
+// a mask that only changes the temperature (the tint stays a single value) renders on the server too
+{
+  const rt = { ...recipe, masks: [{ ...recipe.masks[0], adj: { temp: -40 } }] };
+  const tt = await tile(rt);
+  ok(tt && diff(tt, t0) > 2, 'server render with a temperature-only mask');
+}
 // with a lens correction the map still sits on the sky (sampled at the source position) - same on the server
 await page.evaluate(() => { window.__darkroom.recipe.lens.manual = 60; window.dispatchEvent(new Event('resize')); });
 await page.waitForTimeout(500);
@@ -115,6 +128,7 @@ await page.waitForFunction(() => window.__darkroom.ai.subject === 'ok' || window
 ok(await page.evaluate(() => window.__darkroom.ai.subject === 'ok' && window.__darkroom.recipe.masks[1]?.type === 'subject'), 'subject mask loaded');
 const mapsz = await page.evaluate(() => [window.__darkroom.ai, document.querySelector('.mask-list').textContent]);
 ok(mapsz[1].includes('Himmel') && mapsz[1].includes('Motiv'), 'both masks listed');
+await page.waitForFunction(() => !window.__darkroom.maskReveal, null, { timeout: 5000 });
 
 // ------------------------------------------------------------ remove an object
 await page.click('#btn-heal');
@@ -196,7 +210,9 @@ ok(clip && !('erase' in clip) && clip.masks?.length === 2, 'copied settings with
 await page.locator('#panels .spots button', { hasText: 'Alle' }).click();
 await page.waitForTimeout(800);
 ok(await page.evaluate(() => !window.__darkroom.pxErase && window.__darkroom.recipe.erase.length === 0), 'all removals taken back');
-ok(diff(await pixels(), pe0) < 0.5, 'preview without removals');
+await page.waitForFunction(() => !document.querySelector('.xfade'), null, { timeout: 3000 }).catch(() => {});
+await page.waitForTimeout(200);
+{ const dd = diff(await pixels(), pe0); ok(dd < 0.5, `preview without removals (${dd.toFixed(2)})`); }
 // settings: where the AI runs (graphics card / processor), stored on the server
 await page.click('#btn-settings');
 await page.waitForSelector('#ai-settings select[data-task="retouch"]');

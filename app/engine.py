@@ -666,8 +666,8 @@ def tone_display_v(c, contrast, whites, blacks) -> np.ndarray:
 
 def wb_mult_v(temp, tint):
     """wb_mult for per-pixel temp/tint arrays -> (..., 3)."""
-    a = np.asarray(temp, np.float32) / 100.0 * 0.9
-    t = np.asarray(tint, np.float32) / 100.0 * 0.6
+    # a mask may change only one of them: the other is still a scalar
+    a, t = np.broadcast_arrays(np.asarray(temp, np.float32) / 100.0 * 0.9, np.asarray(tint, np.float32) / 100.0 * 0.6)
     m = np.stack([np.exp2(a), np.exp2(-t), np.exp2(-a)], axis=-1)
     return (m / (m @ YC)[..., None]).astype(np.float32)
 

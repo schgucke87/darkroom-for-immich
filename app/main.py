@@ -1477,7 +1477,7 @@ class Batch:
                 await self.save(job)
                 self.done += 1
             except Exception as e:
-                log.warning("background save %s failed: %s", job["id"], e)
+                log.exception("background save %s failed", job["id"])
                 name = job["id"]
                 try:
                     name = (await immich.asset(job["id"])).get("originalFileName") or name

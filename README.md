@@ -264,7 +264,8 @@ Synchronisieren übertragen sie nicht.
 **KI-Masken:** unter *Masken* „+ Himmel“ und „+ Motiv“. Der Himmel wird aus der Tiefenkarte (die
 auch die Objektivunschärfe nutzt: der Himmel liegt „unendlich weit“) und den Farben erkannt, mit
 Kanten, die Ästen und Bergrücken folgen; das Motiv (das Hauptobjekt im Bild) mit **ISNet**
-(Apache-2.0). Beides dauert beim ersten Mal 1–4 s und wird dann pro Foto gespeichert. Die Masken
+(Apache-2.0). Beides dauert beim ersten Mal 1–4 s (währenddessen läuft der Scan über das Foto, danach
+leuchtet die gefundene Fläche kurz auf) und wird dann pro Foto gespeichert. Die Masken
 lassen sich wie alle anderen umkehren („alles außer dem Himmel“), mit dem Pinsel ergänzen und auf
 einen Helligkeitsbereich begrenzen. Beim Synchronisieren auf andere Fotos wird der Himmel dort
 jeweils neu erkannt.
