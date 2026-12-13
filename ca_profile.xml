@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Maintainer>
+  <Icon>https://raw.githubusercontent.com/schgucke87/darkroom-for-immich/main/static/icons/unraid.png</Icon>
+  <Profile>Darkroom for Immich is a self-hosted, browser-based photo editor for Immich libraries: RAW development, local masks, AI denoise, AI object removal and lens blur. Edits are saved as new photos stacked on the untouched original. The user interface is in German. Independent project, not affiliated with Immich or FUTO; free software under the GNU AGPL-3.0. Bug reports and questions go to the project's GitHub issues.</Profile>
+  <WebPage>https://github.com/schgucke87/darkroom-for-immich</WebPage>
+</Maintainer>

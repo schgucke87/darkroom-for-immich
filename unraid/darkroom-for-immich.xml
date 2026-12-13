@@ -6,26 +6,38 @@
   <Network>bridge</Network>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Overview>Darkroom for Immich: Fotos aus Immich entwickeln (RAW, Belichtung, Kurven, HSL, Color Grading, Zuschnitt …). Das Original bleibt unverändert; die Bearbeitung wird als neues Foto im Stapel über dem Original gespeichert. Mit KI-Entrauschen und Objektivunschärfe (Bokeh). KI-Entrauschen mit NVIDIA-Grafikkarte: Repository auf ghcr.io/schgucke87/darkroom-for-immich:latest-cuda ändern, bei „Extra Parameters“ --runtime=nvidia eintragen und unten die GPU-ID setzen (Plugin „Nvidia-Driver“ nötig; GTX 10xx braucht einen Treiber bis Version 580).</Overview>
-  <Category>MediaApp:Photos</Category>
-  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <Support>https://github.com/schgucke87/darkroom-for-immich/issues</Support>
+  <Project>https://github.com/schgucke87/darkroom-for-immich</Project>
+  <ReadMe>https://github.com/schgucke87/darkroom-for-immich#readme</ReadMe>
+  <TemplateURL>https://raw.githubusercontent.com/schgucke87/darkroom-for-immich/main/unraid/darkroom-for-immich.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/schgucke87/darkroom-for-immich/main/static/icons/unraid.png</Icon>
-  <Config Name="WebUI Port" Target="8080" Default="8090" Mode="tcp" Description="Port der Weboberfläche" Type="Port" Display="always" Required="true" Mask="false">8090</Config>
-  <Config Name="Immich URL" Target="IMMICH_URL" Default="http://192.168.1.10:2283" Description="Adresse, unter der der Container Immich erreicht (z. B. http://UNRAID-IP:2283)" Type="Variable" Display="always" Required="true" Mask="false"></Config>
-  <Config Name="Immich API Key" Target="IMMICH_API_KEY" Default="" Description="Immich → Kontoeinstellungen → API-Schlüssel (Rechte: asset.read, asset.view, asset.download, asset.upload, asset.update, asset.delete, asset.copy, album.read, stack.read, stack.create, user.read, tag.read, tag.create, tag.asset)" Type="Variable" Display="always" Required="true" Mask="true"></Config>
-  <Config Name="Immich öffentliche URL" Target="IMMICH_PUBLIC_URL" Default="" Description="Optional: URL für 'In Immich öffnen'-Links im Browser" Type="Variable" Display="always" Required="false" Mask="false"></Config>
-  <Config Name="Benutzername" Target="APP_USERNAME" Default="" Description="Benutzername für die Anmeldeseite (empfohlen, zusammen mit dem Passwort)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
-  <Config Name="Dawarich-URL" Target="DAWARICH_URL" Default="" Description="Optional für Geotagging: Adresse deines Dawarich-Servers, z. B. http://192.168.1.10:3000" Type="Variable" Display="always" Required="false" Mask="false"></Config>
-  <Config Name="Dawarich-API-Key" Target="DAWARICH_API_KEY" Default="" Description="API-Key aus Dawarich (Konto/Einstellungen)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="Passwort" Target="APP_PASSWORD" Default="" Description="Passwort für die Anmeldeseite. Dringend empfohlen, da die App mit deinem API-Key arbeitet – ohne Passwort ist sie offen." Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="Daten" Target="/data" Default="/mnt/user/appdata/darkroom-for-immich" Mode="rw" Description="Cache, Entwürfe, Vorgaben" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/darkroom-for-immich</Config>
-  <Config Name="Angemeldet bleiben (Tage)" Target="SESSION_DAYS" Default="30" Description="Wie lange die Anmeldung per Cookie gültig bleibt (max. 400)" Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>
-  <Config Name="Vorschaugröße" Target="PROXY_SIZE" Default="2048" Description="Größte erlaubte lange Kante der Live-Vorschau in Pixeln (die Größe selbst wird in der App unter Einstellungen gewählt)" Type="Variable" Display="advanced" Required="false" Mask="false">2048</Config>
-  <Config Name="Cache (MB)" Target="CACHE_MB" Default="2000" Description="Platz für zwischengespeicherte Originale" Type="Variable" Display="advanced" Required="false" Mask="false">2000</Config>
-  <Config Name="Vorschau-Cache (MB)" Target="PROXY_CACHE_MB" Default="1500" Description="Platz für fertige Vorschauen (je 3–12 MB) – bereits geöffnete Fotos laden dann sofort" Type="Variable" Display="advanced" Required="false" Mask="false">1500</Config>
-  <Config Name="Bilder im RAM" Target="MEM_IMAGES" Default="2" Description="Anzahl entwickelter Bilder im Arbeitsspeicher (je ca. 0,5–1 GB bei 24–45 MP)" Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
-  <Config Name="GPU (NVIDIA)" Target="NVIDIA_VISIBLE_DEVICES" Default="" Description="Nur für das :latest-cuda-Image: GPU-ID aus dem Nvidia-Driver-Plugin (z. B. GPU-xxxx) oder all. Zusätzlich bei Extra Parameters: --runtime=nvidia" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
-  <Config Name="NVIDIA-Fähigkeiten" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,utility" Description="Nur für das :latest-cuda-Image" Type="Variable" Display="advanced" Required="false" Mask="false">compute,utility</Config>
-  <Config Name="Entrauschen auf" Target="DENOISE_DEVICE" Default="auto" Description="Startwert: auto = Grafikkarte wenn vorhanden, sonst Prozessor; cpu = immer Prozessor. Danach in der App unter Einstellungen - KI-Berechnung (auch für Tiefe und Retusche)" Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
-  <Config Name="GPU-Speicher (MB)" Target="DENOISE_GPU_MB" Default="1500" Description="Obergrenze des Grafikspeichers fürs Entrauschen (GTX 1050 mit 2 GB: 1500)" Type="Variable" Display="advanced" Required="false" Mask="false">1500</Config>
+  <Overview>Darkroom for Immich is a browser-based photo editor for your Immich library: RAW development, exposure, tone curves, HSL, color grading, local masks, crop and perspective, AI denoise, AI object removal, AI subject/sky masks and lens blur (bokeh). The original is never changed; edits are saved as a new photo stacked on top of the original, so albums, favorites and metadata stay with your library. Note: the user interface is in German.
+
+Requires a running Immich server and an Immich API key. For GPU-accelerated AI tools on NVIDIA cards, change Repository to ghcr.io/schgucke87/darkroom-for-immich:latest-cuda, add --runtime=nvidia to Extra Parameters and set the GPU ID below (needs the Nvidia-Driver plugin; GTX 10xx cards need driver 580 or older).
+
+Independent project, not affiliated with Immich or FUTO. Free software under the GNU AGPL-3.0.</Overview>
+  <Requires>A running Immich server and an Immich API key with the permissions listed in the API key field.</Requires>
+  <Category>MediaApp:Photos</Category>
+  <ExtraSearchTerms>immich photo editor raw darkroom denoise</ExtraSearchTerms>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <Config Name="WebUI Port" Target="8080" Default="8090" Mode="tcp" Description="Port of the web interface" Type="Port" Display="always" Required="true" Mask="false">8090</Config>
+  <Config Name="Immich URL" Target="IMMICH_URL" Default="http://192.168.1.10:2283" Description="Address the container uses to reach Immich, e.g. http://UNRAID-IP:2283" Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Immich API Key" Target="IMMICH_API_KEY" Default="" Description="Immich: Account Settings, API Keys. Permissions: asset.read, asset.view, asset.download, asset.upload, asset.update, asset.delete, asset.copy, album.read, stack.read, stack.create, user.read, tag.read, tag.create, tag.asset" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Immich public URL" Target="IMMICH_PUBLIC_URL" Default="" Description="Optional: URL used for 'Open in Immich' links in the browser" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Username" Target="APP_USERNAME" Default="" Description="Username for the login page (recommended, together with the password)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Password" Target="APP_PASSWORD" Default="" Description="Password for the login page. Strongly recommended: the app works with your Immich API key, without a password it is open to anyone who can reach it." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Dawarich URL" Target="DAWARICH_URL" Default="" Description="Optional, for geotagging: address of your Dawarich server, e.g. http://192.168.1.10:3000" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Dawarich API Key" Target="DAWARICH_API_KEY" Default="" Description="Optional: API key from Dawarich (account settings)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/darkroom-for-immich" Mode="rw" Description="Cache, drafts and presets" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/darkroom-for-immich</Config>
+  <Config Name="Stay logged in (days)" Target="SESSION_DAYS" Default="30" Description="How long the login cookie stays valid (max. 400)" Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>
+  <Config Name="Preview size" Target="PROXY_SIZE" Default="2048" Description="Largest allowed long edge of the live preview in pixels (the size itself is chosen in the app settings)" Type="Variable" Display="advanced" Required="false" Mask="false">2048</Config>
+  <Config Name="Cache (MB)" Target="CACHE_MB" Default="2000" Description="Space for cached originals" Type="Variable" Display="advanced" Required="false" Mask="false">2000</Config>
+  <Config Name="Preview cache (MB)" Target="PROXY_CACHE_MB" Default="1500" Description="Space for finished previews (3-12 MB each), so photos opened before load instantly" Type="Variable" Display="advanced" Required="false" Mask="false">1500</Config>
+  <Config Name="Images in RAM" Target="MEM_IMAGES" Default="2" Description="Number of developed images kept in memory (about 0.5-1 GB each at 24-45 MP)" Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="GPU (NVIDIA)" Target="NVIDIA_VISIBLE_DEVICES" Default="" Description="Only for the :latest-cuda image: GPU ID from the Nvidia-Driver plugin (e.g. GPU-xxxx) or all. Also add --runtime=nvidia to Extra Parameters" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="NVIDIA capabilities" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,utility" Description="Only for the :latest-cuda image" Type="Variable" Display="advanced" Required="false" Mask="false">compute,utility</Config>
+  <Config Name="AI device" Target="DENOISE_DEVICE" Default="auto" Description="Initial value: auto = GPU if available, otherwise CPU; cpu = always CPU. Can be changed later in the app settings" Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
+  <Config Name="GPU memory for denoise (MB)" Target="DENOISE_GPU_MB" Default="1500" Description="Upper limit of GPU memory for AI denoise (GTX 1050 with 2 GB: 1500)" Type="Variable" Display="advanced" Required="false" Mask="false">1500</Config>
+  <Config Name="GPU memory for other AI tools (MB)" Target="AI_GPU_MB" Default="" Description="Upper limit of GPU memory for depth detection and retouching (empty = same as denoise)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Source code URL" Target="SOURCE_URL" Default="" Description="Optional: source link shown in the app settings. Only needed if you run a modified version for others (AGPL-3.0 section 13)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>

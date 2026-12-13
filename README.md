@@ -471,7 +471,11 @@ Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige R
 
 ### 3. Container anlegen
 
-Lege `unraid/darkroom-for-immich.xml` unter `/boot/config/plugins/dockerMan/templates-user/my-darkroom-for-immich.xml`
+**Über Community Applications** (sobald die App dort freigegeben ist): *Apps* → nach
+„Darkroom for Immich“ suchen → *Install*. Die Beschreibungen im Template sind auf Englisch,
+die App selbst ist auf Deutsch.
+
+**Von Hand:** Lege `unraid/darkroom-for-immich.xml` unter `/boot/config/plugins/dockerMan/templates-user/my-darkroom-for-immich.xml`
 ab (das Template zeigt bereits auf `ghcr.io/schgucke87/darkroom-for-immich:latest`).
 Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 
@@ -496,6 +500,20 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `NVIDIA_VISIBLE_DEVICES` | nur `:latest-cuda`: GPU-ID oder `all` (zusätzlich `--runtime=nvidia`) |
 
 Alternativ mit Docker Compose: siehe `docker-compose.yml`.
+
+### In Community Applications veröffentlichen (für Maintainer)
+
+Das Repository ist so aufgebaut, wie es [ca.unraid.net](https://ca.unraid.net/submit/help) verlangt:
+öffentlich, `LICENSE` (AGPL-3.0) und `ca_profile.xml` im Hauptordner, ein Template pro App
+(`unraid/darkroom-for-immich.xml` mit `Repository`, `Support`, `Project`, `TemplateURL`, `Icon`).
+
+1. Optional, aber üblich: im Unraid-Forum (Bereich *Docker Containers*) einen Support-Thread anlegen
+   und dessen Link als `<Support>` im Template und als `<Forum>` in `ca_profile.xml` eintragen.
+   Bis dahin zeigt `<Support>` auf die GitHub-Issues.
+2. Auf [ca.unraid.net/submit/new](https://ca.unraid.net/submit/new) mit dem Unraid-Konto anmelden,
+   dieses Repository eintragen, *Validate* und *Scan* ausführen und zur Prüfung einreichen.
+3. Nach der Freigabe kann es bis zu 48 Stunden dauern, bis die App in *Apps* erscheint.
+   Spätere Änderungen am Template übernimmt Community Applications von selbst.
 
 ## Anmeldung und Zugriff übers Internet
 
