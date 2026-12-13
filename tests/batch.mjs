@@ -1,4 +1,4 @@
-// Lightroom-like workflow: drafts, background saving, auto-save on next photo,
+// Editing workflow: drafts, background saving, auto-save on next photo,
 // selection + "Einstellungen übertragen" (needs a fresh mock).
 // Usage: node tests/batch.mjs <outdir>
 import { createRequire } from 'node:module';

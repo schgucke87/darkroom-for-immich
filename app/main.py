@@ -1320,7 +1320,7 @@ async def lens_search(q: str = ""):
 
 @app.post("/api/upright/{asset_id}")
 async def upright(asset_id: str, body: dict = Body(...)):
-    """Automatic perspective (like Lightroom's Upright): finds straight lines and
+    """Automatic perspective: finds straight lines and
     returns the transform that makes them vertical / horizontal."""
     ld = await load(asset_id)
     recipe = E.merge_recipe(body.get("recipe"), ld.mode)
@@ -1414,7 +1414,7 @@ async def _original_of(asset_id: str) -> str:
 
 @app.post("/api/sync")
 async def sync_settings(body: dict = Body(...)):
-    """Apply settings (like Lightroom "Synchronisieren") to several photos.
+    """Apply settings ("Einstellungen übertragen") to several photos.
     They become drafts; crop/rotation of each photo is kept."""
     ids = [str(i) for i in body.get("ids") or []]
     part = body.get("recipe")
@@ -2164,7 +2164,7 @@ class Merges:
             except ImmichError as e:
                 log.warning("denoise post-processing: %s", e)
             # development continues on the new file: the photo's settings (raw
-            # sources), with the manual noise reduction off like in Lightroom
+            # sources), with the manual noise reduction off
             rec = None
             if E.is_raw_name(a.get("originalFileName") or ""):
                 d = read_draft(sid)

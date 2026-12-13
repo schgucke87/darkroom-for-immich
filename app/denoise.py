@@ -1,4 +1,4 @@
-"""AI noise reduction (like Lightroom's "Denoise"): a pretrained network
+"""AI noise reduction: a pretrained network
 (SCUNet, real-noise model) run with onnxruntime on the GPU (CUDA) when there
 is one, else on the CPU.
 
@@ -215,8 +215,7 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
 
 
 def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": None) -> np.ndarray:
-    """lin: linear Rec.2020 (engine units).  strength 0..100 like Lightroom's
-    amount: 100 = network output, 50 = half way (keeps some grain)."""
+    """lin: linear Rec.2020 (engine units).  strength 0..100: 100 = network output, 50 = half way (keeps some grain)."""
     sess = session()
     t0 = time.time()
     gain = lift_for(lin)
@@ -224,7 +223,7 @@ def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": No
     y = run_tiles(x, sess, lambda f: progress(f, "Entrauschen…"))
     den = from_net(y, gain)
     a = float(np.clip(strength, 0, 100)) / 100.0
-    # amount as Lightroom does it: >50 removes more, mapped so 50 is already clean
+    # >50 removes more, mapped so 50 is already clean
     a = min(1.0, a * 1.4)
     out = lin + (den - lin) * np.float32(a)
     log.info("denoised %dx%d in %.1fs (%s, lift %.2f)", lin.shape[1], lin.shape[0], time.time() - t0,

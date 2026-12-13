@@ -7,8 +7,8 @@ bei den jeweiligen Paketen (Python: `site-packages/<paket>-*.dist-info/`, Debian
 `/usr/share/doc/<paket>/copyright`), die der Modelle unter `/app/models/`.
 
 Darkroom for Immich ist ein unabhängiges Projekt und nicht mit Immich oder FUTO verbunden.
-„Immich“ ist der Name des Projekts von FUTO, „Lightroom“ eine Marke von Adobe; sie werden hier
-nur genannt, um zu beschreiben, womit Darkroom zusammenarbeitet bzw. was es ähnlich macht.
+„Immich“ ist der Name des Projekts von FUTO; er wird hier nur genannt, um zu beschreiben,
+womit Darkroom zusammenarbeitet.
 
 ## KI-Modelle (werden beim Bauen des Images geladen, per Prüfsumme festgelegt)
 

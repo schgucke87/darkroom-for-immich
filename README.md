@@ -2,11 +2,11 @@
 
 # Darkroom for Immich
 
-Eine Web-App, um Fotos aus [Immich](https://immich.app) zu entwickeln, ähnlich wie in Lightroom.
+Eine Web-App, um Fotos aus [Immich](https://immich.app) zu entwickeln – RAW-Entwicklung und Bildbearbeitung im Browser.
 Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt immer unverändert**.
 
 > Ein unabhängiges Projekt – **nicht** mit Immich oder FUTO verbunden und nicht von ihnen
-> unterstützt. „Lightroom“ ist eine Marke von Adobe und dient hier nur zum Vergleich.
+> unterstützt.
 > Freie Software unter der [GNU AGPL-3.0](#lizenz).
 
 ## Funktionen
@@ -40,7 +40,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Beschreibung, Bewertung) kommen mit.
 - **Zusammenfügen:** HDR aus Belichtungsreihen und Panoramen – als neues lineares DNG in Immich
 - **KI-Entrauschen:** neuronales Netz (SCUNet) auf der NVIDIA-Grafikkarte oder dem Prozessor,
-  Ergebnis als „…-Enhanced-NR.dng“ wie in Lightroom
+  Ergebnis als „…-Enhanced-NR.dng“
 - **Objektivunschärfe (Bokeh):** Hintergrund (und Vordergrund) nachträglich unscharf wie mit
   offener Blende – Tiefe per KI aus dem Foto geschätzt, Fokuspunkt per Klick, live in der Vorschau
 - **KI-Retusche:** störende Objekte wegmalen (*Reparieren → Entfernen (KI)*, LaMa) und KI-Masken
@@ -53,7 +53,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **Auto-Tonwert** misst das Bild (Helligkeit, Lichter-/Tiefen-Clipping, Kontrastumfang, Dunst,
   Farbigkeit) an einer kleinen Vorschau und stellt die Regler gezielt ein. Nacht- und
   Low-Key-Aufnahmen werden erkannt und bleiben dunkel, statt flau aufgehellt zu werden.
-  Ein zweiter Klick auf „Auto“ nimmt die Automatik wieder zurück (wie in Lightroom); solange das
+  Ein zweiter Klick auf „Auto“ nimmt die Automatik wieder zurück; solange das
   Auto-Ergebnis aktiv ist, ist der Knopf hervorgehoben.
 - **Schnelles Durchblättern:** Das nächste Foto (in Blätterrichtung) wird schon im Hintergrund
   vorgeladen. Am Rechner lädt der Browser die Vorschau komplett vor, am Handy bereitet nur der
@@ -189,7 +189,7 @@ Reihe) und lässt sich wie ein RAW entwickeln. Die Ausgangsfotos bleiben unverä
 ## KI-Entrauschen
 
 Beim Entwickeln unter *Details → Rauschreduzierung → „KI-Entrauschen…“* oder für mehrere Fotos
-in der Bibliothek („Entrauschen…“). Wie in Lightroom entsteht pro Foto ein neues DNG
+in der Bibliothek („Entrauschen…“). Pro Foto entsteht ein neues DNG
 „NAME-Enhanced-NR.dng“, gestapelt über dem Original; die Entwicklungseinstellungen werden
 übernommen (die manuelle Rauschreduzierung steht dann auf 0). Die Stärke regelt, wie viel vom
 Ergebnis des Netzes verwendet wird.
@@ -230,7 +230,7 @@ Tiefe und Retusche.
 
 ## Objektivunschärfe (Bokeh)
 
-Unter *Effekte → Objektivunschärfe* (wie „Objektivunschärfe“ in Lightroom). Beim ersten Einschalten
+Unter *Effekte → Objektivunschärfe*. Beim ersten Einschalten
 schätzt ein neuronales Netz die Tiefe des Fotos (**Depth Anything V2 Small**, Apache-2.0, auf dem
 Prozessor, ca. 1–3 s, danach im Cache). Daraus wird pro Pixel berechnet, wie stark es
 verschwimmt – wie bei einem echten Objektiv wächst die Unschärfe mit dem Abstand zur Schärfeebene,
@@ -343,7 +343,7 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   (`DELETE /api/versions/{id}`).
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
   Fotos. Danach: **Speichern** (nur die mit Entwurf) oder **Einstellungen übertragen…**
-- **Einstellungen übertragen** (Lightroom „Synchronisieren“): Vorlage ist das erste ausgewählte Foto,
+- **Einstellungen übertragen**: Vorlage ist das erste ausgewählte Foto,
   die kopierten Einstellungen oder das zuletzt bearbeitete Foto. Du wählst, was übertragen wird
   (Weißabgleich, Tonwert, Präsenz, Kurve, HSL, Color Grading, Details, Effekte). Zuschnitt und
   Drehung jedes Fotos bleiben erhalten. Die Fotos bekommen die Einstellungen als Entwurf.

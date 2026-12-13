@@ -510,7 +510,7 @@ function cell(a) {
     else if (settings.openIn === 'editor') { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${a.id}`; }
     else { S.vFromLib = true; location.hash = `#/view/${a.id}`; }
   });
-  // long press (touch) or right click starts selecting, like Lightroom mobile. Touch uses our own timer:
+  // long press (touch) or right click starts selecting. Touch uses our own timer:
   // some browsers (older iPad Safari) send contextmenu for a plain tap, others never send it on touch.
   c.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -998,7 +998,7 @@ initManage({
 });
 if (S.lib.filters?.tag) loadTags().then(updateFilterUi);
 
-// Lightroom-like "Synchronisieren": copy chosen setting groups to many photos
+// "Einstellungen übertragen": copy chosen setting groups to many photos
 const SYNC_GROUPS = [
   ['wb', 'Weißabgleich', ['temp', 'tint']],
   ['tone', 'Tonwert (Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz)', ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']],
@@ -1237,7 +1237,7 @@ async function openAsset(id) {
     loadLens();
     stageMsg(null);
     layout(); draw();
-    if (!recipe && info.merged?.options?.autoTone) autoTone(); // like Lightroom's HDR "Auto settings"
+    if (!recipe && info.merged?.options?.autoTone) autoTone(); // the merge option "automatic tones"
     endPeek();
     if (note) toast(note);
     setTimeout(() => { if (S.id === id) { prefetchNext(); preloadPeeks(); } }, 500);
@@ -2090,7 +2090,7 @@ function drawHistogram() {
   // clipping indicators
   const tot = data.length / 4;
   const clipHi = (hr[N - 1] + hg[N - 1] + hb[N - 1]) / tot, clipLo = (hr[0] + hg[0] + hb[0]) / tot;
-  // like Lightroom: triangles in the corners, lit when something clips, click shows it in the photo
+  // triangles in the corners, lit when something clips, click shows it in the photo
   const tri = (x0, dir, lit, on, col) => {
     g.beginPath(); g.moveTo(x0, 4); g.lineTo(x0 + dir * 22, 4); g.lineTo(x0, 26); g.closePath();
     g.fillStyle = lit ? col : '#3a3f48'; g.fill();
@@ -3281,7 +3281,7 @@ const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'b
 const autoSnap = (r) => JSON.stringify(AUTO_KEYS.map((k) => r[k]));
 function autoTone() {
   if (!S.px) return;
-  // second click (nothing changed since): take the automatic back, like Lightroom
+  // second click (nothing changed since): take the automatic back
   const a = S.autoUndo;
   if (a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
     AUTO_KEYS.forEach((k) => { S.recipe[k] = a.before[k]; });

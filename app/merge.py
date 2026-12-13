@@ -1,8 +1,8 @@
-"""Photo merge (like Lightroom's "Photo Merge"): HDR from exposure brackets and
+"""Photo merge: HDR from exposure brackets and
 panoramas.  Both work on the scene-linear Rec.2020 data the engine decodes and
 produce a linear DNG, so the result is developed like a raw file afterwards.
 
-DNG layout (read back by read_dng, other raw software via LibRaw/Adobe):
+DNG layout (read back by read_dng, other raw software via LibRaw / any DNG reader):
   uncompressed 16 bit LinearRaw, RGB = linear Rec.2020, white balance already
   applied (AsShotNeutral 1,1,1), normalised to the brightest value; the
   BaselineExposure tag holds the EV to undo that.

@@ -1,5 +1,4 @@
-"""Depth estimation for the lens blur ("Objektivunschärfe"), like Lightroom's
-Lens Blur: a pretrained monocular depth network (Depth Anything V2 Small,
+"""Depth estimation for the lens blur ("Objektivunschärfe"): a pretrained monocular depth network (Depth Anything V2 Small,
 Apache-2.0) run with onnxruntime (graphics card or processor, see accel.py).
 
 The network returns relative inverse depth (disparity: larger = nearer). The
