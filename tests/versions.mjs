@@ -82,12 +82,13 @@ ok(await S((v) => window.__darkroom.target === v && window.__darkroom.recipe.con
 // trash version 2 in Immich -> disappears
 await fetch(`${mock}/api/assets`, { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-api-key': 'test-key' }, body: JSON.stringify({ ids: [v2], force: false }) });
 await page.goto(`${base}/#/`); await page.goto(`${base}/#/edit/${orig}`);
+await page.waitForFunction((o) => document.body.dataset.view === 'develop' && window.__darkroom.id === o, orig); // (reloading in the same instant would reload the previous address)
 await page.reload(); await ready();
 ok(await S(() => window.__darkroom.info.versions.length) === 1, 'trashed version is dropped from the list');
 
 // ---------------------------------------------------------------- stacking choice + library view
 const libNames = async () => {
-  await page.goto(`${base}/#/`); await page.reload();
+  await page.goto(`${base}/#/`); await page.waitForFunction(() => document.body.dataset.view === "library"); await page.reload();
   await page.waitForSelector('.cell img');
   await page.waitForTimeout(300);
   return page.$$eval('.cell', (cs) => cs.map((c) => c.title + (c.querySelector('.tag:not(.raw)')?.textContent ? ' ' + c.querySelector('.tag:not(.raw)').textContent : '')));

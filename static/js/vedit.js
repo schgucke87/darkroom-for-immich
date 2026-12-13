@@ -40,7 +40,7 @@ export function initVideoEditor(ctx) {
     let info;
     try { info = await api(`/api/video/${id}`); } catch (e) { $('#ve-msg').textContent = 'Video nicht verfügbar: ' + e.message; return; }
     if (VE.id !== id) return;
-    if (info.redirect) { VE.pendingVersion = info.version; VE.id = null; location.replace(`#/video/${info.redirect}`); return; }
+    if (info.redirect) { VE.pendingVersion = info.version; VE.id = null; window.__replaceHash(`#/video/${info.redirect}`); return; }
     VE.info = info;
     $('#ve-name').textContent = info.asset.name || '';
     const want = VE.pendingVersion || info.editId;

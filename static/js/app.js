@@ -98,14 +98,62 @@ window.__darkroom = S; // for debugging / tests
 let tools = null;
 let local = null; // masks + spot removal (local.js)
 let vedit = null; // video editor (vedit.js)
+// Every history entry carries its depth (history.state.depth): "back" from the viewer jumps straight
+// to the overview it was opened from (photos, album, day), however many photos, editor visits or
+// versions came in between.
+const nav = (() => {
+  let list = null;
+  try { list = JSON.parse(sessionStorage.getItem('darkroom-list') || 'null'); } catch { /* ignore */ }
+  return { depth: 0, first: true, replacing: false, list, expect: null };
+})();
+/** location.replace that keeps the depth of the entry it replaces */
+function replaceHash(h) {
+  if (location.hash === h || (!location.hash && h === '#/')) return;
+  nav.replacing = true;
+  location.replace(h);
+}
+window.__replaceHash = replaceHash; // (vedit.js)
+function trackHistory() {
+  const st = history.state;
+  const replaced = nav.replacing;
+  nav.replacing = false;
+  if (st && typeof st.depth === 'number') nav.depth = st.depth;
+  else {
+    if (!nav.first && !replaced) nav.depth += 1; // a new entry (link, typed address); else: the first one, or replaced in place
+    history.replaceState({ ...(st || {}), depth: nav.depth }, '');
+    // the entries from here on were cut off (or replaced): the overview is gone if it was one of them
+    if (nav.list && nav.depth <= nav.list.depth && !isListHash(location.hash)) setList(null);
+  }
+  nav.first = false;
+}
+function setList(l) {
+  nav.list = l;
+  try { sessionStorage.setItem('darkroom-list', JSON.stringify(l)); } catch { /* ignore */ }
+}
+/** back to the overview the photo was opened from, through the history (no new entry);
+ *  want: which overviews qualify (hash test). false when there is none to go back to. */
+function goToList(want) {
+  const L = nav.list;
+  if (!L || nav.depth <= L.depth || (want && !want(L.hash))) return false;
+  nav.expect = L.hash;
+  history.go(L.depth - nav.depth);
+  return true;
+}
+const isListHash = (h) => h === '' || h === '#' || h === '#/' || /^#\/(album|day)\//.test(h) || /^#\/albums/.test(h);
 function route() {
+  trackHistory();
+  if (nav.expect) { // arrived where goToList aimed? (else the history was not what we thought)
+    const want = nav.expect; nav.expect = null;
+    if (!isListHash(location.hash)) { replaceHash(want); return; }
+  }
+  if (isListHash(location.hash)) setList({ depth: nav.depth, hash: location.hash || '#/' });
   const m = location.hash.match(/^#\/edit\/([0-9a-f-]+)/i);
   const t = location.hash.match(/^#\/tools(?:\/([\w-]+))?/);
   const vw = location.hash.match(/^#\/view\/([0-9a-f-]+)/i);
   const ve = location.hash.match(/^#\/video\/([0-9a-f-]+)/i);
   const br = S.backReplace;
   S.backReplace = null;
-  if (vw && br && vw[1] === br.from) { location.replace(`#/view/${br.to}`); return; } // back from the editor: show the saved version
+  if (vw && br && vw[1] === br.from) { replaceHash(`#/view/${br.to}`); return; } // back from the editor: show the saved version
   if (ve) { if (S.view === 'vedit' && vedit.state.id && vedit.state.id !== ve[1]) S.fromViewer = null; showView('vedit'); vedit.open(ve[1]); return; } // another video typed in: back goes to its viewer
   const al = location.hash.match(/^#\/album\/([\w-]+)/);
   const dm = location.hash.match(/^#\/day\/(\d{4}-\d\d-\d\d)/);
@@ -161,10 +209,10 @@ function showView(v) {
 $$('.mode-btn, .m-nav-btn').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.view === 'library') {
     if (S.view === 'library') $('#grid-wrap').scrollTo({ top: 0, behavior: 'smooth' }); // like Immich: tap again = back to the top
-    if (S.view === 'viewer' && S.vFromLib && libHash() === '#/') { history.back(); return; } // no extra history entry
+    if ((S.view === 'viewer' || S.view === 'develop' || S.view === 'vedit') && goToList((h) => h === '#/' || h === '' || h === '#')) return; // no extra history entry
     location.hash = '#/';
   } else if (b.dataset.view === 'albums') {
-    if (S.view === 'viewer' && S.vFromLib && S.lib.albumId) { history.back(); return; } // viewing a photo of an album: back to it
+    if ((S.view === 'viewer' || S.view === 'develop' || S.view === 'vedit') && goToList((h) => /^#\/album/.test(h))) return; // a photo of an album (or the album list): back to it
     location.hash = '#/albums';
   } else if (b.dataset.view === 'tools') location.hash = '#/tools';
   else if (S.view === 'viewer' && S.vid) editFromViewer();
@@ -229,8 +277,7 @@ function openAlbum(id) {
 const libHash = () => (S.lib.albumId ? `#/album/${S.lib.albumId}` : S.lib.filters.day ? `#/day/${S.lib.filters.day}` : '#/');
 /** viewer -> library: step back in the history when we came from there (keeps album vs. photos, no extra entry) */
 function backToLibrary() {
-  if (S.vFromLib) history.back();
-  else location.hash = libHash();
+  if (!goToList()) replaceHash(libHash()); // opened directly (link, reload): to the photos without a loop back here
 }
 
 function renderAlbumChip() {
@@ -259,7 +306,10 @@ function selectCollection(opts, li) {
 }
 $$('#collections li').forEach((li) => li.addEventListener('click', () => {
   if (li.id === 'coll-album') return;
-  if (S.lib.albumId && /^#\/album\//.test(location.hash)) history.replaceState(null, '', '#/'); // no hashchange: just leave the album route
+  if (S.lib.albumId && /^#\/album\//.test(location.hash)) { // no hashchange: just leave the album route
+    history.replaceState({ ...(history.state || {}), depth: nav.depth }, '', '#/');
+    setList({ depth: nav.depth, hash: '#/' });
+  }
   selectCollection({ fav: li.dataset.coll === 'fav', drafts: li.dataset.coll === 'drafts' }, li);
 }));
 $('#search').addEventListener('input', debounce((e) => { S.lib.query = e.target.value; loadGrid(true); }, 400));
@@ -1097,12 +1147,12 @@ async function openAsset(id) {
     }
     const ready = takePrefetched(id);
     let info = (ready && await ready.info) || await api(`/api/asset/${id}`);
-    if (info.asset?.video) { location.replace(`#/video/${id}`); return; }
+    if (info.asset?.video) { replaceHash(`#/video/${id}`); return; }
     if (info.redirect) {
       toast('Das ist eine gespeicherte Bearbeitung – das Original wird mit dieser Version geöffnet.');
       S.pendingVersion = info.version;
       S.openedVia = id;
-      location.replace(`#/edit/${info.redirect}`);
+      replaceHash(`#/edit/${info.redirect}`);
       return;
     }
     if (ctx !== S.openToken) return;
@@ -1413,7 +1463,7 @@ function renderViewerVersions() {
   if (!open) return;
   const item = (id, label, sub, v) => {
     const b = h('button', { class: 'vv-item' + (id === S.vid ? ' current' : ''), 'data-id': id, title: `${label} ansehen`, 'aria-current': id === S.vid ? 'true' : null,
-      onclick: () => { if (id !== S.vid) location.replace(`#/view/${id}`); } },
+      onclick: () => { if (id !== S.vid) replaceHash(`#/view/${id}`); } },
     h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy', draggable: 'false' }),
     h('span', { class: 'vv-label' }, label, sub ? h('small', {}, sub) : null));
     const wrap = h('div', { class: 'vv-cell' }, b);
@@ -1444,7 +1494,7 @@ async function viewerDeleteVersion(fam, v) {
       // show the newest remaining version, else the original
       const rest = (res.versions || []).filter((x) => x.editId !== fam.original);
       const next = rest.length ? rest.reduce((a, b) => ((b.savedAt || '') > (a.savedAt || '') ? b : a)).editId : fam.original;
-      location.replace(`#/view/${next}`);
+      replaceHash(`#/view/${next}`);
       return;
     }
     if (S.vInfo?.family === fam) {
@@ -1478,7 +1528,7 @@ function editFromViewer() {
 function vGo(dir) {
   const n = vNeighbourItem(dir);
   if (!n) { toast(dir > 0 ? 'Letztes Foto der Liste.' : 'Erstes Foto der Liste.', { ms: 1500 }); return false; }
-  location.replace(`#/view/${n.id}`); // "back" leads to the library, not through every photo
+  replaceHash(`#/view/${n.id}`); // "back" leads to the library, not through every photo
   return true;
 }
 /** back to the library: show the photo that was looked at (also once the list is reloaded) */
