@@ -143,6 +143,39 @@ const shown = (page) => page.waitForFunction(() => document.body.dataset.view ==
   await page.tap('#m-back');
   await page.waitForFunction(() => document.body.dataset.view === 'library');
   ok(await page.isVisible('#m-nav'), 'phone: back to the library');
+  // edit + save, then back: the viewer shows the saved version, back again -> library (not the editor again)
+  for (const via of ['arrow', 'photos']) {
+    await page.waitForTimeout(400);
+    const lib = await page.evaluate(() => location.hash);
+    await page.locator('#grid .cell').nth(via === 'arrow' ? 0 : 1).tap();
+    await shown(page);
+    const src = await page.evaluate(() => location.hash.split('/')[2]);
+    await page.waitForTimeout(600);
+    await page.tap('#btn-view-edit');
+    await page.waitForFunction(() => document.body.dataset.view === 'develop' && window.__darkroom.px && window.__darkroom.recipe);
+    await page.evaluate(() => { window.__darkroom.recipe.exposure = 0.7; });
+    await page.locator('#btn-save-more').tap();
+    await page.waitForSelector('#save-menu:not(.hidden)');
+    await page.locator('#save-menu button', { hasText: 'Speichern' }).first().tap();
+    await page.waitForFunction(() => !window.__darkroom.saving && window.__darkroom.target, null, { timeout: 90000 });
+    await page.waitForTimeout(300);
+    await page.tap('#m-back');
+    await shown(page);
+    const v = await page.evaluate(() => location.hash.split('/')[2]);
+    const target = await page.evaluate(() => window.__darkroom.info?.versions?.find((x) => x.editId === window.__darkroom.target)?.editId);
+    ok(v !== src && (!target || v === target), `phone (${via}): back from the editor shows the saved version`);
+    if (via === 'arrow') await page.tap('#m-back');
+    else await page.locator('#m-nav .m-nav-btn[data-view="library"]').tap();
+    await page.waitForFunction(() => document.body.dataset.view === 'library', null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const st = await page.evaluate(() => ({ view: document.body.dataset.view, hash: location.hash }));
+    ok(st.view === 'library' && st.hash === lib, `phone (${via}): then to the library it came from ${JSON.stringify(st)}`);
+    // and the browser's back does not lead into the editor either
+    await page.goBack().catch(() => {});
+    await page.waitForTimeout(600);
+    ok(await page.evaluate(() => document.body.dataset.view !== 'develop'), `phone (${via}): history has no editor loop`);
+    if (await page.evaluate(() => document.body.dataset.view !== 'library')) { await page.goForward().catch(() => {}); await page.waitForTimeout(600); }
+  }
   await ctx.close();
 }
 ok(errs.length === 0, 'no page errors ' + errs.join(' | '));

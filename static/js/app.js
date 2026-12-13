@@ -103,6 +103,9 @@ function route() {
   const t = location.hash.match(/^#\/tools(?:\/([\w-]+))?/);
   const vw = location.hash.match(/^#\/view\/([0-9a-f-]+)/i);
   const ve = location.hash.match(/^#\/video\/([0-9a-f-]+)/i);
+  const br = S.backReplace;
+  S.backReplace = null;
+  if (vw && br && vw[1] === br.from) { location.replace(`#/view/${br.to}`); return; } // back from the editor: show the saved version
   if (ve) { if (S.view === 'vedit' && vedit.state.id && vedit.state.id !== ve[1]) S.fromViewer = null; showView('vedit'); vedit.open(ve[1]); return; } // another video typed in: back goes to its viewer
   const al = location.hash.match(/^#\/album\/([\w-]+)/);
   const dm = location.hash.match(/^#\/day\/(\d{4}-\d\d-\d\d)/);
@@ -3897,7 +3900,13 @@ $('#m-back').addEventListener('click', () => {
   // editor -> viewer: show the saved result if there is one
   const v = targetVersion();
   const to = v ? v.editId : S.openedVia || S.id;
-  if (S.fromViewer && (S.fromViewer === S.id || S.fromViewer === S.openedVia) && !v) { history.back(); return; }
+  if (S.fromViewer && (S.fromViewer === S.id || S.fromViewer === S.openedVia)) {
+    // came from the viewer: step back to it instead of a new history entry (else "back" in the viewer
+    // would lead into the editor again); a saved version replaces the photo shown there
+    if (v && to !== S.fromViewer) S.backReplace = { from: S.fromViewer, to };
+    history.back();
+    return;
+  }
   location.hash = `#/view/${to}`;
 });
 
