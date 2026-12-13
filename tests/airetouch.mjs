@@ -129,6 +129,14 @@ const TREE = [0.73, 0.42, 0.8, 0.62];
 await page.mouse.move(...at(0.76, 0.45));
 await page.mouse.down();
 for (let k = 1; k <= 10; k++) await page.mouse.move(...at(0.76 + 0.004 * Math.sin(k), 0.45 + 0.015 * k));
+// right after a move (the overlay is redrawn on each one) the painted trail is fully visible
+const trail = await page.evaluate(() => {
+  const g = document.querySelector('#local-overlay .erase-sel');
+  if (!g) return null;
+  const cs = getComputedStyle(g), r = g.getBoundingClientRect();
+  return { op: +cs.opacity, anim: cs.animationName, w: r.width, h: r.height, paths: g.querySelectorAll('path').length };
+});
+ok(trail && trail.op > 0.5 && trail.anim === 'none' && trail.h > 40 && trail.paths === 2, 'red trail visible while painting ' + JSON.stringify(trail));
 await page.mouse.up();
 ok(await page.evaluate(() => window.__darkroom.recipe.erase.length === 1 && window.__darkroom.recipe.erase[0].strokes[0].pts.length >= 8), 'stroke recorded as one removal');
 await page.waitForTimeout(500);

@@ -488,7 +488,8 @@ body.mobile .rating button { font-size: 15px; padding: 2px 2px; }
 .overlay.local .src { stroke-dasharray: 5 3; }
 /* removing objects (KI): painted selection, then the scan effect while the server computes */
 .overlay.local.passive { pointer-events: none; cursor: default; }
-.overlay.local .erase-sel { pointer-events: none; filter: drop-shadow(0 0 6px rgba(255,120,120,.45)); animation: depth-in .15s ease-out; }
+/* (no animation / filter here: the overlay is redrawn on every pointer move, a fade-in would restart each time) */
+.overlay.local .erase-sel { pointer-events: none; }
 .overlay.local .erase-sel path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .overlay.local .erase-sel { opacity: .58; }
 .overlay.local .erase-sel .rim { stroke: #fff; }
@@ -496,7 +497,7 @@ body.mobile .rating button { font-size: 15px; padding: 2px 2px; }
 .overlay.local .erase-edge { fill: none; stroke: rgba(170,225,255,.55); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .overlay.local .erase-busy { pointer-events: none; }
 .overlay.local .erase-busy .tint { fill: rgba(8,12,20,.42); }
-.overlay.local .erase-label { pointer-events: none; animation: depth-in .3s ease-out; }
+.overlay.local .erase-label { pointer-events: none; }
 .overlay.local .erase-label rect { fill: rgba(0,0,0,.68); }
 .overlay.local .erase-label text { fill: #e6e6e6; font-size: 13px; font-family: inherit; font-variant-numeric: tabular-nums; }
 .overlay.local .erase-label .spin { fill: none; stroke: #e6e6e6; stroke-width: 2; stroke-dasharray: 26 12; }

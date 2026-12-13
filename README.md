@@ -250,7 +250,9 @@ Objekt malen – Person, Mülleimer, Stromleitung; die bemalte Fläche leuchtet 
 füllt ein neuronales Netz (**LaMa**, Apache-2.0, auf der Grafikkarte oder dem Prozessor – siehe
 „KI-Berechnung einstellen“ –, auf dem Prozessor ca. 2–5 s) die Stelle passend zur Umgebung. So
 lange läuft über die bemalte Fläche ein Scan wie bei der Tiefenerkennung, mit „Wird entfernt …“
-und der Zeit; danach blendet das Ergebnis weich über. Am besten das Objekt ganz und etwas großzügiger bedecken
+und der Zeit; danach blendet das Ergebnis weich über. (Das LaMa-Modell aus opencv_zoo hat 8-Bit-Gewichte, die die
+Grafikkarte nicht verarbeiten kann; beim Bauen des Images werden sie einmal in normale
+Gleitkommazahlen umgerechnet – `tools/lama_model/` –, das Netz bleibt dasselbe.) Am besten das Objekt ganz und etwas großzügiger bedecken
 (auch den Schatten). Jede Entfernung baut auf den vorigen auf, „Letzte zurücknehmen“, „Alle“ und
 Rückgängig (Strg+Z) nehmen sie zurück. Vorher/Nachher zeigt das Foto ohne Entfernungen.
 Gerechnet wird auf dem Original (RAW: auf den Rohdaten), das Ergebnis jeder Entfernung bleibt auf
