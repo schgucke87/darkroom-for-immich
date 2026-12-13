@@ -209,6 +209,21 @@ Gerechnet wird mit onnxruntime:
   Foto ohne Abbruch auf dem Prozessor fertig gerechnet und alle weiteren ebenfalls; der Dialog
   zeigt dann „CPU – GPU-Speicher reichte nicht“, im Log steht „GPU failed during denoise“.
 
+### Grafikkarte oder Prozessor: KI-Berechnung einstellen
+
+Unter *⚙ Einstellungen → KI-Berechnung (Server)* lässt sich für jede KI-Aufgabe getrennt wählen,
+wo gerechnet wird: **KI-Entrauschen**, **Tiefenerkennung** (Objektivunschärfe und Himmelsmaske)
+und **Retusche** (Entfernen und Motivmaske) – *Automatisch* (Grafikkarte, wenn vorhanden),
+*Grafikkarte* oder *Prozessor*. Dazu pro Aufgabe der **Rückfall auf den Prozessor**: an (Standard)
+rechnet bei einem Fehler der Grafikkarte (Speicher voll, Treiber) ohne Abbruch auf dem Prozessor
+weiter, aus zeigt den Fehler stattdessen an. Darunter steht, wo zuletzt gerechnet wurde. Die
+Einstellung gilt für den Server (alle Geräte) und wird in `/data/ai_settings.json` gespeichert;
+`DENOISE_DEVICE=cpu` gibt nur noch den Startwert fürs Entrauschen vor. Auf einer 2-GB-Karte
+passen nicht alle Modelle gleichzeitig in den Grafikspeicher – mit eingeschaltetem Rückfall ist
+das kein Problem, sonst Tiefe und Retusche auf den Prozessor stellen (dort brauchen sie nur
+wenige Sekunden). `AI_GPU_MB` (Standard: wie `DENOISE_GPU_MB`) begrenzt den Grafikspeicher für
+Tiefe und Retusche.
+
 ## Objektivunschärfe (Bokeh)
 
 Unter *Effekte → Objektivunschärfe* (wie „Objektivunschärfe“ in Lightroom). Beim ersten Einschalten
@@ -231,9 +246,11 @@ kann die geschätzte Tiefe ungenau sein – dann hilft ein größerer Fokusberei
 ## KI-Retusche: Entfernen, Himmel, Motiv
 
 **Entfernen:** *Reparieren* öffnen (Q), oben rechts *Entfernen (KI)* wählen und über das störende
-Objekt malen – Person, Mülleimer, Stromleitung. Beim Loslassen füllt ein neuronales Netz
-(**LaMa**, Apache-2.0, auf dem Prozessor, ca. 2–5 s) die Stelle passend zur Umgebung; unten am
-Foto steht so lange „Wird entfernt…“. Am besten das Objekt ganz und etwas großzügiger bedecken
+Objekt malen – Person, Mülleimer, Stromleitung; die bemalte Fläche leuchtet rot. Beim Loslassen
+füllt ein neuronales Netz (**LaMa**, Apache-2.0, auf der Grafikkarte oder dem Prozessor – siehe
+„KI-Berechnung einstellen“ –, auf dem Prozessor ca. 2–5 s) die Stelle passend zur Umgebung. So
+lange läuft über die bemalte Fläche ein Scan wie bei der Tiefenerkennung, mit „Wird entfernt …“
+und der Zeit; danach blendet das Ergebnis weich über. Am besten das Objekt ganz und etwas großzügiger bedecken
 (auch den Schatten). Jede Entfernung baut auf den vorigen auf, „Letzte zurücknehmen“, „Alle“ und
 Rückgängig (Strg+Z) nehmen sie zurück. Vorher/Nachher zeigt das Foto ohne Entfernungen.
 Gerechnet wird auf dem Original (RAW: auf den Rohdaten), das Ergebnis jeder Entfernung bleibt auf
@@ -443,8 +460,9 @@ Danach: *Docker → Add Container → Template: immich-darkroom*.
 | `CACHE_MB` | Platz für zwischengespeicherte Originale in `/data` |
 | `PROXY_CACHE_MB` | Platz für fertige Vorschauen in `/data/proxies` (Standard 1500, je 3–12 MB) |
 | `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (je ca. 0,5–1 GB) |
-| `DENOISE_DEVICE` | `auto` (Grafikkarte, wenn vorhanden) oder `cpu` |
+| `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
+| `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
 | `NVIDIA_VISIBLE_DEVICES` | nur `:latest-cuda`: GPU-ID oder `all` (zusätzlich `--runtime=nvidia`) |
 
 Alternativ mit Docker Compose: siehe `docker-compose.yml`.
@@ -582,7 +600,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

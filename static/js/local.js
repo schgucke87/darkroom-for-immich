@@ -410,20 +410,80 @@ export function initLocal(ctx) {
   }
 
   // ---------------------------------------------------------------- overlay
+  /** painted removal strokes as screen paths: [{ d, w }] and their bounding box */
+  function strokePaths(strokes) {
+    const out = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const st of strokes) {
+      const pts = [];
+      for (let k = 0; k < st.pts.length; k += 2) pts.push(toScreen([st.pts[k], st.pts[k + 1]]));
+      if (pts.length === 1) pts.push([pts[0][0] + 0.01, pts[0][1]]);
+      const w = 2 * st.r * scale([st.pts[0], st.pts[1]]);
+      for (const [x, y] of pts) { x0 = Math.min(x0, x - w / 2); y0 = Math.min(y0, y - w / 2); x1 = Math.max(x1, x + w / 2); y1 = Math.max(y1, y + w / 2); }
+      out.push({ d: poly(pts), w });
+    }
+    return { paths: out, box: [x0, y0, x1, y1] };
+  }
+  // while painting: a soft, glowing selection with a light rim
+  function drawSelection(strokes) {
+    const { paths } = strokePaths(strokes);
+    const g = el('g', { class: 'erase-sel' });
+    for (const p of paths) g.append(el('path', { d: p.d, class: 'rim', 'stroke-width': p.w + 3 }));
+    for (const p of paths) g.append(el('path', { d: p.d, class: 'fill', 'stroke-width': p.w }));
+    svg.append(g);
+  }
+  // while the server computes: the lens blur's scan effect, only inside the painted area
+  let busyTick = 0;
+  function drawBusy(strokes) {
+    const { paths, box } = strokePaths(strokes);
+    if (!paths.length || !(box[2] > box[0])) return;
+    const [x0, y0, x1, y1] = box, w = x1 - x0, hgt = y1 - y0;
+    const id = 'erase-m';
+    const defs = el('defs', {});
+    const mask = el('mask', { id, maskUnits: 'userSpaceOnUse', x: x0 - 4, y: y0 - 4, width: w + 8, height: hgt + 8 });
+    for (const p of paths) mask.append(el('path', { d: p.d, fill: 'none', stroke: '#fff', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': p.w }));
+    const grad = el('linearGradient', { id: 'erase-sweep', x1: 0, y1: 0, x2: 0, y2: 1 });
+    for (const [o, c, a] of [[0, '#78c8ff', 0], [0.7, '#78c8ff', 0.12], [0.98, '#96dcff', 0.5], [1, '#ffffff', 0.85]]) grad.append(el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a }));
+    defs.append(mask, grad);
+    svg.append(defs);
+    const g = el('g', { mask: `url(#${id})`, class: 'erase-busy' });
+    g.append(el('rect', { x: x0, y: y0, width: w, height: hgt, class: 'tint' }));
+    const band = Math.max(24, hgt * 0.45);
+    const sweep = el('rect', { x: x0, y: y0 - band, width: w, height: band, fill: 'url(#erase-sweep)' });
+    // timed against the document: the phase stays the same when the overlay is redrawn
+    sweep.append(el('animateTransform', { attributeName: 'transform', type: 'translate', from: '0 0', to: `0 ${hgt + band}`, dur: '1.8s', begin: '0s', repeatCount: 'indefinite' }));
+    g.append(sweep);
+    for (const p of paths) svg.append(el('path', { d: p.d, class: 'erase-edge', 'stroke-width': p.w + 2.5 })); // a thin light rim
+    svg.append(g);
+    const sec = Math.floor((performance.now() - (ctx.eraseT0?.() || performance.now())) / 1000);
+    const label = `Wird entfernt …${sec >= 2 ? ` ${sec} s` : ''}`;
+    const cx = (x0 + x1) / 2, cy = Math.min(y1 + 22, (svg.clientHeight || 1e4) - 18);
+    const lw = 128 + (sec >= 2 ? 30 : 0);
+    const lg = el('g', { class: 'erase-label' });
+    lg.append(el('rect', { x: cx - lw / 2, y: cy - 14, width: lw, height: 28, rx: 14 }));
+    const sp = el('circle', { cx: cx - lw / 2 + 17, cy, r: 6, class: 'spin' });
+    sp.append(el('animateTransform', { attributeName: 'transform', type: 'rotate', from: `0 ${cx - lw / 2 + 17} ${cy}`, to: `360 ${cx - lw / 2 + 17} ${cy}`, dur: '0.9s', begin: '0s', repeatCount: 'indefinite' }));
+    lg.append(sp);
+    const tx = el('text', { x: cx - lw / 2 + 30, y: cy + 4.5 });
+    tx.textContent = label;
+    lg.append(tx);
+    svg.append(lg);
+    clearTimeout(busyTick);
+    busyTick = setTimeout(() => { if (ctx.eraseBusy?.()) drawOverlay(); }, 1000);
+  }
+
   function drawOverlay() {
     svg.innerHTML = '';
-    const on = S.px && S.recipe && (S.tool === 'mask' || S.tool === 'heal');
+    const pending = ctx.erasePending?.() || [];
+    const tool = S.px && S.recipe && (S.tool === 'mask' || S.tool === 'heal');
+    const on = tool || (S.px && pending.length && !S.before);
     svg.classList.toggle('hidden', !on);
+    svg.classList.toggle('passive', !tool); // only the progress effect: no tool, the photo stays pannable
     if (!on) return;
+    if (pending.length && !S.before) drawBusy(pending.flatMap((o) => o.strokes || []));
+    if (!tool) return;
     if (S.tool === 'heal' && S.spotOpts.mode === 'erase') {
-      const stroke = (st, cls) => {
-        const pts = [];
-        for (let k = 0; k < st.pts.length; k += 2) pts.push(toScreen([st.pts[k], st.pts[k + 1]]));
-        if (pts.length === 1) pts.push([pts[0][0] + 0.01, pts[0][1]]);
-        svg.append(el('path', { d: poly(pts), class: cls, 'stroke-width': 2 * st.r * scale([st.pts[0], st.pts[1]]) }));
-      };
-      if (eraseLive) stroke(eraseLive, 'erase-stroke');
-      else if (ctx.eraseBusy?.()) for (const st of (S.recipe.erase || []).at(-1)?.strokes || []) stroke(st, 'erase-stroke busy');
+      if (eraseLive) drawSelection([eraseLive]);
       const cur = S.cursor;
       if (cur && !eraseLive) svg.append(el('circle', { cx: cur[0], cy: cur[1], r: S.eraseSize * scale(cur[2]), class: 'brush erase' }));
       return;

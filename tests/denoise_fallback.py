@@ -50,5 +50,34 @@ try:
     ok = False
 except RuntimeError:
     pass
+# fallback switched off in the settings: the GPU error is reported, nothing runs on the CPU
+from app import accel as AC  # noqa: E402
+AC.put({"denoise": {"fallback": False}})
+try:
+    DN.run_tiles(x, FakeGpu(cpu, 2))
+    ok = False
+    print("no error without fallback")
+except RuntimeError as e:
+    ok &= "Grafikkarte" in str(e)
+AC.put({"denoise": {"fallback": True}})
+# the shared model wrapper (depth, retouch) does the same
+m = AC.Model("depth", DN.MODEL)
+m._s, m._gen = FakeGpu(cpu, 1), AC._gen
+inp = {cpu.get_inputs()[0].name: x[:256, :256].transpose(2, 0, 1)[None].astype(np.float32)}
+r = m.run(None, inp)[0]
+ok &= float(np.abs(r - cpu.run(None, inp)[0]).max()) < 1e-5 and not AC.on_gpu(m._s)
+ok &= AC.status()["depth"].get("fellBack") is True and AC.status()["depth"]["device"] == "cpu"
+AC.put({"depth": {"fallback": False}})
+m._s, m._gen = FakeGpu(cpu, 1), AC._gen
+try:
+    m.run(None, inp)
+    ok = False
+    print("model: no error without fallback")
+except RuntimeError as e:
+    ok &= "Grafikkarte" in str(e)
+ok &= m._s is not None  # settings change resets: put() changed depth -> reset
+AC.put({"depth": {"device": "cpu"}})
+ok &= m._s is None
+print("status", AC.status())
 print("PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

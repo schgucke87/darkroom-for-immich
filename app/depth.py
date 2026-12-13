@@ -1,6 +1,6 @@
 """Depth estimation for the lens blur ("Objektivunschärfe"), like Lightroom's
 Lens Blur: a pretrained monocular depth network (Depth Anything V2 Small,
-Apache-2.0) run with onnxruntime on the CPU.
+Apache-2.0) run with onnxruntime (graphics card or processor, see accel.py).
 
 The network returns relative inverse depth (disparity: larger = nearer). The
 blur of a real lens grows linearly with the disparity difference to the focus
@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from . import accel as AC
 from . import engine as E
 
 log = logging.getLogger("darkroom.depth")
@@ -29,8 +29,7 @@ NET_EDGE = 518  # the network's training size (multiple of 14)
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 
-_sess = None
-_lock = threading.Lock()
+_model = AC.Model("depth", lambda: MODEL)
 
 
 def info() -> dict:
@@ -43,20 +42,13 @@ def info() -> dict:
     return {"available": True, "model": "Depth Anything V2 Small"}
 
 
-def session():
-    global _sess
-    with _lock:
-        if _sess is None:
-            import onnxruntime as ort
-
-            inf = info()
-            if not inf["available"]:
-                raise RuntimeError(inf["reason"])
-            so = ort.SessionOptions()
-            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            so.intra_op_num_threads = int(os.environ.get("DENOISE_THREADS") or os.cpu_count() or 4)
-            _sess = ort.InferenceSession(str(MODEL), sess_options=so, providers=["CPUExecutionProvider"])
-        return _sess
+def run(x: np.ndarray) -> np.ndarray:
+    """the network on one input (graphics card or processor, see accel)"""
+    inf = info()
+    if not inf["available"]:
+        raise RuntimeError(inf["reason"])
+    s = _model.session()
+    return _model.run(None, {s.get_inputs()[0].name: x})[0]
 
 
 def _display(lin: np.ndarray) -> np.ndarray:
@@ -95,8 +87,7 @@ def estimate(lin: np.ndarray) -> np.ndarray:
     nh = max(14, int(round(disp.shape[0] * s / 14)) * 14)
     x = cv2.resize(disp, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
     x = ((x - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float32)
-    sess = session()
-    d = sess.run(None, {sess.get_inputs()[0].name: x})[0]
+    d = run(x)
     d = np.asarray(d, np.float32).reshape(d.shape[-2], d.shape[-1])
     lo, hi = np.percentile(d, [0.5, 99.5])
     d = np.clip((d - lo) / max(hi - lo, 1e-6), 0, 1)

@@ -32,6 +32,7 @@ from . import merge as MG
 from . import denoise as DN
 from . import depth as DP
 from . import retouch as RT
+from . import accel as AC
 from . import video as VID
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
@@ -70,6 +71,7 @@ APP_VERSION = os.environ.get("APP_VERSION") or _app_version()
 (DATA / "depth").mkdir(parents=True, exist_ok=True)
 (DATA / "erase").mkdir(parents=True, exist_ok=True)
 (DATA / "aimask").mkdir(parents=True, exist_ok=True)
+AC.configure(DATA)
 
 app = FastAPI(title="Immich Darkroom")
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
@@ -1201,6 +1203,18 @@ async def depth_map(asset_id: str):
 async def ai_info():
     """which AI tools work here (models present)"""
     return RT.info()
+
+
+@app.get("/api/ai/settings")
+async def ai_settings():
+    """graphics card / processor per AI task, CPU fallback, what was used last"""
+    return AC.public()
+
+
+@app.put("/api/ai/settings")
+async def ai_settings_put(body: dict = Body(...)):
+    AC.put(body.get("tasks") if isinstance(body.get("tasks"), dict) else body)
+    return AC.public()
 
 
 @app.get("/api/aimask/{asset_id}/{kind}")

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import accel as AC
 from . import engine as E
 
 log = logging.getLogger("darkroom.denoise")
@@ -28,6 +29,13 @@ KNEE = 0.8
 
 _sess = None
 _info: dict | None = None
+
+
+@AC.on_change
+def _reset(task):
+    global _sess, _info
+    if task == "denoise":
+        _sess, _info = None, None
 
 
 def _ort():
@@ -52,7 +60,7 @@ def info() -> dict:
         _info = {"available": False, "reason": f"Modell fehlt ({MODEL.name}). Es wird beim Bauen des Docker-Images erzeugt."}
     else:
         provs = ort.get_available_providers()
-        gpu = "CUDAExecutionProvider" in provs and os.environ.get("DENOISE_DEVICE", "auto") != "cpu"
+        gpu = AC.want_gpu("denoise")
         _info = {"available": True, "device": "gpu" if gpu else "cpu", "model": "SCUNet (real noise)", "providers": provs}
     return _info
 
@@ -84,12 +92,15 @@ def session():
     except Exception as e:
         if inf["device"] != "gpu":
             raise
+        if not AC.fallback("denoise"):
+            raise RuntimeError(f"Grafikkarte: {e}") from e
         log.warning("CUDA session failed (%s) - using the CPU", e)
         inf["device"] = "cpu"
         inf["gpuError"] = str(e)[:300]
         _sess = ort.InferenceSession(str(MODEL), sess_options=so, providers=["CPUExecutionProvider"])
     used = _sess.get_providers()
     inf["device"] = "gpu" if "CUDAExecutionProvider" in used else "cpu"
+    AC.report("denoise", inf["device"], inf.get("gpuError"), fell_back=bool(inf.get("gpuError")))
     log.info("denoise session: %s", used)
     return _sess
 
@@ -105,8 +116,11 @@ def cpu_fallback(err: Exception):
     """The GPU failed while running (out of memory, driver error): drop the
     CUDA session, keep going on the CPU for this and all later photos."""
     global _sess
+    if not AC.fallback("denoise"):
+        raise RuntimeError(f"Grafikkarte: {err}") from err
     ort = _ort()
     inf = info()
+    AC.report("denoise", "cpu", str(err), True)
     log.warning("GPU failed during denoise (%s) - continuing on the CPU", err)
     inf["device"] = "cpu"
     inf["gpuError"] = str(err)[:300]

@@ -1141,7 +1141,7 @@ async function openAsset(id) {
       if (ctx !== S.openToken) return;
       px = parseProxy(buf);
     }
-    S.px = px; S.pxBase = px; S.pxErase = null; S.mode = px.mode;
+    S.px = px; S.pxBase = px; S.pxErase = null; S.eraseShown = new Set(); S.eraseBusy = null; S.mode = px.mode;
     R.setProxy(px);
     S.eraseWant = ''; S.eraseSeq = (S.eraseSeq || 0) + 1; clearTimeout(S.eraseTimer);
     S.ai = {}; R.setAi(null); aiBadge();
@@ -1895,7 +1895,7 @@ function draw() {
     if (want && R.px !== want) { S.px = want; R.setProxy(want); }
     if (!S.before && (S.recipe.lensBlur?.amount > 0 || S.showDepth)) loadDepth();
     R.render(rec, S.mode, { view: viewRect, geometry: displayGeo(), bg: S.tool === 'crop' ? [0.06, 0.06, 0.06] : [0, 0, 0], clip: S.clip, showMask: S.before ? -1 : local.showMask(), showDepth: S.showDepth && !S.before });
-    if (S.tool === 'mask' || S.tool === 'heal') local.drawOverlay();
+    if (S.tool === 'mask' || S.tool === 'heal' || S.eraseBusy) local.drawOverlay();
     histogramSoon();
     positionTile();
     tileSoon();
@@ -2848,7 +2848,8 @@ function syncErase() {
   clearTimeout(S.eraseTimer);
   const seq = ++S.eraseSeq;
   if (!want) {
-    if (S.pxErase) { S.pxErase = null; draw(); }
+    if (S.pxErase) { crossfade(); S.pxErase = null; draw(); }
+    S.eraseShown = new Set();
     aiBadge();
     return;
   }
@@ -2856,7 +2857,10 @@ function syncErase() {
 }
 async function fetchErase(seq, ops) {
   const id = S.id;
-  S.eraseBusy = seq; aiBadge();
+  // the removals that are new (the scan effect plays over them while the server computes)
+  const shown = S.eraseShown || new Set();
+  S.erasePending = ops.filter((o) => !shown.has(o.id));
+  S.eraseBusy = seq; S.eraseT0 = performance.now(); aiBadge(); local.drawOverlay();
   try {
     const r = await authFetch(`/api/erase-proxy/${id}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2865,13 +2869,30 @@ async function fetchErase(seq, ops) {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText || `Fehler ${r.status}`);
     const px = parseProxy(await r.arrayBuffer());
     if (seq !== S.eraseSeq || S.id !== id) return;
+    crossfade();
     S.pxErase = px;
+    S.eraseShown = new Set(ops.map((o) => o.id));
     layout(); draw();
   } catch (e) {
     if (seq === S.eraseSeq && S.id === id) toast(`Entfernen: ${e.message}`, { error: true });
   } finally {
-    if (S.eraseBusy === seq) { S.eraseBusy = null; aiBadge(); local.drawOverlay(); }
+    if (S.eraseBusy === seq) { S.eraseBusy = null; S.erasePending = null; aiBadge(); local.drawOverlay(); }
   }
+}
+/** the picture as it is now fades into the next one (removal applied / taken back) */
+function crossfade(ms = 650) {
+  if (!S.px || S.view !== 'develop' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const old = $('#xfade');
+  if (old) old.remove();
+  const c = document.createElement('canvas');
+  c.id = 'xfade'; c.className = 'xfade';
+  c.width = canvas.width; c.height = canvas.height;
+  try { c.getContext('2d').drawImage(canvas, 0, 0); } catch { return; }
+  const sr = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+  Object.assign(c.style, { left: `${cr.left - sr.left}px`, top: `${cr.top - sr.top}px`, width: `${cr.width}px`, height: `${cr.height}px`, transition: `opacity ${ms}ms ease` });
+  stage.append(c);
+  requestAnimationFrame(() => requestAnimationFrame(() => { c.style.opacity = '0'; }));
+  setTimeout(() => c.remove(), ms + 100);
 }
 const AI_NAMES = { sky: 'Himmel', subject: 'Motiv' };
 function syncAi() {
@@ -2911,7 +2932,7 @@ function aiBadge() {
   const b = $('#ai-badge');
   if (!b) return;
   const what = [];
-  if (S.eraseBusy) what.push('Wird entfernt…');
+  if (S.eraseBusy && !S.erasePending?.length) what.push('Wird aktualisiert…'); // (new removals: the label sits on the photo)
   for (const k in AI_NAMES) if (S.ai?.[k] === 'loading') what.push(`${AI_NAMES[k]} wird erkannt…`);
   b.querySelector('.txt').textContent = what.join(' · ');
   b.classList.toggle('hidden', !what.length);
@@ -3661,11 +3682,48 @@ function openSettings() {
       h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
       h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
       h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.'),
-      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät.`)),
+      aiSettingsBox(),
+      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „KI-Berechnung“: die gilt für den Server).`)),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => modal(null) }, 'Fertig')),
   ]);
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/** settings: graphics card or processor per AI task (stored on the server) */
+function aiSettingsBox() {
+  const box = h('div', { id: 'ai-settings' }, h('h4', {}, 'KI-Berechnung (Server)'), h('div', { class: 'hint' }, 'Wird geladen …'));
+  const fill = (a) => {
+    box.innerHTML = '';
+    box.append(h('h4', {}, 'KI-Berechnung (Server)'));
+    box.append(h('div', { class: 'hint' }, a.gpu
+      ? 'Grafikkarte (NVIDIA, CUDA) gefunden. Pro Aufgabe wählbar, wo gerechnet wird.'
+      : 'Keine Grafikkarte nutzbar – gerechnet wird auf dem Prozessor. Für eine NVIDIA-Karte das Image :latest-cuda verwenden (siehe Anleitung).'));
+    for (const t of a.tasks) {
+      const dev = h('select', { 'data-task': t.id },
+        h('option', { value: 'auto' }, 'Automatisch (Grafikkarte, wenn vorhanden)'),
+        h('option', { value: 'gpu' }, 'Grafikkarte'),
+        h('option', { value: 'cpu' }, 'Prozessor'));
+      dev.value = t.device;
+      const fb = h('input', { type: 'checkbox', 'data-task': t.id, checked: t.fallback });
+      const st = t.status || {};
+      const used = st.device ? `Zuletzt: ${st.device === 'gpu' ? 'Grafikkarte' : 'Prozessor'}${st.fellBack ? ' (Grafikkarte fehlgeschlagen)' : ''}` : '';
+      const save = async () => {
+        try {
+          const r = await api('/api/ai/settings', { method: 'PUT', json: { tasks: { [t.id]: { device: dev.value, fallback: fb.checked } } } });
+          S.aiAccel = r;
+          toast(`${t.label}: ${dev.value === 'cpu' ? 'Prozessor' : dev.value === 'gpu' ? 'Grafikkarte' : 'automatisch'}${fb.checked ? '' : ', ohne Rückfall'}`, { ms: 2000 });
+        } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); }
+      };
+      dev.addEventListener('change', save); fb.addEventListener('change', save);
+      box.append(h('div', { class: 'field' }, h('span', {}, t.label), dev),
+        h('label', { class: 'check ai-fb' }, fb, h('span', {}, 'Bei einem Fehler der Grafikkarte auf dem Prozessor weiterrechnen',
+          h('br'), h('span', { class: 'muted' }, used || 'Langsamer, aber das Ergebnis ist dasselbe.'),
+          st.error ? h('span', { class: 'muted', title: st.error }, ` – ${st.error.slice(0, 90)}`) : null)));
+    }
+  };
+  api('/api/ai/settings').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
 
 // ---------------------------------------------------------------- save (split button)
 function saveChoices() {
@@ -3914,7 +3972,7 @@ function init() {
   catch (e) { document.body.innerHTML = `<p style="padding:40px">${e.message}</p>`; return; }
   local = initLocal({
     S, R, h, $, toast, draw, commit: (l) => commit(l), refreshControls, slider, check, eventToOut, outToSrc, srcToOut,
-    displayGeo, stage, canvas, setTool, viewRect: () => viewRect, aiInfo: () => S.aiInfo, aiState: (k) => S.ai?.[k], eraseBusy: () => !!S.eraseBusy,
+    displayGeo, stage, canvas, setTool, viewRect: () => viewRect, aiInfo: () => S.aiInfo, aiState: (k) => S.ai?.[k], eraseBusy: () => !!S.eraseBusy, erasePending: () => (S.eraseBusy && S.erasePending) || [], eraseT0: () => S.eraseT0,
     samplePx: (u, v) => {
       const px = S.px; if (!px) return null;
       const x = Math.round(u * px.w - 0.5), y = Math.round(v * px.h - 0.5);

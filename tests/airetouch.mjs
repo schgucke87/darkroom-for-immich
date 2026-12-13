@@ -132,9 +132,16 @@ for (let k = 1; k <= 10; k++) await page.mouse.move(...at(0.76 + 0.004 * Math.si
 await page.mouse.up();
 ok(await page.evaluate(() => window.__darkroom.recipe.erase.length === 1 && window.__darkroom.recipe.erase[0].strokes[0].pts.length >= 8), 'stroke recorded as one removal');
 await page.waitForTimeout(500);
-const busy = await page.evaluate(() => !!window.__darkroom.eraseBusy || !document.querySelector('#ai-badge').classList.contains('hidden'));
+const busy = await page.evaluate(() => {
+  const o = document.querySelector('#local-overlay');
+  return { busy: !!window.__darkroom.eraseBusy, scan: !!o.querySelector('.erase-busy rect[fill^="url"] animateTransform'), mask: !!o.querySelector('mask path'),
+    label: o.querySelector('.erase-label text')?.textContent || '' };
+});
+if (busy.busy) await page.screenshot({ path: `${out}/ai_erase_busy.png` });
 await page.waitForFunction(() => window.__darkroom.pxErase && !window.__darkroom.eraseBusy, null, { timeout: 120000 });
-ok(busy, 'progress shown while removing');
+ok(busy.busy && busy.scan && busy.mask && busy.label.includes('Wird entfernt'), 'scan effect on the painted area while removing ' + JSON.stringify(busy));
+await page.waitForTimeout(100);
+ok(await page.evaluate(() => !document.querySelector('#local-overlay .erase-busy')), 'scan effect gone when done');
 await page.waitForTimeout(400);
 const pe1 = await pixels();
 ok(diff(pe0, pe1, TREE) > 3, `tree area changed (${diff(pe0, pe1, TREE).toFixed(2)})`);
@@ -182,6 +189,26 @@ await page.locator('#panels .spots button', { hasText: 'Alle' }).click();
 await page.waitForTimeout(800);
 ok(await page.evaluate(() => !window.__darkroom.pxErase && window.__darkroom.recipe.erase.length === 0), 'all removals taken back');
 ok(diff(await pixels(), pe0) < 0.5, 'preview without removals');
+// settings: where the AI runs (graphics card / processor), stored on the server
+await page.click('#btn-settings');
+await page.waitForSelector('#ai-settings select[data-task="retouch"]');
+const rows = await page.evaluate(() => [...document.querySelectorAll('#ai-settings select')].map((x) => x.dataset.task + ':' + x.value));
+ok(rows.length === 3 && rows.includes('retouch:auto') && rows.includes('depth:auto'), 'settings list the three AI tasks ' + JSON.stringify(rows));
+await page.selectOption('#ai-settings select[data-task="retouch"]', 'cpu');
+await page.locator('#ai-settings input[data-task="retouch"]').uncheck();
+await page.waitForTimeout(500);
+let as = await (await fetch(`${base}/api/ai/settings`)).json();
+const rt = as.tasks.find((t) => t.id === 'retouch');
+ok(rt.device === 'cpu' && rt.fallback === false, 'retouch: processor, no fallback saved ' + JSON.stringify(rt));
+await page.keyboard.press('Escape');
+// a removal still works on the processor
+await page.locator('#panels .spots select').selectOption('erase');
+const rx = 0.25 + Math.random() * 0.2; // a new place each run: not from the cache, the network really runs
+await page.mouse.move(...at(rx, 0.8)); await page.mouse.down(); await page.mouse.move(...at(rx + 0.03, 0.81)); await page.mouse.up();
+await page.waitForFunction(() => window.__darkroom.pxErase && !window.__darkroom.eraseBusy, null, { timeout: 120000 });
+as = await (await fetch(`${base}/api/ai/settings`)).json();
+ok(as.tasks.find((t) => t.id === 'retouch').status.device === 'cpu', 'status: last run on the processor');
+await fetch(`${base}/api/ai/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tasks: { retouch: { device: 'auto', fallback: true } } }) });
 // reopen: maps come from the server cache (quick), removal state from the draft
 await page.goto(`${base}/#/library`);
 await page.goto(`${base}/#/edit/${asset.id}`);

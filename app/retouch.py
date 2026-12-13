@@ -30,6 +30,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import accel as AC
 from . import depth as DP
 from . import engine as E
 
@@ -42,8 +43,7 @@ AI_EDGE = 1600  # mask maps: long edge
 MAX_ERASE = 24  # removals per photo
 MAX_STROKE_PTS = 4000
 
-_sess: dict[Path, object] = {}
-_lock = threading.Lock()
+_models = {"lama": AC.Model("retouch", lambda: LAMA_MODEL), "subject": AC.Model("retouch", lambda: SUBJECT_MODEL)}
 _run_lock = threading.Lock()  # one network at a time (memory, CPU)
 
 
@@ -66,23 +66,6 @@ def info() -> dict:
         "subject": one(SUBJECT_MODEL, "Modell für die Motiverkennung"),
         "sky": {"available": True} if d["available"] else {"available": False, "reason": d["reason"]},
     }
-
-
-def _session(path: Path):
-    with _lock:
-        s = _sess.get(path)
-        if s is None:
-            import onnxruntime as ort
-
-            if not path.exists():
-                raise RuntimeError(f"Modell fehlt: {path.name}")
-            so = ort.SessionOptions()
-            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            so.intra_op_num_threads = int(os.environ.get("DENOISE_THREADS") or os.cpu_count() or 4)
-            so.log_severity_level = 3
-            s = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
-            _sess[path] = s
-        return s
 
 
 def _display(lin: np.ndarray) -> np.ndarray:
@@ -171,11 +154,11 @@ def _box(strokes_px: list, W: int, H: int) -> tuple[int, int, int, int]:
 
 def _lama(x: np.ndarray, m: np.ndarray) -> np.ndarray:
     """x: 512x512x3 display 0..1, m: 512x512 0/1 -> 512x512x3 uint8"""
-    s = _session(LAMA_MODEL)
-    ins = s.get_inputs()
+    md = _models["lama"]
+    ins = md.session().get_inputs()
     feed = {ins[0].name: x.transpose(2, 0, 1)[None].astype(np.float32), ins[1].name: m[None, None].astype(np.float32)}
     with _run_lock:
-        o = s.run(None, feed)[0][0]
+        o = md.run(None, feed)[0][0]
     o = np.asarray(o, np.float32).transpose(1, 2, 0)
     if o.max() <= 1.5:  # some exports give 0..1
         o = o * 255.0
@@ -289,9 +272,8 @@ def sky_map(lin: np.ndarray) -> np.ndarray:
     nh = max(14, int(round(disp.shape[0] * s / 14)) * 14)
     x = cv2.resize(disp, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
     x = ((x - DP.MEAN) / DP.STD).transpose(2, 0, 1)[None].astype(np.float32)
-    sess = DP.session()
     with _run_lock:
-        d = sess.run(None, {sess.get_inputs()[0].name: x})[0]
+        d = DP.run(x)
     d = np.asarray(d, np.float32).reshape(d.shape[-2], d.shape[-1])
     aw, ah = ai_size(W, H)
     img = cv2.resize(disp, (aw, ah), interpolation=cv2.INTER_AREA).astype(np.float32)
@@ -325,13 +307,14 @@ def subject_map(lin: np.ndarray) -> np.ndarray:
     t0 = time.time()
     H, W = lin.shape[:2]
     disp = _display(E.resize_long(lin, 2048))
-    s = _session(SUBJECT_MODEL)
+    md = _models["subject"]
+    s = md.session()
     inp = s.get_inputs()[0]
     n = int(inp.shape[-1]) if isinstance(inp.shape[-1], int) else 1024
     x = cv2.resize(disp, (n, n), interpolation=cv2.INTER_AREA)
     x = (x - 0.5).transpose(2, 0, 1)[None].astype(np.float32)
     with _run_lock:
-        o = s.run([s.get_outputs()[0].name], {inp.name: x})[0]
+        o = md.run([s.get_outputs()[0].name], {inp.name: x})[0]
     o = np.asarray(o, np.float32).reshape(o.shape[-2], o.shape[-1])
     o = (o - o.min()) / max(float(o.max() - o.min()), 1e-6)
     aw, ah = ai_size(W, H)
