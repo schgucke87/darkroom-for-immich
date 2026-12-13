@@ -927,3 +927,5 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .auto-menu .ap-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 10px 6px; }
 .auto-menu .ap-buttons button { width: auto; display: inline-block; border: 1px solid var(--line); padding: 6px 14px; }
 .auto-menu .ap-buttons button.primary { background: var(--grad); border-color: transparent; color: #fff; }
+.auto-menu .ap-group { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 10px 2px; }
+.auto-menu .ap-ki { font-size: 9px; font-weight: 600; margin-left: 5px; padding: 1px 4px; border-radius: 4px; background: var(--grad); color: #fff; vertical-align: 1px; }

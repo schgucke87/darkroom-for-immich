@@ -1,0 +1,107 @@
+// Auto profile "Himmel zurückholen": the automatic adds an AI sky mask that darkens
+// the sky; undo removes it; profiles without sky leave no mask; server render agrees.
+// Needs the real models like tests/airetouch.mjs (DEPTH_MODEL at least) and alps.jpg in MOCK_DIR.
+// Usage: node tests/autosky.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const mock = process.env.MOCK || 'http://localhost:2283';
+const photo = process.env.AI_PHOTO || 'alps.jpg';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+const errs = [];
+page.on('pageerror', (e) => errs.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const state = async () => (await fetch(mock + '/mock/state', { headers: { 'x-api-key': 'test-key' } })).json();
+const asset = Object.values((await state()).assets).find((a) => a.originalFileName === photo);
+if (!asset) { console.log('FAIL test photo missing: ' + photo); process.exit(1); }
+const GW = 160, GH = 120;
+const pixels = () => page.evaluate(([GW, GH]) => {
+  const c = document.querySelector('#canvas');
+  const g = document.createElement('canvas'); g.width = GW; g.height = GH;
+  const x = g.getContext('2d'); x.drawImage(c, 0, 0, GW, GH);
+  return Array.from(x.getImageData(0, 0, GW, GH).data);
+}, [GW, GH]);
+const box = (a, b, f) => {
+  let s = 0, n = 0;
+  for (let y = Math.floor(b[1] * GH); y < Math.ceil(b[3] * GH); y++) for (let x = Math.floor(b[0] * GW); x < Math.ceil(b[2] * GW); x++) {
+    const i = (y * GW + x) * 4; s += f(a, i); n++;
+  }
+  return s / n;
+};
+const mean = (a, b) => box(a, b, (a, i) => (a[i] + a[i + 1] + a[i + 2]) / 3);
+const diff = (a, c, b = [0, 0, 1, 1]) => box(a, b, (a, i) => (Math.abs(a[i] - c[i]) + Math.abs(a[i + 1] - c[i + 1]) + Math.abs(a[i + 2] - c[i + 2])) / 3);
+const tile = (r) => page.evaluate(async ([id, r, GW, GH]) => {
+  const res = await fetch(`/api/tile/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: r, region: [0, 0, 1, 1], scale: 0.25 }) });
+  const b = await createImageBitmap(await res.blob());
+  const g = document.createElement('canvas'); g.width = GW; g.height = GH;
+  const x = g.getContext('2d'); x.drawImage(b, 0, 0, GW, GH);
+  return Array.from(x.getImageData(0, 0, GW, GH).data);
+}, [asset.id, r, GW, GH]);
+const SKY = [0.3, 0.02, 0.7, 0.08], GRASS = [0, 0.75, 1, 1];
+const autoMask = () => page.evaluate(() => (window.__darkroom.recipe.masks || []).find((m) => m.auto) || null);
+const pick = async (id) => {
+  await page.locator('.auto-more').click();
+  await page.locator(`#auto-menu .ap-pick[data-id=${id}]`).click();
+};
+
+await fetch(`${base}/api/draft/${asset.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: null }) });
+await page.goto(`${base}/#/edit/${asset.id}`);
+await page.waitForFunction(() => window.__darkroom.px && window.__darkroom.aiInfo);
+await page.waitForTimeout(500);
+
+// ---- Standard: no sky mask
+await pick('std');
+await page.waitForTimeout(800);
+ok(!(await autoMask()), 'Standard adds no sky mask');
+const pStd = await pixels();
+
+// ---- "Himmel zurückholen": the AI finds the sky, a mask darkens it
+await page.locator('.auto-btn').click(); // undo Standard first
+await page.waitForTimeout(300);
+await pick('sky');
+await page.waitForFunction(() => (window.__darkroom.recipe.masks || []).some((m) => m.auto), null, { timeout: 90000 });
+await page.waitForTimeout(500);
+const m = await autoMask();
+ok(m.type === 'sky' && m.name === 'Himmel (Auto)', 'sky mask added by the automatic');
+ok(m.adj.exposure < 0 && m.adj.highlights < 0 && m.adj.saturation > 0, `sky adjustments ${JSON.stringify(m.adj)}`);
+const pSky = await pixels();
+ok(mean(pSky, SKY) < mean(pStd, SKY) - 5, `sky darker than with Standard (${mean(pStd, SKY).toFixed(0)} -> ${mean(pSky, SKY).toFixed(0)})`);
+ok(await page.evaluate(() => window.__darkroom.history.some((x) => x.label === 'Auto: Himmel (Himmel zurückholen)')), 'history step for the sky');
+ok(await page.locator('.auto-btn.on').count() === 1, 'Auto button stays pressed after the sky came in');
+await page.screenshot({ path: `${out}/autosky.png` });
+
+// server render agrees with the preview
+const recipe = await page.evaluate(() => window.__darkroom.recipe);
+const t1 = await tile(recipe), t0 = await tile({ ...recipe, masks: [] });
+ok(mean(t1, SKY) < mean(t0, SKY) - 5, `server render: sky darker (${mean(t0, SKY).toFixed(0)} -> ${mean(t1, SKY).toFixed(0)})`);
+ok(diff(t1, t0, GRASS) < 3, `server render: meadow nearly unchanged (${diff(t1, t0, GRASS).toFixed(2)})`);
+
+// ---- applying again: still one auto mask (replaced, not added)
+await pick('sky');
+await page.waitForTimeout(1500);
+ok(await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto).length) === 1, 'second run replaces the auto mask');
+
+// ---- undo takes the mask away too
+await page.locator('.auto-btn').click();
+await page.waitForTimeout(400);
+ok(!(await autoMask()), 'undo removes the sky mask');
+
+// ---- a profile without sky after one with: mask goes
+await pick('sky');
+await page.waitForFunction(() => (window.__darkroom.recipe.masks || []).some((m) => m.auto), null, { timeout: 30000 });
+await pick('natural');
+await page.waitForTimeout(800);
+ok(!(await autoMask()), '"Natürlich" (no sky) removes the auto sky mask');
+
+// ---- editor: KI badge on the sky slider
+await page.locator('.auto-more').click();
+await page.locator('#btn-auto-new').click();
+ok(await page.locator('#auto-menu .ap-ai .ap-ki').textContent() === 'KI', 'sky slider marked as AI');
+await page.screenshot({ path: `${out}/autosky-edit.png` });
+await page.locator('#auto-menu button', { hasText: 'Abbrechen' }).click();
+
+ok(!errs.length, `no page errors ${errs.join(' | ')}`);
+await browser.close();

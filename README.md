@@ -55,12 +55,22 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Low-Key-Aufnahmen werden erkannt und bleiben dunkel, statt flau aufgehellt zu werden.
   Ein zweiter Klick auf „Auto“ nimmt die Automatik wieder zurück; solange das
   Auto-Ergebnis aktiv ist, ist der Knopf hervorgehoben.
+- **Mehr als Tonwerte:** Die Automatik gleicht außerdem den **Weißabgleich** aus (starke
+  Stimmungen wie Sonnenuntergang oder Kerzenlicht werden nur abgeschwächt), stellt **Schärfen und
+  Rauschreduzierung nach dem ISO-Wert** der Aufnahme ein (RAW kräftiger als die schon bearbeiteten
+  JPEG/HEIC; bei hohem ISO mehr Rauschreduzierung und Schärfen nur an Kanten) und kann auf Wunsch
+  den **Himmel zurückholen**: Die KI erkennt den Himmel und legt eine Maske „Himmel (Auto)“ an, die
+  einen hellen Himmel abdunkelt und ihm Farbe zurückgibt – wie stark, hängt davon ab, wie viel
+  heller der Himmel als der Rest ist. Die Maske lässt sich danach wie jede andere bearbeiten.
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
-  wie die Automatik arbeitet: *Standard*, *Natürlich*, *Kräftig*, *Hell & luftig*,
+  wie die Automatik arbeitet: *Standard*, *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll* oder eigene Profile mit selbst gewähltem Namen. Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
   die Stärke von Lichter retten, Tiefen aufhellen, Weißpunkt, Schwarzpunkt, Dunst entfernen und
-  Dynamik (0–200 %, 0 = Regler bleibt unberührt) und ob Nacht-/Low-Key-Fotos erkannt werden.
+  Dynamik (0–200 %, 0 = Regler bleibt unberührt), ob Nacht-/Low-Key-Fotos erkannt werden, und
+  unter „Mehr“: Weißabgleich (0–100 %), Schärfen & Rauschen (0–200 %) und Himmel zurückholen
+  (0–200 %, mit KI; 0 = keine KI). Im Profil *Standard* ist der Himmel aus, damit „Auto“ ohne KI
+  schnell bleibt.
   Beim Anlegen und Bearbeiten siehst du die Wirkung sofort am offenen Foto; „Abbrechen“ stellt
   die Regler wieder her. Das gewählte Profil gilt auch für „Auto“ im Handy-Menü und für
   HDR/Panorama und wird auf dem Server gespeichert (`/data/auto-presets.json`), also auf allen Geräten.
@@ -657,7 +667,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für „Himmel zurückholen“ (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

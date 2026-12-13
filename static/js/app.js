@@ -2,7 +2,7 @@ import { Renderer, parseProxy } from './shader.js';
 import { buildQuickProxy, loadImage } from './quickproxy.js';
 import { initTools } from './tools.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
-import { initLocal } from './local.js';
+import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
@@ -2708,7 +2708,7 @@ function buildPanels() {
       // clipping in the photo: also on the phone, where there is no histogram
       h('button', { class: 'small clip-btn' + (S.clip ? ' on' : ''), onclick: () => toggleClip(3), title: 'Ausgefressene Lichter rot, abgesoffene Tiefen blau im Foto zeigen (J)' }, '◭ Clipping'),
       h('span', { class: 'auto-split' },
-        h('button', { class: 'small auto-btn', onclick: () => { if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 }); }, title: 'Automatische Tonwerte' }, 'Auto'),
+        h('button', { class: 'small auto-btn', onclick: () => { if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 }); }, title: 'Automatische Korrektur' }, 'Auto'),
         h('button', { class: 'small auto-more', title: 'Auto-Profil wählen oder anlegen', 'aria-label': 'Auto-Profile', onclick: (e) => ($('#auto-menu') ? closeAutoMenu() : openAutoMenu(e.currentTarget)) }, '▾')))),
     ...['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].map((k, i) => M(slider(k, ['Belichtung', 'Kontrast', 'Lichter', 'Tiefen', 'Weiß', 'Schwarz'][i], k === 'exposure' ? -5 : -100, k === 'exposure' ? 5 : 100, k === 'exposure' ? 0.01 : 1), 'light')),
     h('div', { class: 'sub', 'data-m': 'effects' }, 'Präsenz'),
@@ -3055,7 +3055,7 @@ function syncAi() {
     if (AI_NAMES[m.type] && !S.ai[m.type] && S.aiInfo?.[m.type]?.available !== false) loadAi(m.type);
   }
 }
-async function loadAi(kind) {
+async function loadAi(kind, { quiet = false } = {}) {
   const id = S.id;
   S.ai[kind] = 'loading'; aiBadge();
   S.aiT0 = performance.now(); depthScan(); // the same scan over the photo as for the depth
@@ -3081,7 +3081,7 @@ async function loadAi(kind) {
     }
     let cover = 0;
     for (let i = 0; i < data.length; i += 7) cover += data[i];
-    if (cover / (data.length / 7) < 2) toast(kind === 'sky' ? 'Kein Himmel gefunden.' : 'Kein Motiv gefunden.');
+    if (!quiet && cover / (data.length / 7) < 2) toast(kind === 'sky' ? 'Kein Himmel gefunden.' : 'Kein Motiv gefunden.');
     draw();
   } catch (e) {
     if (S.id === id) { S.ai[kind] = 'error'; toast(`${AI_NAMES[kind]}: ${e.message}`, { error: true }); }
@@ -3280,7 +3280,44 @@ function findValue(rec, key, end, ok, steps = 7) {
   return b;
 }
 const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'];
-const autoSnap = (r) => JSON.stringify(AUTO_KEYS.map((k) => r[k]));
+// everything the automatic may change (white balance, detail and its sky mask included)
+const AUTO_PARTS = [...AUTO_KEYS, 'temp', 'tint', 'sharpen', 'nr', 'masks'];
+const autoTake = (r) => Object.fromEntries(AUTO_PARTS.map((k) => [k, clone(r[k])]));
+const autoPut = (r, v) => { AUTO_PARTS.forEach((k) => { if (k in v) r[k] = clone(v[k]); }); };
+const autoSnap = (r) => JSON.stringify(AUTO_PARTS.map((k) => r[k]));
+/** white balance that makes the mid tones neutral (grey world on the source) */
+function wbNeutral() {
+  const s = sampleStats();
+  const Y = (c) => 0.2627 * c[0] + 0.678 * c[1] + 0.0593 * c[2];
+  const ys = s.map(Y).sort((a, b) => a - b);
+  const lo = ys[Math.floor(ys.length * 0.2)], hi = ys[Math.floor(ys.length * 0.98)];
+  const acc = [0, 0, 0]; let n = 0;
+  for (const c of s) { const y = Y(c); if (y >= lo && y <= hi) { acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; n++; } }
+  return n ? wbFromNeutral(acc.map((a) => a / n)) : null;
+}
+/**
+ * Sharpening and noise reduction from ISO (EXIF): low ISO = crisper, high ISO =
+ * more noise reduction and sharpening only on edges. JPEG / HEIC from phones and
+ * cameras are already processed: much less of both.
+ */
+function autoDetail(iso, raw, s) {
+  const t = clamp(Math.log2((iso || (raw ? 200 : 100)) / 100), 0, 7); // 100 … 12800
+  const at = (pts) => { // linear between the points (ISO 100, 200, 400 … 12800)
+    const i = Math.min(pts.length - 2, Math.floor(t));
+    return pts[i] + (pts[i + 1] - pts[i]) * (t - i);
+  };
+  const r = (v) => Math.round(clamp(v, 0, 150));
+  if (raw) {
+    return {
+      sharpen: { amount: r(at([45, 45, 40, 35, 30, 25, 20, 15]) * s), radius: 1, masking: Math.round(at([10, 15, 25, 35, 45, 55, 65, 70])) },
+      nr: { luma: r(at([0, 0, 10, 18, 28, 38, 48, 58]) * s), color: r(at([20, 25, 25, 30, 35, 40, 50, 60]) * s) },
+    };
+  }
+  return {
+    sharpen: { amount: r(at([15, 15, 12, 8, 4, 0, 0, 0]) * s), radius: 1, masking: Math.round(at([20, 25, 35, 45, 55, 65, 70, 70])) },
+    nr: { luma: r(at([0, 0, 0, 5, 12, 20, 30, 38]) * s), color: r(at([0, 0, 0, 5, 8, 12, 18, 25]) * s) },
+  };
+}
 /**
  * autoTone(p, opts): p is an auto profile (see AUTO_DEF), default the active one.
  * opts.force: always apply (no undo on a second click); opts.silent: no history entry
@@ -3292,17 +3329,36 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   // second click (nothing changed since): take the automatic back
   const a = S.autoUndo;
   if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
-    AUTO_KEYS.forEach((k) => { S.recipe[k] = a.before[k]; });
+    autoPut(S.recipe, a.before);
     S.autoUndo = null;
+    S.autoRun = (S.autoRun || 0) + 1; // a sky still loading must not come back
     refreshControls(); draw(); commit('Auto zurückgenommen');
     updateAutoButtons();
     return 'undone';
   }
-  const before = opts.before || Object.fromEntries(AUTO_KEYS.map((k) => [k, S.recipe[k]]));
+  // applying again while an automatic result is active: undo still goes back to before the first run
+  const chained = a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after;
+  const before = opts.before || (chained ? a.before : autoTake(S.recipe));
   const t0 = performance.now();
+  const run = (S.autoRun = (S.autoRun || 0) + 1);
   const rec = clone(S.recipe);
   Object.assign(rec, { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, dehaze: 0, vibrance: 0 });
   const round = (v, d = 0) => Math.round(v * 10 ** d) / 10 ** d;
+  // the auto sky mask of an earlier run is measured anew (or goes, if the profile has none)
+  rec.masks = (rec.masks || []).filter((m) => !m.auto);
+
+  // 0. white balance: towards neutral mid tones; strong casts (sunset, candle light)
+  //    are only softened, they are usually the mood of the photo
+  if (p.wb) {
+    const n = wbNeutral();
+    if (n) {
+      const soft = (d, k) => d / (1 + Math.abs(d) / k);
+      rec.temp = Math.round(soft(n.temp * p.wb / 100, 70));
+      rec.tint = Math.round(soft(n.tint * p.wb / 100, 45));
+    }
+  }
+  // detail: from the ISO of the photo (works on the full image on the server)
+  if (p.detail) Object.assign(rec, autoDetail(+S.info?.exif?.iso || 0, S.mode === 'raw', p.detail / 100));
 
   // 1. brightness: geometric mean of the result to a pleasant mid level.
   //    Dark scenes with a few bright parts (night, stage, sunset) are meant to
@@ -3353,16 +3409,65 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   rec.vibrance = st('vibrance', night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3);
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
-  Object.assign(S.recipe, {
-    exposure: rec.exposure, contrast: rec.contrast, highlights: rec.highlights, shadows: rec.shadows,
-    whites: rec.whites, blacks: rec.blacks, dehaze: rec.dehaze, vibrance: rec.vibrance,
-  });
+  autoPut(S.recipe, autoTake(rec));
   refreshControls(); draw();
-  if (!opts.silent) commit(p.name && p.id !== 'std' ? `Auto-Tonwert (${p.name})` : 'Auto-Tonwert');
+  if (!opts.silent) commit(p.name && p.id !== 'std' ? `Auto (${p.name})` : 'Auto-Tonwert');
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
+  if (p.sky && aiAvailable('sky')) autoSky(p, run, opts).catch((e) => console.warn('auto sky', e));
   return 'applied';
+}
+const aiAvailable = (k) => S.aiInfo?.[k]?.available !== false && !!S.aiInfo;
+/** wait until the AI mask of this photo is there (loads it if needed); false if none */
+async function aiReady(kind) {
+  const id = S.id;
+  if (S.ai[kind] !== 'ok' && S.ai[kind] !== 'loading') loadAi(kind, { quiet: true });
+  for (let i = 0; i < 1200 && S.id === id && S.ai[kind] === 'loading'; i++) await new Promise((r) => setTimeout(r, 100));
+  return S.id === id && S.ai[kind] === 'ok';
+}
+/**
+ * "Himmel zurückholen": an AI sky mask that darkens a bright sky and gives it back
+ * its colour. How much depends on how much brighter the sky is than the rest.
+ */
+async function autoSky(p, run, opts) {
+  if (!(await aiReady('sky'))) return;
+  if (S.autoRun !== run || !S.recipe) return; // another auto run / undo / photo since
+  const sky = R.ai.sky, mw = R.ai.w, mh = R.ai.h, px = S.px;
+  if (!sky) return;
+  let sw = 0, sy = 0, rw = 0, ry = 0, sat = 0;
+  const step = Math.max(1, Math.floor((mw * mh) / 40000));
+  for (let i = 0; i < mw * mh; i += step) {
+    const x = i % mw, y = (i / mw) | 0;
+    const j = (Math.min(px.h - 1, Math.floor(((y + 0.5) * px.h) / mh)) * px.w + Math.min(px.w - 1, Math.floor(((x + 0.5) * px.w) / mw))) * 3;
+    const r = H2F[px.rgb[j]], g = H2F[px.rgb[j + 1]], b = H2F[px.rgb[j + 2]];
+    const Y = 0.2627 * r + 0.678 * g + 0.0593 * b, w = sky[i] / 255;
+    sw += w; sy += w * Y; rw += 1 - w; ry += (1 - w) * Y;
+    sat += w * (Math.max(r, g, b) - Math.min(r, g, b)) / (Math.max(r, g, b) + 1e-4);
+  }
+  const cover = sw / (sw + rw);
+  if (cover < 0.03) return; // no sky worth the name
+  const s = p.sky / 100;
+  const stops = clamp(Math.log2((sy / sw + 1e-4) / (ry / Math.max(rw, 1e-6) + 1e-4)), 0, 4); // sky brighter than the rest
+  const pale = 1 - clamp(sat / sw / 0.35, 0, 1); // washed-out sky: more colour
+  const m = newMask('sky', (S.recipe.masks || []).length + 1);
+  Object.assign(m, { name: 'Himmel (Auto)', auto: true });
+  Object.assign(m.adj, {
+    exposure: -Math.round(clamp((0.15 + stops * 0.22) * s, 0, 1.5) * 100) / 100,
+    highlights: -Math.round(clamp((20 + stops * 12) * s, 0, 100)),
+    whites: -Math.round(clamp((stops * 6) * s, 0, 40)),
+    contrast: Math.round(clamp(8 * s, 0, 30)),
+    dehaze: Math.round(clamp((6 + pale * 10) * s, 0, 40)),
+    saturation: Math.round(clamp((8 + pale * 16) * s, 0, 50)),
+    temp: -Math.round(clamp(4 * s, 0, 15)),
+  });
+  const masks = (S.recipe.masks || []).filter((q) => !q.auto);
+  if (masks.length >= MAX_MASKS) return;
+  S.recipe.masks = [...masks, m];
+  refreshControls(); draw(); local.renderMasks();
+  if (!opts.silent) commit(`Auto: Himmel (${p.name || 'Standard'})`);
+  if (S.autoUndo && S.autoUndo.id === S.id) S.autoUndo.after = autoSnap(S.recipe);
+  updateAutoButtons();
 }
 /** "Auto" looks pressed while the automatic result is active (click again = undo) */
 function updateAutoButtons() {
@@ -3371,7 +3476,7 @@ function updateAutoButtons() {
   document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => {
     b.classList.toggle('on', on);
     const prof = activeAutoProfile();
-    b.title = on ? 'Automatik zurücknehmen' : `Automatische Tonwerte${prof.id === 'std' ? '' : ` – Profil „${prof.name}“`}`;
+    b.title = on ? 'Automatik zurücknehmen' : `Automatische Korrektur${prof.id === 'std' ? '' : ` – Profil „${prof.name}“`}`;
   });
 }
 
@@ -3381,7 +3486,7 @@ function updateAutoButtons() {
  * added to the contrast found, the other values scale what each step finds
  * (100 % = standard, 0 = leave the slider alone), scene = detect night / low-key shots.
  */
-const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true };
+const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true, wb: 60, detail: 100, sky: 0 };
 const AUTO_PARAMS = [
   { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
   { k: 'contrast', label: 'Kontrast', min: -30, max: 30, step: 1, fmt: (v) => `${v > 0 ? '+' : ''}${v}`, title: 'Wird zum gefundenen Kontrast addiert' },
@@ -3391,13 +3496,17 @@ const AUTO_PARAMS = [
   { k: 'blacks', label: 'Schwarzpunkt', min: 0, max: 200, step: 5, pct: true, title: 'Wie weit die dunkelsten Stellen an Schwarz herangeführt werden' },
   { k: 'dehaze', label: 'Dunst entfernen', min: 0, max: 200, step: 5, pct: true, title: 'Nur bei flauen, dunstigen Fotos' },
   { k: 'vibrance', label: 'Dynamik', min: 0, max: 200, step: 5, pct: true, title: 'Farbigkeit: blasse Fotos bekommen mehr' },
+  { k: 'wb', label: 'Weißabgleich', min: 0, max: 100, step: 5, pct: true, group: 'Mehr', title: 'Farbstich ausgleichen (100 % = ganz neutral). Starke Stimmungen wie Sonnenuntergang werden nur abgeschwächt' },
+  { k: 'detail', label: 'Schärfen & Rauschen', min: 0, max: 200, step: 5, pct: true, title: 'Schärfen und Rauschreduzierung nach ISO-Wert der Aufnahme (sichtbar in der 1:1-Ansicht und im Export)' },
+  { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
 ];
 const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
-  { id: 'natural', name: 'Natürlich', builtin: true, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50 },
-  { id: 'punchy', name: 'Kräftig', builtin: true, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170 },
+  { id: 'natural', name: 'Natürlich', builtin: true, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, wb: 50, detail: 80 },
+  { id: 'punchy', name: 'Kräftig', builtin: true, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, detail: 120, sky: 70 },
+  { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 130 },
   { id: 'bright', name: 'Hell & luftig', builtin: true, ev: 0.3, contrast: -8, shadows: 140, blacks: 50, vibrance: 110 },
-  { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70 },
+  { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70, wb: 30, sky: 60 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
 S.autoPresets = { active: null, presets: [] };
 const allAutoProfiles = () => [...BUILTIN_AUTO, ...S.autoPresets.presets];
@@ -3415,7 +3524,7 @@ function autoSummary(p) {
   const parts = [];
   if (p.ev) parts.push(`${p.ev > 0 ? '+' : ''}${(+p.ev).toFixed(2)} EV`);
   if (p.contrast) parts.push(`Kontrast ${p.contrast > 0 ? '+' : ''}${p.contrast}`);
-  for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== 100) parts.push(`${d.label} ${p[d.k]} %`);
+  for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== AUTO_DEF[d.k]) parts.push(p[d.k] ? `${d.label} ${p[d.k]} %${d.ai ? ' (KI)' : ''}` : `${d.label} aus`);
   if (!p.scene) parts.push('ohne Szenenerkennung');
   return parts.join(' · ') || 'Ausgewogene Automatik';
 }
@@ -3476,13 +3585,14 @@ function editAutoProfile(p, anchor) {
   const base = p || activeAutoProfile();
   const draft = { ...AUTO_DEF, ...base };
   const live = !!(S.recipe && S.px);
-  const before = live ? Object.fromEntries(AUTO_KEYS.map((k) => [k, S.recipe[k]])) : null;
+  const before = live ? autoTake(S.recipe) : null;
   const beforeUndo = S.autoUndo;
   const restore = () => {
     if (!live || !S.recipe) return;
-    AUTO_KEYS.forEach((k) => { S.recipe[k] = before[k]; });
+    S.autoRun = (S.autoRun || 0) + 1; // a sky still loading must not come back
+    autoPut(S.recipe, before);
     S.autoUndo = beforeUndo;
-    refreshControls(); draw(); updateAutoButtons();
+    refreshControls(); draw(); local.renderMasks(); updateAutoButtons();
   };
   let tm = 0;
   const preview = () => {
@@ -3493,7 +3603,14 @@ function editAutoProfile(p, anchor) {
   const name = h('input', { type: 'text', id: 'ap-name', maxlength: 40, value: p ? p.name : '', placeholder: 'Name, z. B. „Landschaft“' });
   const menu = h('div', { id: 'auto-menu', class: 'menu auto-menu ap-edit' });
   menu.append(h('div', { class: 'menu-title' }, p ? 'Auto-Profil bearbeiten' : 'Neues Auto-Profil'), h('label', { class: 'ap-field' }, h('span', {}, 'Name'), name));
+  const scene = h('input', { type: 'checkbox', id: 'ap-scene', checked: draft.scene !== false });
+  scene.addEventListener('change', () => { draft.scene = scene.checked; preview(); });
+  menu.append(h('div', { class: 'ap-group' }, 'Tonwert'));
   for (const d of AUTO_PARAMS) {
+    if (d.group) {
+      menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
+      menu.append(h('div', { class: 'ap-group' }, d.group));
+    }
     const r = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, 'data-k': d.k });
     r.value = String(draft[d.k]);
     const out = h('span', { class: 'ap-val' });
@@ -3502,11 +3619,10 @@ function editAutoProfile(p, anchor) {
     const def = AUTO_DEF[d.k];
     r.addEventListener('input', () => { draft[d.k] = d.step < 1 ? Math.round(+r.value * 100) / 100 : Math.round(+r.value); show(); preview(); });
     r.addEventListener('dblclick', () => { draft[d.k] = def; r.value = String(def); show(); preview(); });
-    menu.append(h('label', { class: 'ap-slider', title: d.title + ' – Doppelklick: Standard' }, h('span', {}, d.label), r, out));
+    const noAi = d.ai && !aiAvailable(d.ai);
+    menu.append(h('label', { class: 'ap-slider' + (d.ai ? ' ap-ai' : ''), title: d.title + ' – Doppelklick: Standard' },
+      h('span', {}, d.label, d.ai ? h('b', { class: 'ap-ki', title: noAi ? 'KI-Modell nicht verfügbar: wird übersprungen' : 'Nutzt KI (braucht beim ersten Mal 1–2 Sekunden)' }, noAi ? 'KI ✕' : 'KI') : ''), r, out));
   }
-  const scene = h('input', { type: 'checkbox', id: 'ap-scene', checked: draft.scene !== false });
-  scene.addEventListener('change', () => { draft.scene = scene.checked; preview(); });
-  menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
   menu.append(h('div', { class: 'ap-hint' }, live ? 'Vorschau am aktuellen Foto' : 'Öffne ein Foto, um die Wirkung zu sehen'));
   const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
     const nm = name.value.trim();
@@ -4301,7 +4417,7 @@ $$('#m-bar [data-cat]').forEach((b) => b.addEventListener('click', () => setCat(
     if (held) { held = false; return; }
     if (!S.recipe) return;
     const prof = activeAutoProfile();
-    toast(autoTone() === 'undone' ? 'Automatik zurückgenommen.' : `Automatische Tonwerte angewendet${prof.id === 'std' ? '' : ` („${prof.name}“)`}.`, { ms: 1500 });
+    toast(autoTone() === 'undone' ? 'Automatik zurückgenommen.' : `Automatik angewendet${prof.id === 'std' ? '' : ` („${prof.name}“)`}.`, { ms: 1500 });
   });
 }
 $('#m-back').addEventListener('click', () => {

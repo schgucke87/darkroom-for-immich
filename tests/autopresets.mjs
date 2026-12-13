@@ -36,7 +36,7 @@ await open();
 await page.locator('.auto-more').click();
 await page.waitForSelector('#auto-menu');
 const names = await page.locator('#auto-menu .ap-pick').evaluateAll((b) => b.map((x) => x.dataset.id));
-ok(names.join() === 'std,natural,punchy,bright,moody', `built-in profiles listed (${names})`);
+ok(names.join() === 'std,natural,punchy,sky,bright,moody', `built-in profiles listed (${names})`);
 ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'Standard is active');
 await page.screenshot({ path: `${out}/auto-menu.png` });
 await page.mouse.click(700, 450); // outside: closes
@@ -47,15 +47,21 @@ await page.locator('.auto-btn').click();
 await page.waitForTimeout(300);
 const std = await vals();
 ok(std.exposure !== 0 || std.contrast !== 0, `Standard applied ${JSON.stringify(std)}`);
+// detail from ISO: a JPEG without ISO counts as ISO 100: a little sharpening, no noise reduction
+const det = await S(() => ({ sh: window.__darkroom.recipe.sharpen, nr: window.__darkroom.recipe.nr, temp: window.__darkroom.recipe.temp, tint: window.__darkroom.recipe.tint }));
+ok(det.sh.amount === 15 && det.sh.masking === 20 && det.nr.luma === 0, `JPEG detail from ISO ${JSON.stringify(det)}`);
+ok(Number.isInteger(det.temp) && Math.abs(det.temp) < 70 && Math.abs(det.tint) < 45, `white balance set softly (${det.temp}/${det.tint})`);
 await page.locator('.auto-btn').click();
 await page.waitForTimeout(200);
 ok(Object.values(await vals()).every((v) => v === 0), 'second click takes it back');
+ok(await S(() => { const r = window.__darkroom.recipe; return r.sharpen.amount === 0 && r.temp === 0 && r.tint === 0; }), '… including white balance and detail');
 
 // ---- choosing a built-in profile applies it and is remembered on the server
 await page.locator('.auto-more').click();
 await page.locator('#auto-menu .ap-pick[data-id=punchy]').click();
 await page.waitForTimeout(400);
 const punchy = await vals();
+const punchyRest = await S(() => JSON.stringify(['temp', 'tint', 'sharpen', 'nr'].map((k) => window.__darkroom.recipe[k])));
 ok(punchy.vibrance >= std.vibrance && punchy.dehaze >= std.dehaze, `"Kräftig" is more colourful (vib ${std.vibrance} → ${punchy.vibrance})`);
 ok((await server()).active === 'punchy', 'active profile stored on the server');
 
@@ -91,6 +97,9 @@ await page.locator('#ap-name').fill('Landschaft');
 for (const [k, v] of Object.entries({ ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100 })) await setRange(k, v);
 await setRange('ev', 0.5);
 await setRange('vibrance', 0);
+await setRange('detail', 0);
+await setRange('wb', 0);
+await setRange('sky', 0);
 await S(() => { const c = document.querySelector('#ap-scene'); c.checked = false; c.dispatchEvent(new Event('change')); });
 await page.waitForTimeout(300);
 await page.locator('#ap-save').click();
@@ -98,11 +107,12 @@ await page.waitForTimeout(500);
 let sv = await server();
 const land = sv.presets[0];
 ok(sv.presets.length === 1 && land.name === 'Landschaft' && sv.active === land.id, 'profile saved and active');
-ok(land.ev === 0.5 && land.vibrance === 0 && land.scene === false && land.dehaze === 100, `stored values ${JSON.stringify(land)}`);
+ok(land.ev === 0.5 && land.vibrance === 0 && land.scene === false && land.dehaze === 100 && land.detail === 0 && land.wb === 0 && land.sky === 0, `stored values ${JSON.stringify(land)}`);
 const lv = await vals();
 ok(lv.vibrance === 0 && Math.abs(lv.exposure - (std.exposure + 0.5)) < 0.2, `applied: exposure ${std.exposure} → ${lv.exposure}, vibrance 0`);
 ok(await S(() => window.__darkroom.history.length) === hist0 + 1, 'saving adds one history step');
-ok(await S(() => window.__darkroom.history.at(-1).label) === 'Auto-Tonwert (Landschaft)', 'history label names the profile');
+ok(await S(() => JSON.stringify(['temp', 'tint', 'sharpen', 'nr'].map((k) => window.__darkroom.recipe[k]))) === punchyRest, 'white balance and detail off: left as they were');
+ok(await S(() => window.__darkroom.history.at(-1).label) === 'Auto (Landschaft)', 'history label names the profile');
 
 // ---- after a reload Auto uses "Landschaft", same result
 await S(() => { const r = window.__darkroom.recipe; ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'].forEach((k) => { r[k] = 0; }); });
