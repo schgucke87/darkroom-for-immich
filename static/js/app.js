@@ -3279,7 +3279,7 @@ function findValue(rec, key, end, ok, steps = 7) {
   }
   return b;
 }
-const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance'];
+const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance', 'saturation'];
 // everything the automatic may change (white balance, detail and its sky mask included)
 const AUTO_PARTS = [...AUTO_KEYS, 'temp', 'tint', 'sharpen', 'nr', 'masks'];
 const autoTake = (r) => Object.fromEntries(AUTO_PARTS.map((k) => [k, clone(r[k])]));
@@ -3342,21 +3342,21 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const t0 = performance.now();
   const run = (S.autoRun = (S.autoRun || 0) + 1);
   const rec = clone(S.recipe);
-  Object.assign(rec, { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, dehaze: 0, vibrance: 0 });
+  Object.assign(rec, { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, dehaze: 0, vibrance: 0, saturation: Math.round(clamp(+p.saturation || 0, -100, 100)) });
   const round = (v, d = 0) => Math.round(v * 10 ** d) / 10 ** d;
   // the auto sky mask of an earlier run is measured anew (or goes, if the profile has none)
   rec.masks = (rec.masks || []).filter((m) => !m.auto);
 
   // 0. white balance: towards neutral mid tones; strong casts (sunset, candle light)
   //    are only softened, they are usually the mood of the photo
-  if (p.wb) {
-    const n = wbNeutral();
-    if (n) {
-      const soft = (d, k) => d / (1 + Math.abs(d) / k);
-      rec.temp = Math.round(soft(n.temp * p.wb / 100, 70));
-      rec.tint = Math.round(soft(n.tint * p.wb / 100, 45));
-    }
-  }
+  //    warmth: then warmer (+) or cooler (−), from the neutral (or the photo's own) balance
+  const n = p.wb ? wbNeutral() : null;
+  if (n) {
+    const soft = (d, k) => d / (1 + Math.abs(d) / k);
+    rec.temp = Math.round(soft(n.temp * p.wb / 100, 70));
+    rec.tint = Math.round(soft(n.tint * p.wb / 100, 45));
+  } else { rec.temp = before.temp ?? rec.temp; rec.tint = before.tint ?? rec.tint; }
+  if (p.warmth) rec.temp = Math.round(clamp(rec.temp + +p.warmth, -100, 100));
   // detail: from the ISO of the photo (works on the full image on the server)
   if (p.detail) Object.assign(rec, autoDetail(+S.info?.exif?.iso || 0, S.mode === 'raw', p.detail / 100));
 
@@ -3415,7 +3415,7 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
-  if (p.sky && aiAvailable('sky')) autoSky(p, run, opts).catch((e) => console.warn('auto sky', e));
+  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject'))) autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
   return 'applied';
 }
 const aiAvailable = (k) => S.aiInfo?.[k]?.available !== false && !!S.aiInfo;
@@ -3426,46 +3426,93 @@ async function aiReady(kind) {
   for (let i = 0; i < 1200 && S.id === id && S.ai[kind] === 'loading'; i++) await new Promise((r) => setTimeout(r, 100));
   return S.id === id && S.ai[kind] === 'ok';
 }
-/**
- * "Himmel zurückholen": an AI sky mask that darkens a bright sky and gives it back
- * its colour. How much depends on how much brighter the sky is than the rest.
- */
-async function autoSky(p, run, opts) {
-  if (!(await aiReady('sky'))) return;
-  if (S.autoRun !== run || !S.recipe) return; // another auto run / undo / photo since
-  const sky = R.ai.sky, mw = R.ai.w, mh = R.ai.h, px = S.px;
-  if (!sky) return;
+/** weighted statistics of the source photo inside / outside an AI mask */
+function aiMaskStats(mask) {
+  const mw = R.ai.w, mh = R.ai.h, px = S.px;
   let sw = 0, sy = 0, rw = 0, ry = 0, sat = 0;
   const step = Math.max(1, Math.floor((mw * mh) / 40000));
   for (let i = 0; i < mw * mh; i += step) {
     const x = i % mw, y = (i / mw) | 0;
     const j = (Math.min(px.h - 1, Math.floor(((y + 0.5) * px.h) / mh)) * px.w + Math.min(px.w - 1, Math.floor(((x + 0.5) * px.w) / mw))) * 3;
     const r = H2F[px.rgb[j]], g = H2F[px.rgb[j + 1]], b = H2F[px.rgb[j + 2]];
-    const Y = 0.2627 * r + 0.678 * g + 0.0593 * b, w = sky[i] / 255;
+    const Y = 0.2627 * r + 0.678 * g + 0.0593 * b, w = mask[i] / 255;
     sw += w; sy += w * Y; rw += 1 - w; ry += (1 - w) * Y;
     sat += w * (Math.max(r, g, b) - Math.min(r, g, b)) / (Math.max(r, g, b) + 1e-4);
   }
-  const cover = sw / (sw + rw);
-  if (cover < 0.03) return; // no sky worth the name
-  const s = p.sky / 100;
-  const stops = clamp(Math.log2((sy / sw + 1e-4) / (ry / Math.max(rw, 1e-6) + 1e-4)), 0, 4); // sky brighter than the rest
-  const pale = 1 - clamp(sat / sw / 0.35, 0, 1); // washed-out sky: more colour
-  const m = newMask('sky', (S.recipe.masks || []).length + 1);
-  Object.assign(m, { name: 'Himmel (Auto)', auto: true });
-  Object.assign(m.adj, {
-    exposure: -Math.round(clamp((0.15 + stops * 0.22) * s, 0, 1.5) * 100) / 100,
-    highlights: -Math.round(clamp((20 + stops * 12) * s, 0, 100)),
-    whites: -Math.round(clamp((stops * 6) * s, 0, 40)),
-    contrast: Math.round(clamp(8 * s, 0, 30)),
-    dehaze: Math.round(clamp((6 + pale * 10) * s, 0, 40)),
-    saturation: Math.round(clamp((8 + pale * 16) * s, 0, 50)),
-    temp: -Math.round(clamp(4 * s, 0, 15)),
-  });
+  return {
+    cover: sw / (sw + rw || 1),
+    // how many stops the inside is brighter (+) or darker (−) than the rest
+    stops: Math.log2((sy / Math.max(sw, 1e-6) + 1e-4) / (ry / Math.max(rw, 1e-6) + 1e-4)),
+    sat: sat / Math.max(sw, 1e-6),
+  };
+}
+/**
+ * The AI part of the automatic, as masks you can edit afterwards:
+ * "Himmel zurückholen" darkens a bright sky and gives it back its colour;
+ * "Motiv aufhellen" lifts the person / main subject a little and softens skin texture;
+ * "Hintergrund abdunkeln" darkens and calms everything around the subject.
+ * How much depends on the photo (how much brighter the sky / background is).
+ */
+async function autoAi(p, run, opts) {
+  const add = [];
+  const r2 = (v) => Math.round(v * 100) / 100;
+  if (p.sky && aiAvailable('sky') && (await aiReady('sky')) && S.autoRun === run && R.ai.sky) {
+    const st = aiMaskStats(R.ai.sky);
+    if (st.cover >= 0.03) {
+      const s = p.sky / 100, stops = clamp(st.stops, 0, 4), pale = 1 - clamp(st.sat / 0.35, 0, 1);
+      const m = newMask('sky', 1);
+      Object.assign(m, { name: 'Himmel (Auto)', auto: 'sky' });
+      Object.assign(m.adj, {
+        exposure: -r2(clamp((0.15 + stops * 0.22) * s, 0, 1.5)),
+        highlights: -Math.round(clamp((20 + stops * 12) * s, 0, 100)),
+        whites: -Math.round(clamp((stops * 6) * s, 0, 40)),
+        contrast: Math.round(clamp(8 * s, 0, 30)),
+        dehaze: Math.round(clamp((6 + pale * 10) * s, 0, 40)),
+        saturation: Math.round(clamp((8 + pale * 16) * s, 0, 50)),
+        temp: -Math.round(clamp(4 * s, 0, 15)),
+      });
+      add.push(m);
+    }
+  }
+  if ((p.subject || p.background) && aiAvailable('subject') && (await aiReady('subject')) && S.autoRun === run && R.ai.subject) {
+    const st = aiMaskStats(R.ai.subject);
+    if (st.cover >= 0.008 && st.cover <= 0.95) {
+      const darker = clamp(-st.stops, 0, 3); // subject darker than its surroundings (back light)
+      if (p.subject) {
+        const s = p.subject / 100;
+        const m = newMask('subject', 1);
+        Object.assign(m, { name: 'Motiv (Auto)', auto: 'subject' });
+        Object.assign(m.adj, {
+          exposure: r2(clamp((0.12 + darker * 0.3) * s, 0, 1.2)),
+          shadows: Math.round(clamp(15 * s, 0, 40)),
+          texture: -Math.round(clamp(12 * s, 0, 30)),
+          clarity: -Math.round(clamp(5 * s, 0, 20)),
+        });
+        add.push(m);
+      }
+      if (p.background) {
+        const s = p.background / 100;
+        const m = newMask('subject', 1);
+        Object.assign(m, { name: 'Hintergrund (Auto)', auto: 'background', invert: true });
+        Object.assign(m.adj, {
+          exposure: -r2(clamp((0.45 + clamp(st.stops < 0 ? -st.stops : 0, 0, 2) * 0.25) * s, 0, 2)),
+          highlights: -Math.round(clamp(30 * s, 0, 80)),
+          whites: -Math.round(clamp(15 * s, 0, 50)),
+          saturation: -Math.round(clamp(15 * s, 0, 50)),
+          clarity: -Math.round(clamp(8 * s, 0, 30)),
+        });
+        add.push(m);
+      }
+    }
+  }
+  if (!add.length || S.autoRun !== run || !S.recipe) return; // nothing found / another run, undo or photo since
   const masks = (S.recipe.masks || []).filter((q) => !q.auto);
-  if (masks.length >= MAX_MASKS) return;
-  S.recipe.masks = [...masks, m];
+  const room = MAX_MASKS - masks.length;
+  if (room <= 0) return;
+  S.recipe.masks = [...masks, ...add.slice(0, room)];
   refreshControls(); draw(); local.renderMasks();
-  if (!opts.silent) commit(`Auto: Himmel (${p.name || 'Standard'})`);
+  const what = add.map((m) => ({ sky: 'Himmel', subject: 'Motiv', background: 'Hintergrund' })[m.auto]).join(', ');
+  if (!opts.silent) commit(`Auto: ${what} (${p.name || 'Standard'})`);
   if (S.autoUndo && S.autoUndo.id === S.id) S.autoUndo.after = autoSnap(S.recipe);
   updateAutoButtons();
 }
@@ -3486,7 +3533,9 @@ function updateAutoButtons() {
  * added to the contrast found, the other values scale what each step finds
  * (100 % = standard, 0 = leave the slider alone), scene = detect night / low-key shots.
  */
-const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true, wb: 60, detail: 100, sky: 0 };
+const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
+  saturation: 0, wb: 60, warmth: 0, detail: 100, sky: 0, subject: 0, background: 0 };
+const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
 const AUTO_PARAMS = [
   { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
   { k: 'contrast', label: 'Kontrast', min: -30, max: 30, step: 1, fmt: (v) => `${v > 0 ? '+' : ''}${v}`, title: 'Wird zum gefundenen Kontrast addiert' },
@@ -3496,9 +3545,13 @@ const AUTO_PARAMS = [
   { k: 'blacks', label: 'Schwarzpunkt', min: 0, max: 200, step: 5, pct: true, title: 'Wie weit die dunkelsten Stellen an Schwarz herangeführt werden' },
   { k: 'dehaze', label: 'Dunst entfernen', min: 0, max: 200, step: 5, pct: true, title: 'Nur bei flauen, dunstigen Fotos' },
   { k: 'vibrance', label: 'Dynamik', min: 0, max: 200, step: 5, pct: true, title: 'Farbigkeit: blasse Fotos bekommen mehr' },
-  { k: 'wb', label: 'Weißabgleich', min: 0, max: 100, step: 5, pct: true, group: 'Mehr', title: 'Farbstich ausgleichen (100 % = ganz neutral). Starke Stimmungen wie Sonnenuntergang werden nur abgeschwächt' },
-  { k: 'detail', label: 'Schärfen & Rauschen', min: 0, max: 200, step: 5, pct: true, title: 'Schärfen und Rauschreduzierung nach ISO-Wert der Aufnahme (sichtbar in der 1:1-Ansicht und im Export)' },
-  { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
+  { k: 'saturation', label: 'Sättigung', min: -100, max: 50, step: 1, fmt: (v) => (v === -100 ? 'Schwarzweiß' : signed(v)), group: 'Farbe', title: 'Wird als Sättigung gesetzt: −100 = Schwarzweiß, + = kräftigere Farben' },
+  { k: 'wb', label: 'Weißabgleich', min: 0, max: 100, step: 5, pct: true, title: 'Farbstich ausgleichen (100 % = ganz neutral). Starke Stimmungen wie Sonnenuntergang werden nur abgeschwächt' },
+  { k: 'warmth', label: 'Wärme', min: -40, max: 40, step: 1, fmt: signed, title: 'Danach wärmer (+) oder kühler (−) als neutral' },
+  { k: 'detail', label: 'Schärfen & Rauschen', min: 0, max: 200, step: 5, pct: true, group: 'Details', title: 'Schärfen und Rauschreduzierung nach ISO-Wert der Aufnahme (sichtbar in der 1:1-Ansicht und im Export)' },
+  { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', group: 'KI-Masken', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
+  { k: 'subject', label: 'Motiv aufhellen', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: etwas heller (bei Gegenlicht mehr), Haut weicher' },
+  { k: 'background', label: 'Hintergrund abdunkeln', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: alles drumherum dunkler und ruhiger' },
 ];
 const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
@@ -3507,9 +3560,24 @@ const BUILTIN_AUTO = [
   { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 130 },
   { id: 'bright', name: 'Hell & luftig', builtin: true, ev: 0.3, contrast: -8, shadows: 140, blacks: 50, vibrance: 110 },
   { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70, wb: 30, sky: 60 },
+  { id: 'warm', name: 'Warm', builtin: true, wb: 70, warmth: 20, vibrance: 110 },
+  { id: 'cool', name: 'Kühl', builtin: true, wb: 70, warmth: -18, contrast: 4 },
+  { id: 'pop', name: 'Pop', builtin: true, saturation: 22, vibrance: 150, contrast: 12, dehaze: 130, blacks: 120, detail: 120 },
+  { id: 'portrait', name: 'Portrait Studio', builtin: true, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, subject: 100 },
+  { id: 'portrait-dark', name: 'Portrait dunkler Hintergrund', builtin: true, contrast: 8, blacks: 120, vibrance: 80, wb: 70, warmth: 4, detail: 60, subject: 60, background: 120 },
+  { id: 'bw', name: 'Schwarz-Weiß', builtin: true, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
 S.autoPresets = { active: null, presets: [] };
-const allAutoProfiles = () => [...BUILTIN_AUTO, ...S.autoPresets.presets];
+// a built-in profile can be edited: the changed version is stored under the same id
+const BUILTIN_IDS = new Set(BUILTIN_AUTO.map((p) => p.id));
+const allAutoProfiles = () => {
+  const own = S.autoPresets.presets || [];
+  const ov = new Map(own.filter((q) => BUILTIN_IDS.has(q.id)).map((q) => [q.id, q]));
+  return [
+    ...BUILTIN_AUTO.map((b) => (ov.has(b.id) ? { ...AUTO_DEF, ...ov.get(b.id), id: b.id, builtin: true, edited: true } : b)),
+    ...own.filter((q) => !BUILTIN_IDS.has(q.id)).map((q) => ({ ...AUTO_DEF, ...q })),
+  ];
+};
 function activeAutoProfile() {
   return allAutoProfiles().find((p) => p.id === S.autoPresets.active) || BUILTIN_AUTO[0];
 }
@@ -3523,7 +3591,10 @@ async function storeAutoPresets() {
 function autoSummary(p) {
   const parts = [];
   if (p.ev) parts.push(`${p.ev > 0 ? '+' : ''}${(+p.ev).toFixed(2)} EV`);
-  if (p.contrast) parts.push(`Kontrast ${p.contrast > 0 ? '+' : ''}${p.contrast}`);
+  if (p.contrast) parts.push(`Kontrast ${signed(p.contrast)}`);
+  if (p.saturation === -100) parts.push('Schwarzweiß');
+  else if (p.saturation) parts.push(`Sättigung ${signed(p.saturation)}`);
+  if (p.warmth) parts.push(p.warmth > 0 ? `wärmer ${signed(p.warmth)}` : `kühler ${p.warmth}`);
   for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== AUTO_DEF[d.k]) parts.push(p[d.k] ? `${d.label} ${p[d.k]} %${d.ai ? ' (KI)' : ''}` : `${d.label} aus`);
   if (!p.scene) parts.push('ohne Szenenerkennung');
   return parts.join(' · ') || 'Ausgewogene Automatik';
@@ -3561,8 +3632,19 @@ function openAutoMenu(anchor) {
         if (S.recipe && S.px) { autoTone(p, { force: true }); toast(`Auto „${p.name}“ angewendet.`, { ms: 1500 }); }
       } }, (p.id === act.id ? '✓ ' : '') + p.name, h('small', {}, autoSummary(p)));
     row.append(b);
+    row.append(h('button', { class: 'ap-act', title: 'Bearbeiten', 'aria-label': `${p.name} bearbeiten`, onclick: () => editAutoProfile(p, anchor) }, '✎'));
+    if (p.edited) {
+      row.append(h('button', { class: 'ap-act ap-reset', title: 'Auf die mitgelieferte Fassung zurücksetzen', 'aria-label': `${p.name} zurücksetzen`,
+        onclick: async () => {
+          const orig = BUILTIN_AUTO.find((b) => b.id === p.id);
+          if (!confirm(`„${p.name}“ auf die mitgelieferte Fassung „${orig.name}“ zurücksetzen?`)) return;
+          S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
+          await storeAutoPresets();
+          updateAutoButtons();
+          openAutoMenu(anchor);
+        } }, '↺'));
+    }
     if (!p.builtin) {
-      row.append(h('button', { class: 'ap-act', title: 'Bearbeiten', 'aria-label': `${p.name} bearbeiten`, onclick: () => editAutoProfile(p, anchor) }, '✎'));
       row.append(h('button', { class: 'ap-act ap-del', title: 'Löschen', 'aria-label': `${p.name} löschen`,
         onclick: async () => {
           if (!confirm(`Auto-Profil „${p.name}“ löschen?`)) return;
@@ -3579,7 +3661,7 @@ function openAutoMenu(anchor) {
     h('small', {}, `Ausgehend von „${act.name}“, mit Vorschau am aktuellen Foto`)));
   placeAutoMenu(menu, anchor);
 }
-/** create (p = null) or edit an own profile; every change is previewed live on the open photo */
+/** create (p = null) or edit a profile (own or built-in); every change is previewed live on the open photo */
 function editAutoProfile(p, anchor) {
   closeAutoMenu();
   const base = p || activeAutoProfile();
@@ -3607,10 +3689,8 @@ function editAutoProfile(p, anchor) {
   scene.addEventListener('change', () => { draft.scene = scene.checked; preview(); });
   menu.append(h('div', { class: 'ap-group' }, 'Tonwert'));
   for (const d of AUTO_PARAMS) {
-    if (d.group) {
-      menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
-      menu.append(h('div', { class: 'ap-group' }, d.group));
-    }
+    if (d.k === 'saturation') menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
+    if (d.group) menu.append(h('div', { class: 'ap-group' }, d.group));
     const r = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, 'data-k': d.k });
     r.value = String(draft[d.k]);
     const out = h('span', { class: 'ap-val' });
@@ -3630,9 +3710,9 @@ function editAutoProfile(p, anchor) {
     if (allAutoProfiles().some((q) => q.name.toLowerCase() === nm.toLowerCase() && q.id !== p?.id)) { name.focus(); toast(`Ein Profil „${nm}“ gibt es schon.`, { ms: 2000 }); return; }
     clearTimeout(tm);
     const rec = { ...draft, name: nm, id: p?.id || `u${Date.now().toString(36)}` };
-    delete rec.builtin;
-    if (p) S.autoPresets.presets = S.autoPresets.presets.map((q) => (q.id === p.id ? rec : q));
-    else S.autoPresets.presets.push(rec);
+    delete rec.builtin; delete rec.edited;
+    if (p && S.autoPresets.presets.some((q) => q.id === p.id)) S.autoPresets.presets = S.autoPresets.presets.map((q) => (q.id === p.id ? rec : q));
+    else S.autoPresets.presets.push(rec); // new, or the first change of a built-in profile
     S.autoPresets.active = rec.id;
     menu.__cancel = null;
     closeAutoMenu(false);

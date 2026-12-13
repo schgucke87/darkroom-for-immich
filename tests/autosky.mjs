@@ -96,10 +96,27 @@ await pick('natural');
 await page.waitForTimeout(800);
 ok(!(await autoMask()), '"Natürlich" (no sky) removes the auto sky mask');
 
+// ---- portraits: subject mask (lighter, softer), background mask (inverted, darker)
+await pick('portrait-dark');
+await page.waitForFunction(() => (window.__darkroom.recipe.masks || []).filter((m) => m.auto).length === 2, null, { timeout: 90000 });
+await page.waitForTimeout(500);
+const pm = await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto));
+const bg = pm.find((m) => m.auto === 'background'), subj = pm.find((m) => m.auto === 'subject');
+ok(bg && bg.type === 'subject' && bg.invert === true && bg.adj.exposure < -0.3 && bg.name === 'Hintergrund (Auto)', `background mask ${JSON.stringify(bg?.adj)}`);
+ok(subj && !subj.invert && subj.adj.exposure > 0 && subj.adj.texture < 0, `subject mask ${JSON.stringify(subj?.adj)}`);
+const pDark = await pixels();
+ok(mean(pDark, SKY) < mean(pStd, SKY) - 10 && mean(pDark, GRASS) < mean(pStd, GRASS) - 5, `background darker (sky ${mean(pStd, SKY).toFixed(0)} -> ${mean(pDark, SKY).toFixed(0)})`);
+ok(await page.evaluate(() => window.__darkroom.history.some((x) => x.label === 'Auto: Motiv, Hintergrund (Portrait dunkler Hintergrund)')), 'history step names both masks');
+await page.screenshot({ path: `${out}/autoportrait-dark.png` });
+await pick('portrait');
+await page.waitForTimeout(1500);
+const pm2 = await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto).map((m) => m.auto));
+ok(pm2.join() === 'subject', `Portrait Studio: only the subject mask (${pm2})`);
+
 // ---- editor: KI badge on the sky slider
 await page.locator('.auto-more').click();
 await page.locator('#btn-auto-new').click();
-ok(await page.locator('#auto-menu .ap-ai .ap-ki').textContent() === 'KI', 'sky slider marked as AI');
+ok((await page.locator('#auto-menu .ap-ai .ap-ki').allTextContents()).join() === 'KI,KI,KI', 'sky, subject and background sliders marked as AI');
 await page.screenshot({ path: `${out}/autosky-edit.png` });
 await page.locator('#auto-menu button', { hasText: 'Abbrechen' }).click();
 

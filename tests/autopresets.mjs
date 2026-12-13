@@ -26,6 +26,11 @@ const open = async () => {
   await page.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe);
   await page.waitForTimeout(400);
 };
+const pick = async (id) => {
+  await page.locator('.auto-more').click();
+  await page.locator(`#auto-menu .ap-pick[data-id=${id}]`).click();
+  await page.waitForTimeout(400);
+};
 const setRange = (k, v) => S(([k, v]) => {
   const r = document.querySelector(`#auto-menu input[type=range][data-k=${k}]`);
   r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true }));
@@ -36,7 +41,7 @@ await open();
 await page.locator('.auto-more').click();
 await page.waitForSelector('#auto-menu');
 const names = await page.locator('#auto-menu .ap-pick').evaluateAll((b) => b.map((x) => x.dataset.id));
-ok(names.join() === 'std,natural,punchy,sky,bright,moody', `built-in profiles listed (${names})`);
+ok(names.join() === 'std,natural,punchy,sky,bright,moody,warm,cool,pop,portrait,portrait-dark,bw', `built-in profiles listed (${names})`);
 ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'Standard is active');
 await page.screenshot({ path: `${out}/auto-menu.png` });
 await page.mouse.click(700, 450); // outside: closes
@@ -128,7 +133,7 @@ ok(again.vibrance === 0 && Math.abs(again.exposure - lv.exposure) < 0.02, `same 
 // ---- edit: rename
 await page.locator('.auto-more').click();
 ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === land.id, 'own profile marked active');
-await page.locator('#auto-menu .ap-act[title=Bearbeiten]').click();
+await page.locator(`#auto-menu .ap-act[aria-label="Landschaft bearbeiten"]`).click();
 ok(await page.locator('#ap-name').inputValue() === 'Landschaft' && await page.locator('#auto-menu input[data-k=ev]').inputValue() === '0.5', 'editor shows the stored values');
 await page.locator('#ap-name').fill('Berge');
 await page.locator('#ap-save').click();
@@ -145,6 +150,46 @@ ok(!sv.presets.length && sv.active === null, 'deleted; back to Standard');
 ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'menu shows Standard active');
 await page.keyboard.press('Escape');
 ok(!(await page.locator('#auto-menu').count()), 'Escape closes');
+
+// ---- colour: Schwarz-Weiß, Pop, Warm / Kühl
+await pick('bw');
+ok(await S(() => window.__darkroom.recipe.saturation) === -100, 'Schwarz-Weiß: saturation −100');
+const grey = await S(() => { const c = document.querySelector('#canvas'); const g = document.createElement('canvas'); g.width = 64; g.height = 48;
+  const x = g.getContext('2d'); x.drawImage(c, 0, 0, 64, 48); const d = x.getImageData(0, 0, 64, 48).data; let m = 0;
+  for (let i = 0; i < d.length; i += 4) m = Math.max(m, Math.abs(d[i] - d[i + 1]), Math.abs(d[i + 1] - d[i + 2])); return m; });
+ok(grey <= 3, `photo is grey (max channel difference ${grey})`);
+await pick('pop');
+ok(await S(() => window.__darkroom.recipe.saturation) === 22, 'Pop: saturation +22');
+await pick('std');
+const tStd = await S(() => window.__darkroom.recipe.temp);
+ok(await S(() => window.__darkroom.recipe.saturation) === 0, 'Standard resets the saturation');
+await pick('warm');
+const tWarm = await S(() => window.__darkroom.recipe.temp);
+await pick('cool');
+const tCool = await S(() => window.__darkroom.recipe.temp);
+ok(tWarm > tStd + 10 && tCool < tStd - 10, `warm / cool (${tCool} < ${tStd} < ${tWarm})`);
+
+// ---- built-in profiles can be edited (stored as a changed copy) and reset
+await page.locator('.auto-more').click();
+await page.locator('#auto-menu .ap-row', { has: page.locator('.ap-pick[data-id=pop]') }).locator('.ap-act[title=Bearbeiten]').click();
+ok(await page.locator('#ap-name').inputValue() === 'Pop' && await page.locator('#auto-menu input[data-k=saturation]').inputValue() === '22', 'editor opens a built-in profile');
+await page.locator('#ap-name').fill('Pop extrem');
+await setRange('saturation', 40);
+await page.locator('#ap-save').click();
+await page.waitForTimeout(400);
+sv = await server();
+ok(sv.presets.length === 1 && sv.presets[0].id === 'pop' && sv.presets[0].saturation === 40 && sv.active === 'pop', `changed built-in stored ${JSON.stringify(sv.presets[0])}`);
+ok(await S(() => window.__darkroom.recipe.saturation) === 40, 'changed profile applied');
+await page.locator('.auto-more').click();
+const popRow = page.locator('#auto-menu .ap-row', { has: page.locator('.ap-pick[data-id=pop]') });
+ok((await popRow.locator('.ap-pick').textContent()).includes('Pop extrem') && await popRow.locator('.ap-reset').count() === 1 && await popRow.locator('.ap-del').count() === 0,
+  'menu: changed built-in shows the new name and ↺ instead of ✕');
+await popRow.locator('.ap-reset').click();
+await page.waitForTimeout(400);
+sv = await server();
+ok(!sv.presets.length && sv.active === 'pop', 'reset: back to the original (still active)');
+ok((await page.locator('#auto-menu .ap-pick[data-id=pop]').textContent()).includes('Pop') && !(await page.locator('#auto-menu .ap-reset').count()), 'menu shows the original again');
+await page.keyboard.press('Escape');
 await page.close();
 
 // ---- phone: long press on Auto opens the profiles as a sheet, tap applies
