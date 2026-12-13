@@ -3353,8 +3353,11 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const n = p.wb ? wbNeutral() : null;
   if (n) {
     const soft = (d, k) => d / (1 + Math.abs(d) / k);
-    rec.temp = Math.round(soft(n.temp * p.wb / 100, 70));
-    rec.tint = Math.round(soft(n.tint * p.wb / 100, 45));
+    // a JPEG already has the camera's white balance: only correct part of the way;
+    // making a warm photo cooler is held back most (warm light is usually the mood)
+    const f = (p.wb / 100) * (S.mode === 'raw' ? 1 : 0.5);
+    rec.temp = Math.round(soft(n.temp * f * (n.temp < 0 ? 0.5 : 1), 70));
+    rec.tint = Math.round(soft(n.tint * f, 45));
   } else { rec.temp = before.temp ?? rec.temp; rec.tint = before.tint ?? rec.tint; }
   if (p.warmth) rec.temp = Math.round(clamp(rec.temp + +p.warmth, -100, 100));
   // detail: from the ISO of the photo (works on the full image on the server)
@@ -3365,10 +3368,13 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   //    be dark: they get a lower target and gentler shadow lifting.
   const base = measure(rec);
   const ratio = base.q(0.98) / (base.q(0.5) + 0.01);
-  const night = p.scene && base.key < 0.08 && ratio > 3;
+  const night = p.scene && base.key < 0.06 && ratio > 4;
   const lowKey = p.scene && !night && ratio > 3.5;
-  const target = night ? 0.15 : lowKey ? 0.32 : 0.42;
-  const maxShadows = night ? 15 : lowKey ? 45 : 70;
+  const target = night ? 0.13 : lowKey ? 0.22 : 0.38;
+  const maxShadows = night ? 15 : lowKey ? 25 : 70;
+  // a JPEG / HEIC was already exposed by the camera: change it only part of the way
+  // (dark, contrasty photos are often meant to be so); RAW needs the full way
+  const lift = (e) => (S.mode === 'raw' ? e : e > 0 ? e * (lowKey || night ? 0.45 : 0.7) : e * 0.6);
   // profile strengths: 100 % = standard; the value found is scaled before the next step measures
   const st = (key, v) => Math.round(clamp(v * p[key] / 100, -100, 100));
   const expoFor = (tgt) => {
@@ -3377,7 +3383,20 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
     return round((a + b) / 2, 2);
   };
   const ev = clamp(+p.ev || 0, -2, 2);
-  rec.exposure = round(clamp(expoFor(target) + ev, -5, 5), 2);
+  // (a darker profile shifts after the highlight limit, a brighter one may go past it a little)
+  const evUp = Math.max(0, ev), evDown = Math.min(0, ev);
+  rec.exposure = round(clamp(lift(expoFor(target)) + evUp, -5, 5), 2);
+  // never brighter than the bright parts allow: faces, skin and lit areas must not burn out.
+  // (Only takes back brightening: an already bright photo is not made darker for it.)
+  const clipOk = (x) => x.clipHi <= 0.002 + evUp * 0.02 && x.q(0.99) <= 0.93 + evUp * 0.05;
+  const guard = () => {
+    if (rec.exposure <= 0 || clipOk(measure(rec))) return;
+    let lo = 0, hi = rec.exposure;
+    rec.exposure = 0;
+    if (!clipOk(measure(rec))) return; // bright already without brightening
+    for (let i = 0; i < 9; i++) { rec.exposure = (lo + hi) / 2; if (clipOk(measure(rec))) lo = rec.exposure; else hi = rec.exposure; }
+    rec.exposure = round(lo, 2);
+  };
 
   // 2. highlights: recover until hardly anything is clipped
   if (p.highlights) rec.highlights = st('highlights', findValue(rec, 'highlights', -90, (m) => m.clipHi < 0.003 && m.q(0.995) < 0.97));
@@ -3385,7 +3404,9 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   if (p.shadows) rec.shadows = st('shadows', findValue(rec, 'shadows', maxShadows, (m) => m.q(0.08) >= (night ? 0.03 : 0.085)));
   // brightness again after highlights/shadows
   const tmp = rec.exposure;
-  rec.exposure = round(clamp(expoFor(target) + ev, tmp - 1, tmp + 1), 2);
+  rec.exposure = round(clamp(lift(expoFor(target)) + evUp, tmp - 1, tmp + 1), 2);
+  guard();
+  rec.exposure = round(rec.exposure + evDown, 2);
 
   // 4. white point: bright end near white without new clipping
   let m = measure(rec);
@@ -3402,11 +3423,12 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   m = measure(rec);
   const spread = m.q(0.75) - m.q(0.25);
   const c0 = spread < 0.24 ? Math.round(clamp((0.3 - spread) * 220, 0, 35)) : spread > 0.45 ? -Math.round(clamp((spread - 0.45) * 150, 0, 20)) : (S.mode === 'raw' ? 8 : 0);
-  rec.contrast = Math.round(clamp(c0 + (+p.contrast || 0), -100, 100));
+  rec.contrast = Math.round(clamp((lowKey || night ? c0 / 2 : c0) + (+p.contrast || 0), -100, 100));
   m = measure(rec);
   if (p.dehaze && m.q(0.02) > 0.1 && m.chroma < 0.16) rec.dehaze = st('dehaze', clamp((m.q(0.02) - 0.08) * 160, 0, 25));
   m = measure(rec);
   rec.vibrance = st('vibrance', night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3);
+  guard(); // contrast / white point may have pushed the bright parts out again
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
   autoPut(S.recipe, autoTake(rec));
@@ -3447,6 +3469,26 @@ function aiMaskStats(mask) {
   };
 }
 /**
+ * Medians of the rendered result inside / outside an AI mask (what you will see).
+ * Only when the photo is not cropped / rotated (then mask and picture line up);
+ * otherwise null.
+ */
+function renderedMaskMedians(rec, mask) {
+  if (JSON.stringify(rec.geometry) !== JSON.stringify(defaultRecipe(S.mode).geometry)) return null;
+  const { data, w, h } = R.readSmall(rec, S.mode, 160);
+  const mw = R.ai.w, mh = R.ai.h;
+  const inn = [], out = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = ((h - 1 - y) * w + x) * 4; // (read back bottom-up)
+    const Y = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    const mv = mask[Math.min(mh - 1, Math.floor(((y + 0.5) * mh) / h)) * mw + Math.min(mw - 1, Math.floor(((x + 0.5) * mw) / w))];
+    if (mv > 160) inn.push(Y); else if (mv < 60) out.push(Y);
+  }
+  if (inn.length < 20 || out.length < 20) return null;
+  const q = (a, f) => { a.sort((u, v) => u - v); return a[Math.min(a.length - 1, Math.floor(f * a.length))]; };
+  return { inMed: q(inn, 0.5), inHi: q(inn, 0.97), outMed: q(out, 0.5) };
+}
+/**
  * The AI part of the automatic, as masks you can edit afterwards:
  * "Himmel zurückholen" darkens a bright sky and gives it back its colour;
  * "Motiv aufhellen" lifts the person / main subject a little and softens skin texture;
@@ -3477,13 +3519,20 @@ async function autoAi(p, run, opts) {
   if ((p.subject || p.background) && aiAvailable('subject') && (await aiReady('subject')) && S.autoRun === run && R.ai.subject) {
     const st = aiMaskStats(R.ai.subject);
     if (st.cover >= 0.008 && st.cover <= 0.95) {
-      const darker = clamp(-st.stops, 0, 3); // subject darker than its surroundings (back light)
+      // measured on what you see now (after the global automatic); else from the source
+      const rm = renderedMaskMedians(S.recipe, R.ai.subject);
+      const subjMed = rm ? rm.inMed : 0.45 * 2 ** clamp(st.stops, -3, 3) / (1 + 2 ** clamp(st.stops, -3, 3));
+      const subjHi = rm ? rm.inHi : 0.8, bgMed = rm ? rm.outMed : 0.45 / (1 + 2 ** clamp(st.stops, -3, 3));
       if (p.subject) {
         const s = p.subject / 100;
+        // towards a well lit subject (median ~0.5), but never into the white
+        let e = clamp(Math.log2(0.5 / Math.max(subjMed, 0.02)) * 0.7, -0.4, 1.2);
+        if (e > 0) e = Math.min(e, Math.max(0, Math.log2(0.93 / Math.max(subjHi, 0.05))));
         const m = newMask('subject', 1);
         Object.assign(m, { name: 'Motiv (Auto)', auto: 'subject' });
         Object.assign(m.adj, {
-          exposure: r2(clamp((0.12 + darker * 0.3) * s, 0, 1.2)),
+          exposure: r2(clamp(e * s, -0.8, 2)),
+          highlights: -Math.round(clamp((subjHi > 0.85 ? 25 : 8) * s, 0, 60)),
           shadows: Math.round(clamp(15 * s, 0, 40)),
           texture: -Math.round(clamp(12 * s, 0, 30)),
           clarity: -Math.round(clamp(5 * s, 0, 20)),
@@ -3492,14 +3541,18 @@ async function autoAi(p, run, opts) {
       }
       if (p.background) {
         const s = p.background / 100;
+        // the background should end up clearly darker than the subject (about a third):
+        // at least −0.7 EV, more the brighter it is now
+        const need = Math.log2(Math.max(bgMed, 0.01) / Math.max(subjMed * 0.33, 0.02));
         const m = newMask('subject', 1);
         Object.assign(m, { name: 'Hintergrund (Auto)', auto: 'background', invert: true });
         Object.assign(m.adj, {
-          exposure: -r2(clamp((0.45 + clamp(st.stops < 0 ? -st.stops : 0, 0, 2) * 0.25) * s, 0, 2)),
-          highlights: -Math.round(clamp(30 * s, 0, 80)),
-          whites: -Math.round(clamp(15 * s, 0, 50)),
-          saturation: -Math.round(clamp(15 * s, 0, 50)),
-          clarity: -Math.round(clamp(8 * s, 0, 30)),
+          exposure: -r2(clamp(Math.max(0.7, need) * s, 0, 4)),
+          highlights: -Math.round(clamp(35 * s, 0, 100)),
+          whites: -Math.round(clamp(20 * s, 0, 60)),
+          blacks: -Math.round(clamp(12 * s, 0, 40)),
+          saturation: -Math.round(clamp(18 * s, 0, 60)),
+          clarity: -Math.round(clamp(10 * s, 0, 40)),
         });
         add.push(m);
       }

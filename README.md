@@ -53,6 +53,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **Auto-Tonwert** misst das Bild (Helligkeit, Lichter-/Tiefen-Clipping, Kontrastumfang, Dunst,
   Farbigkeit) an einer kleinen Vorschau und stellt die Regler gezielt ein. Nacht- und
   Low-Key-Aufnahmen werden erkannt und bleiben dunkel, statt flau aufgehellt zu werden.
+  Aufgehellt wird nur so weit, wie es die hellen Stellen zulassen: Gesichter, Haut und
+  angestrahlte Flächen fressen nicht aus. JPEG/HEIC hat die Kamera schon belichtet – die
+  Automatik ändert sie deshalb nur einen Teil des Wegs, RAW den ganzen.
   Ein zweiter Klick auf „Auto“ nimmt die Automatik wieder zurück; solange das
   Auto-Ergebnis aktiv ist, ist der Knopf hervorgehoben.
 - **Mehr als Tonwerte:** Die Automatik gleicht außerdem den **Weißabgleich** aus (starke
@@ -63,7 +66,10 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   einen hellen Himmel abdunkelt und ihm Farbe zurückgibt – wie stark, hängt davon ab, wie viel
   heller der Himmel als der Rest ist. Ebenso mit der Motiv-KI: **Motiv aufhellen** (Person /
   Hauptmotiv etwas heller, bei Gegenlicht mehr, Haut weicher) und **Hintergrund abdunkeln**
-  (umgekehrte Motivmaske: alles drumherum dunkler und ruhiger). Die Masken („Himmel (Auto)“,
+  (umgekehrte Motivmaske: alles drumherum dunkler und ruhiger). Beide messen am fertigen Bild,
+  wie hell Motiv und Hintergrund wirklich sind: Der Hintergrund wird mindestens so weit
+  abgedunkelt, dass er klar dunkler als das Motiv ist, das Motiv nur so weit aufgehellt, dass
+  es nicht ausfrisst. Die Masken („Himmel (Auto)“,
   „Motiv (Auto)“, „Hintergrund (Auto)“) lassen sich danach wie jede andere bearbeiten.
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,

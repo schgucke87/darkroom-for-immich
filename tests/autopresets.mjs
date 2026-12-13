@@ -114,7 +114,7 @@ const land = sv.presets[0];
 ok(sv.presets.length === 1 && land.name === 'Landschaft' && sv.active === land.id, 'profile saved and active');
 ok(land.ev === 0.5 && land.vibrance === 0 && land.scene === false && land.dehaze === 100 && land.detail === 0 && land.wb === 0 && land.sky === 0, `stored values ${JSON.stringify(land)}`);
 const lv = await vals();
-ok(lv.vibrance === 0 && Math.abs(lv.exposure - (std.exposure + 0.5)) < 0.2, `applied: exposure ${std.exposure} → ${lv.exposure}, vibrance 0`);
+ok(lv.vibrance === 0 && lv.exposure > std.exposure + 0.3 && lv.exposure < std.exposure + 1.2, `applied: exposure ${std.exposure} → ${lv.exposure}, vibrance 0`);
 ok(await S(() => window.__darkroom.history.length) === hist0 + 1, 'saving adds one history step');
 ok(await S(() => JSON.stringify(['temp', 'tint', 'sharpen', 'nr'].map((k) => window.__darkroom.recipe[k]))) === punchyRest, 'white balance and detail off: left as they were');
 ok(await S(() => window.__darkroom.history.at(-1).label) === 'Auto (Landschaft)', 'history label names the profile');
