@@ -324,6 +324,11 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   gespeicherten Stand – zur Version, die du bearbeitest, oder zum unbearbeiteten Foto. Der Entwurf
   wird gelöscht, es wird nichts gespeichert, auch nicht automatisch. „↶ Rückgängig“ holt die
   Änderungen zurück.
+- **Versionen im Viewer:** Hat ein Foto gespeicherte Versionen, zeigt der Viewer unten eine Leiste mit
+  Miniaturen von Original und allen Versionen (auch wenn man eine Version ansieht). Antippen wechselt
+  die Ansicht, 🗑 löscht eine Version (Papierkorb von Immich, wiederherstellbar; wird die gerade gezeigte
+  gelöscht, erscheint die neueste übrige bzw. das Original). Der Pfeil klappt die Leiste ein – das bleibt
+  gespeichert.
 - **Zurück zum Original:** der kleine Pfeil neben „Verwerfen“ (wie beim Speichern-Button) öffnet ein Menü:
   *Änderungen verwerfen* (zurück zum gespeicherten Stand), *Zurück zum Original* (alle Regler auf
   Standard, Speichern legt eine neue Version an – die gespeicherten bleiben), jede gespeicherte
@@ -607,7 +612,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

@@ -1314,12 +1314,14 @@ const V = { z: 1, x: 0, y: 0, base: [0, 0], nat: [0, 0], ptrs: new Map(), g: nul
 function vItems() { return S.lib.items; }
 function vNeighbourItem(dir) {
   const items = vItems();
-  const i = items.findIndex((a) => a.id === S.vid);
+  let i = items.findIndex((a) => a.id === S.vid);
+  if (i < 0 && S.vAnchor) i = items.findIndex((a) => a.id === S.vAnchor); // a version picked in the viewer: its place in the list
   return i >= 0 ? items[i + dir] || null : null;
 }
 function openViewer(id) {
   const same = S.vid === id;
   S.vid = id;
+  if (vItems().some((a) => a.id === id)) S.vAnchor = id;
   const it = vItems().find((a) => a.id === id);
   if (!same) {
     S.vAsset = it ? { ...it } : null;
@@ -1370,9 +1372,11 @@ function renderViewerBar() {
   $('#v-name').textContent = a?.name || '';
   const el = $('#v-rating');
   el.replaceChildren();
-  const i = vItems().findIndex((x) => x.id === S.vid);
+  let i = vItems().findIndex((x) => x.id === S.vid);
+  if (i < 0 && S.vAnchor) i = vItems().findIndex((x) => x.id === S.vAnchor);
   $('#v-prev').disabled = i <= 0;
   $('#v-next').disabled = i < 0 || i >= vItems().length - 1;
+  renderViewerVersions();
   const dr = S.vInfo?.darkroom;
   const badge = $('#v-badge');
   badge.textContent = dr?.edit ? `✎ Bearbeitung${dr.version ? ` · Version ${dr.version}` : ''}` : dr?.versions ? `${dr.versions} ${dr.versions === 1 ? 'Version' : 'Versionen'} gespeichert` : '';
@@ -1386,6 +1390,73 @@ function renderViewerBar() {
   el.append(
     h('button', { class: 'flag fav' + (a.favorite ? ' on' : ''), title: 'Favorit (P)', onclick: () => setFlags([S.vid], { favorite: !a.favorite }) }, '♥'),
     h('button', { class: 'flag rej' + (a.rating === -1 ? ' on' : ''), title: 'Ablehnen (X)', onclick: () => setFlags([S.vid], { rating: a.rating === -1 ? null : -1 }) }, '✕'));
+}
+// ---- version picker: the original and its saved versions as thumbnails (collapsible)
+function renderViewerVersions() {
+  const box = $('#v-vers');
+  const fam = S.vid && S.vInfo && S.vInfo.asset?.id === S.vid ? S.vInfo.family : null;
+  const on = !!fam && !S.vAsset?.video;
+  box.classList.toggle('hidden', !on);
+  if (!on) return;
+  const open = settings.viewerVersions !== false;
+  box.classList.toggle('collapsed', !open);
+  $('#v-vers-head').setAttribute('aria-expanded', String(open));
+  const n = fam.versions.length;
+  const cur = fam.versions.find((v) => v.editId === S.vid);
+  $('#v-vers-title').textContent = open ? `${n} ${n === 1 ? 'Version' : 'Versionen'}` : `${cur ? cur.name : 'Original'} · ${n} ${n === 1 ? 'Version' : 'Versionen'}`;
+  $('#v-vers-head').title = open ? 'Versionen einklappen' : 'Versionen zeigen';
+  const strip = $('#v-vers-strip');
+  const key = JSON.stringify([fam, S.vid, open]);
+  if (strip.dataset.key === key) return;
+  strip.dataset.key = key;
+  strip.replaceChildren();
+  if (!open) return;
+  const item = (id, label, sub, v) => {
+    const b = h('button', { class: 'vv-item' + (id === S.vid ? ' current' : ''), 'data-id': id, title: `${label} ansehen`, 'aria-current': id === S.vid ? 'true' : null,
+      onclick: () => { if (id !== S.vid) location.replace(`#/view/${id}`); } },
+    h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy', draggable: 'false' }),
+    h('span', { class: 'vv-label' }, label, sub ? h('small', {}, sub) : null));
+    const wrap = h('div', { class: 'vv-cell' }, b);
+    if (v) wrap.append(h('button', { class: 'vv-del', title: `${v.name} löschen`, 'aria-label': `${v.name} löschen`, onclick: (e) => { e.stopPropagation(); viewerDeleteVersion(fam, v); } }, '🗑'));
+    return wrap;
+  };
+  strip.append(item(fam.original, 'Original', '', null));
+  for (const v of fam.versions) strip.append(item(v.editId, v.name, v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '', v));
+  requestAnimationFrame(() => strip.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+}
+$('#v-vers-head').addEventListener('click', () => {
+  settings.viewerVersions = settings.viewerVersions === false;
+  storeSettings();
+  renderViewerVersions();
+});
+async function viewerDeleteVersion(fam, v) {
+  if (jobs.pendingFor(fam.original)) { toast('Bitte warten, bis das Speichern fertig ist.'); return; }
+  if (!confirm(`${v.name} löschen?\n\nDie Datei kommt in den Papierkorb von Immich und lässt sich dort wiederherstellen. Das Original bleibt unverändert.`)) return;
+  try {
+    const res = await api(`/api/version/${fam.original}/${v.editId}`, { method: 'DELETE' });
+    S.lib.stale = true;
+    pre.delete(fam.original); pre.delete(v.editId);
+    const viewing = S.vid === v.editId;
+    // the library cell of the stack pointed at the deleted version: go on from the original
+    if (S.vAnchor === v.editId) S.vAnchor = fam.original;
+    toast(`${v.name} gelöscht – in Immichs Papierkorb wiederherstellbar.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 6000 });
+    if (viewing) {
+      // show the newest remaining version, else the original
+      const rest = (res.versions || []).filter((x) => x.editId !== fam.original);
+      const next = rest.length ? rest.reduce((a, b) => ((b.savedAt || '') > (a.savedAt || '') ? b : a)).editId : fam.original;
+      location.replace(`#/view/${next}`);
+      return;
+    }
+    if (S.vInfo?.family === fam) {
+      fam.versions = fam.versions.filter((x) => x.editId !== v.editId);
+      if (!fam.versions.length) S.vInfo.family = null;
+      if (S.vInfo.darkroom?.versions) S.vInfo.darkroom.versions = fam.versions.length || null;
+      if (S.vInfo.darkroom && !S.vInfo.darkroom.edit && !fam.versions.length) S.vInfo.darkroom = null;
+      renderViewerBar(); renderViewerInfo();
+    }
+  } catch (e) {
+    toast('Löschen fehlgeschlagen: ' + e.message, { error: true });
+  }
 }
 function renderViewerInfo() {
   const box = $('#v-info');
@@ -1550,9 +1621,9 @@ function vToggleZoom(cx, cy) {
   vZoomAt(Math.min(one, vMaxZ()), cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2, true);
 }
 vStage.addEventListener('wheel', (e) => { e.preventDefault(); if (vIsVideo()) return; vZoomAt(V.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
-vStage.addEventListener('dblclick', (e) => { if (e.target.closest('button, input') || vIsVideo()) return; if (performance.now() - (V.touchT || 0) > 800) vToggleZoom(e.clientX, e.clientY); });
+vStage.addEventListener('dblclick', (e) => { if (e.target.closest('button, input, .v-vers') || vIsVideo()) return; if (performance.now() - (V.touchT || 0) > 800) vToggleZoom(e.clientX, e.clientY); });
 vStage.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button, a, input, .v-vbar') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (e.target.closest('button, a, input, .v-vbar, .v-vers') || (e.pointerType === 'mouse' && e.button !== 0)) return;
   if (e.pointerType !== 'mouse') V.touchT = performance.now();
   clearTimeout(V.holdT);
   if (S.vAsset?.live && !vIsVideo() && V.ptrs.size === 0) V.holdT = setTimeout(() => { if (V.g && !V.g.moved && V.ptrs.size === 1) { V.held = true; vLivePlay(true); } }, 350);

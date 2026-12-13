@@ -1088,11 +1088,24 @@ async def exif_details(asset_id: str, full: int = 0):
     a = await immich.asset(asset_id)
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
     dr = None
+    family = None  # the original and its saved versions (the viewer's version picker)
     if meta.get("sourceId"):
         dr = {"edit": True, "sourceId": meta["sourceId"], "version": meta.get("version"), "savedAt": meta.get("savedAt")}
+        try:
+            om = await immich.get_metadata(meta["sourceId"], META_KEY) or {}
+            family = {"original": meta["sourceId"], "versions": await _live_versions(om)}
+        except Exception as e:  # the original is gone: no picker
+            log.info("original of %s not readable: %s", asset_id, e)
     elif _versions(meta):
-        dr = {"versions": len(await _live_versions(meta))}
-    out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr}
+        vs = await _live_versions(meta)
+        dr = {"versions": len(vs)}
+        family = {"original": asset_id, "versions": vs}
+    if family:
+        vs = sorted((v for v in family["versions"] if v.get("editId") and v["editId"] != family["original"]), key=lambda v: v.get("n") or 1)
+        family["versions"] = [{"editId": v["editId"], "n": v.get("n") or 1, "name": _vname(v), "savedAt": v.get("savedAt")} for v in vs]
+        if not family["versions"]:
+            family = None
+    out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr, "family": family}
     if full:
         try:
             await original_bytes(a)  # kept on disk, also used when the photo is edited
