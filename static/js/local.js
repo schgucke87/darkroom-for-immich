@@ -130,7 +130,8 @@ export function initLocal(ctx) {
   const el = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
   S.maskSel = -1; S.maskShow = false;
   S.brush = { size: 0.04, feather: 60, flow: 80, erase: false, paint: false };
-  S.spotOpts = { size: 0.015, feather: 50, opacity: 100, mode: 'heal' };
+  // removing with the AI is the default tool (plain healing when its model is missing)
+  S.spotOpts = { size: 0.015, feather: 50, opacity: 100, mode: 'erase' };
   S.spotSel = -1;
   S.eraseSize = 0.03;
   const aiOk = (k) => ctx.aiInfo?.()?.[k]?.available !== false;
@@ -319,6 +320,7 @@ export function initLocal(ctx) {
     spotsBox.innerHTML = '';
     if (!S.recipe) return;
     const o = S.spotOpts, n = (S.recipe.spots || []).length;
+    if (o.mode === 'erase' && !aiOk('erase')) o.mode = 'heal';
     const mode = h('select', {}, h('option', { value: 'heal' }, 'Reparieren'), h('option', { value: 'clone' }, 'Kopieren (Stempel)'),
       h('option', { value: 'erase', disabled: !aiOk('erase'), title: aiWhy('erase') }, 'Entfernen (KI)'));
     mode.value = o.mode;
@@ -541,6 +543,7 @@ export function initLocal(ctx) {
     const P = fromEvent(e);
     const part = e.target.dataset?.part;
     try { svg.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (S.tool === 'heal' && S.spotOpts.mode === 'erase' && !aiOk('erase')) { S.spotOpts.mode = 'heal'; renderSpots(); }
     if (S.tool === 'heal' && S.spotOpts.mode === 'erase') {
       if ((S.recipe.erase || []).length >= MAX_ERASE) { toast(`Höchstens ${MAX_ERASE} Entfernungen`, { error: true }); return; }
       eraseLive = { pts: [+P[0].toFixed(5), +P[1].toFixed(5)], r: +S.eraseSize.toFixed(4) };

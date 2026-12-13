@@ -125,5 +125,25 @@ names = await libNames();
 ok(!names.includes('PHONE_0003.jpg') && ['PHONE_0003_edit.jpg', 'PHONE_0003_edit3.jpg'].every((n) => names.includes(n)) && names.some((n) => n.startsWith('PHONE_0003_edit2.jpg ▤')), 'library: stack shown once, separate versions next to it');
 await page.screenshot({ path: `${out}/library.png` });
 
+// delete all versions at once (menu at "Verwerfen"): only the original stays
+await page.goto(`${base}/#/edit/${phone}`); await ready();
+await page.locator('#btn-discard-more').click();
+await page.waitForSelector('#discard-menu:not(.hidden)');
+ok((await page.textContent('#btn-delete-all-versions')).includes('Alle 3 Versionen löschen'), 'menu: delete all 3 versions');
+await page.screenshot({ path: `${out}/menu-delete-all.png` });
+await page.locator('#btn-delete-all-versions').click();
+await page.waitForFunction(() => /nur das Original/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
+st = await state();
+meta = st.meta[`${phone}:darkroom`];
+ok(meta && meta.versions.length === 0 && !meta.editId, 'metadata: no versions');
+ok([p1, p2, p3].every((x) => st.assets[x]?.isTrashed) && !st.assets[phone].isTrashed, 'all versions in the trash, original kept');
+ok(!Object.values(st.stacks).some((x) => x.assets.includes(phone)), 'stack dissolved');
+ok(await S(() => !window.__darkroom.target && !window.__darkroom.info.versions.length && window.__darkroom.recipe.exposure === 0), 'editor: the original, default settings');
+ok(await page.locator('#versions-panel').isHidden() && await page.locator('#btn-discard-more').isHidden(), 'no versions panel, no menu arrow');
+await page.waitForTimeout(1600);
+ok(!(await (await fetch(`${base}/api/asset/${phone}`)).json()).draft, 'no draft left');
+names = await libNames();
+ok(names.includes('PHONE_0003.jpg') && !names.some((n) => n.startsWith('PHONE_0003_edit')), 'library: only the original ' + JSON.stringify(names.filter((n) => n.startsWith('PHONE'))));
+
 ok(!errs.length, 'no page errors ' + errs.join('; '));
 await browser.close();

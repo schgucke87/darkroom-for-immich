@@ -23,7 +23,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   **Upright** (Ausgleichen, Vertikal, Auto, Voll) – erkennt Linien im Bild und richtet stürzende Linien auf
 - **Masken:** bis zu 8 lokale Korrekturen – linearer Verlauf, radialer Verlauf, Pinsel (Malen/Radieren,
   Größe, weiche Kante, Fluss), umkehren, Luminanzbereich, 12 Regler je Maske (Belichtung bis Tönung)
-- **Reparieren:** Bereichsreparatur mit Heilen oder Stempeln (bis zu 32 Stellen, Quelle wird
+- **Reparieren:** standardmäßig KI-Entfernen; außerdem Heilen oder Stempeln (bis zu 32 Stellen, Quelle wird
   automatisch gesucht und lässt sich verschieben)
 - **Bewerten:** Sterne 1–5, Favorit (♥), Ablehnen (✕) – in Immich gespeichert, auch für die Versionen
 - **Clipping-Warnung:** ausgefressene Lichter rot, abgesoffene Tiefen blau im Foto – Taste `J`, die Dreiecke
@@ -245,7 +245,7 @@ kann die geschätzte Tiefe ungenau sein – dann hilft ein größerer Fokusberei
 
 ## KI-Retusche: Entfernen, Himmel, Motiv
 
-**Entfernen:** *Reparieren* öffnen (Q), oben rechts *Entfernen (KI)* wählen und über das störende
+**Entfernen:** *Reparieren* öffnen (Q) – *Entfernen (KI)* ist dort voreingestellt (ohne Modell: Heilen) – und über das störende
 Objekt malen – Person, Mülleimer, Stromleitung; die bemalte Fläche leuchtet rot. Beim Loslassen
 füllt ein neuronales Netz (**LaMa**, Apache-2.0, auf der Grafikkarte oder dem Prozessor – siehe
 „KI-Berechnung einstellen“ –, auf dem Prozessor ca. 2–5 s) die Stelle passend zur Umgebung. So
@@ -327,6 +327,10 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   *Änderungen verwerfen* (zurück zum gespeicherten Stand), *Zurück zum Original* (alle Regler auf
   Standard, Speichern legt eine neue Version an – die gespeicherten bleiben), jede gespeicherte
   Version zum Weiterbearbeiten und *Original vergleichen* (Vorher). Alles lässt sich mit ↶ zurücknehmen.
+  Ganz unten: **Alle Versionen löschen** – nach Rückfrage kommen alle gespeicherten Versionen in den
+  Papierkorb von Immich (dort wiederherstellbar), Stapel und Entwurf werden aufgelöst, nur das Original
+  bleibt. Zurück landet man beim Original bzw. in der Übersicht, die nur noch das Original zeigt
+  (`DELETE /api/versions/{id}`).
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
   Fotos. Danach: **Speichern** (nur die mit Entwurf) oder **Einstellungen übertragen…**
 - **Einstellungen übertragen** (Lightroom „Synchronisieren“): Vorlage ist das erste ausgewählte Foto,

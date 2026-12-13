@@ -1700,6 +1700,34 @@ async function deleteVersion(v) {
   }
 }
 
+/** delete every saved version: only the original stays (files go to Immich's trash) */
+async function deleteAllVersions() {
+  const id = S.id, n = S.info?.versions?.length || 0;
+  if (!id || !n) return;
+  if (S.saving || jobs.pendingFor(id)) { toast('Bitte warten, bis das Speichern fertig ist.'); return; }
+  if (!confirm(`${n === 1 ? 'Die gespeicherte Version' : `Alle ${n} gespeicherten Versionen`} löschen?\n\nNur das Original bleibt. Die Dateien kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen. Ungespeicherte Änderungen gehen verloren.`)) return;
+  try {
+    const res = await api(`/api/versions/${id}`, { method: 'DELETE' });
+    S.lib.stale = true;
+    pre.delete(id); if (S.openedVia) pre.delete(S.openedVia);
+    markDrafts([id, S.openedVia].filter(Boolean), false);
+    if (S.id !== id) return;
+    S.info.versions = []; S.info.editId = null; S.info.saved = null; S.info.draft = null;
+    S.target = null;
+    S.recipe = defaultRecipe(S.mode);
+    if (S.tool === 'crop') setTool(null);
+    S.maskSel = -1; S.spotSel = -1;
+    rememberCrop();
+    S.history = []; S.hIndex = -1; // the history pointed at the deleted versions
+    pushHistory('Alle Versionen gelöscht');
+    local.renderMasks(); local.renderSpots();
+    refreshControls(); layout(); draw(); renderVersions(); updateSaveInfo(); updateDiscard();
+    toast(`${res.count === 1 ? 'Version' : `${res.count} Versionen`} gelöscht – nur das Original ist übrig. In Immichs Papierkorb wiederherstellbar.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 6000 });
+  } catch (e) {
+    toast('Löschen fehlgeschlagen: ' + e.message, { error: true });
+  }
+}
+
 // ---------------------------------------------------------------- photo info overlay (I)
 const fmtMB = (b) => (b >= 1e9 ? `${(b / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 2 })} GB` : `${(b / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`);
 function fmtShutter(t) {
@@ -3497,6 +3525,11 @@ function openDiscardMenu() {
       item(`${x.name} bearbeiten`, `gespeichert ${fmtDate(x.savedAt)}${cur && !isUnchanged() ? ' · ungespeicherte Änderungen verwerfen' : ''}`,
         () => switchTarget(x), { current: cur && isUnchanged(), disabled: cur && isUnchanged() });
     }
+    menu.append(h('hr'));
+    const b = h('button', { role: 'menuitem', class: 'warn-item', id: 'btn-delete-all-versions', onclick: () => { closeDiscardMenu(); deleteAllVersions(); } },
+      vs.length === 1 ? 'Version löschen' : `Alle ${vs.length} Versionen löschen`,
+      h('small', {}, 'Nur das Original bleibt – die Dateien kommen in den Papierkorb von Immich'));
+    menu.append(b);
   }
   menu.append(h('hr'));
   item(S.before ? 'Vergleich beenden' : 'Original vergleichen (Vorher)', 'Taste \\ – auf dem Handy: Bild gedrückt halten',
@@ -3899,11 +3932,13 @@ $('#m-back').addEventListener('click', () => {
   if (S.view !== 'develop') { location.hash = libHash(); return; }
   // editor -> viewer: show the saved result if there is one
   const v = targetVersion();
-  const to = v ? v.editId : S.openedVia || S.id;
+  const live = (x) => x === S.id || (S.info?.versions || []).some((y) => y.editId === x);
+  const to = v ? v.editId : S.openedVia && live(S.openedVia) ? S.openedVia : S.id; // (a deleted version: its original)
   if (S.fromViewer && (S.fromViewer === S.id || S.fromViewer === S.openedVia)) {
     // came from the viewer: step back to it instead of a new history entry (else "back" in the viewer
     // would lead into the editor again); a saved version replaces the photo shown there
-    if (v && to !== S.fromViewer) S.backReplace = { from: S.fromViewer, to };
+    const gone = !live(S.fromViewer); // e.g. all versions deleted
+    if ((v && to !== S.fromViewer) || gone) S.backReplace = { from: S.fromViewer, to };
     history.back();
     return;
   }

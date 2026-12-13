@@ -1014,6 +1014,48 @@ async def delete_version(asset_id: str, edit_id: str):
         return {"ok": True, "editId": new_meta["editId"], "versions": [{**x, "name": _vname(x)} for x in rest], "warnings": warnings}
 
 
+@app.delete("/api/versions/{asset_id}")
+async def delete_all_versions(asset_id: str):
+    """Delete every saved version at once: only the original stays.  The files go
+    to Immich's trash (restorable there), the stack is dissolved, the version list
+    and an unsaved draft are cleared.  The original is never touched."""
+    async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+        versions = [x for x in (await _live_versions(meta) if meta else []) if x["editId"] != asset_id]
+        ids = [x["editId"] for x in versions]
+        warnings = []
+
+        async def step(name, coro):
+            try:
+                return await coro
+            except Exception as e:  # keep going, report
+                log.warning("%s failed: %s", name, e)
+                warnings.append(f"{name}: {e}")
+
+        a = await step("asset read", immich.asset(asset_id)) or {}
+        stack = a.get("stack")
+        if stack and stack.get("id") and ids:
+            st = await step("stack read", immich.stack(stack["id"]))
+            if st:
+                live = [m["id"] for m in st.get("assets", []) if m["id"] not in ids and not m.get("isTrashed")]
+                await step("unstack", immich.delete_stack(stack["id"]))
+                if len(live) >= 2:  # other photos were stacked too: keep them, the original on top
+                    top = asset_id if asset_id in live else live[0]
+                    await step("stack", immich.create_stack([top] + [i for i in live if i != top]))
+                _stacks_changed()
+        if ids:
+            await immich.trash(ids)
+        new_meta = {**meta, "versions": [], "editId": None, "recipe": None, "savedAt": None}
+        if meta:
+            await step("metadata", immich.put_metadata(asset_id, META_KEY, new_meta))
+        _draft_path(asset_id).unlink(missing_ok=True)
+        for i in ids:
+            _edited_cache["ids"].discard(i)
+        _edited_cache["ids"].discard(asset_id)
+        log.info("deleted all %d versions of %s", len(ids), asset_id)
+        return {"ok": True, "count": len(ids), "editId": None, "versions": [], "warnings": warnings}
+
+
 _EXIF_SKIP_GROUPS = {"ExifTool", "System"}  # tool version, paths and permissions inside the container
 
 

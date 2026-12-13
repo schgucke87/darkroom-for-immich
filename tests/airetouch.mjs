@@ -119,7 +119,7 @@ ok(mapsz[1].includes('Himmel') && mapsz[1].includes('Motiv'), 'both masks listed
 // ------------------------------------------------------------ remove an object
 await page.click('#btn-heal');
 await openPanel('Reparieren');
-await page.locator('#panels .spots select').selectOption('erase');
+ok(await page.locator('#panels .spots select').inputValue() === 'erase', 'AI removal is the default repair mode');
 ok(await page.evaluate(() => window.__darkroom.tool === 'heal' && window.__darkroom.spotOpts.mode === 'erase'), 'erase mode');
 const pe0 = await pixels();
 const box = await page.locator('#canvas').boundingBox();

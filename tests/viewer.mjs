@@ -176,6 +176,33 @@ const shown = (page) => page.waitForFunction(() => document.body.dataset.view ==
     ok(await page.evaluate(() => document.body.dataset.view !== 'develop'), `phone (${via}): history has no editor loop`);
     if (await page.evaluate(() => document.body.dataset.view !== 'library')) { await page.goForward().catch(() => {}); await page.waitForTimeout(600); }
   }
+  // the saved version shown in the library -> edit -> delete all versions -> back: only the original
+  page.on('dialog', (d) => d.accept());
+  await page.waitForTimeout(400);
+  const first = await page.evaluate(() => document.querySelector('#grid .cell').dataset.id);
+  await page.locator('#grid .cell').first().tap();
+  await shown(page);
+  await page.waitForTimeout(600);
+  await page.tap('#btn-view-edit');
+  await page.waitForFunction(() => document.body.dataset.view === 'develop' && window.__darkroom.px && window.__darkroom.info?.versions?.length);
+  const orig = await page.evaluate(() => window.__darkroom.id);
+  ok(orig !== first, 'phone: the library showed a saved version, the editor opened its original');
+  await page.locator('#btn-discard-more').tap();
+  await page.waitForSelector('#discard-menu:not(.hidden)');
+  await page.locator('#btn-delete-all-versions').tap();
+  await page.waitForFunction(() => /nur das Original/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
+  await page.waitForTimeout(300);
+  await page.tap('#m-back');
+  await shown(page);
+  ok(await page.evaluate((o) => location.hash === `#/view/${o}`, orig), 'phone: back shows the original (not the deleted version)');
+  await page.tap('#m-back');
+  await page.waitForFunction(() => document.body.dataset.view === 'library');
+  await page.waitForFunction((f) => document.querySelector('#grid .cell') && !document.querySelector(`#grid .cell[data-id="${f}"]`), first, { timeout: 10000 }).catch(() => {});
+  const ids = await page.$$eval('#grid .cell', (cs) => cs.map((c) => c.dataset.id));
+  ok(ids.includes(orig) && !ids.includes(first), 'phone: library shows only the original');
+  await page.goBack().catch(() => {});
+  await page.waitForTimeout(600);
+  ok(await page.evaluate(() => document.body.dataset.view !== 'develop'), 'phone: no way back into the editor of a deleted version');
   await ctx.close();
 }
 ok(errs.length === 0, 'no page errors ' + errs.join(' | '));
