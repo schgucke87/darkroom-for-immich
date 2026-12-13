@@ -3922,6 +3922,7 @@ function openSaveMenu() {
   const menu = $('#save-menu');
   menu.innerHTML = '';
   for (const c of saveChoices()) menu.append(h('button', { role: 'menuitem', onclick: () => doSave(c) }, c.label, h('small', {}, c.sub)));
+  menu.append(h('hr'), replaceOriginalItem());
   menu.append(h('hr'), h('button', { role: 'menuitem', onclick: () => { closeSaveMenu(); exportDialog([S.id], { current: true }); } }, 'Exportieren / Herunterladen …',
     h('small', {}, 'Als Datei auf dieses Gerät (Strg+Umschalt+E)')));
   menu.append(h('button', { role: 'menuitem', onclick: openSettings }, 'Einstellungen …', h('small', {}, `${settings.format === 'tiff' ? 'TIFF 16 Bit' : `JPEG, Qualität ${settings.quality}`}`)));
@@ -3939,6 +3940,51 @@ function updateSaveButton() {
   $('#btn-save').title = `${saveChoices()[0].sub} (Strg+S)`;
 }
 
+// ---- replace the original (e.g. only rotated): lossless when only rotated / mirrored
+function rotationOnly() {
+  const r = S.recipe;
+  return JSON.stringify({ ...r, geometry: { ...r.geometry, rot: 0, flip: false } }) === JSON.stringify(defaultRecipe(S.mode))
+    && (r.geometry.rot % 4 !== 0 || !!r.geometry.flip);
+}
+function replaceOriginalItem() {
+  const nVers = (S.info?.versions || []).filter((v) => v.editId !== S.id).length;
+  const changed = JSON.stringify(S.recipe) !== JSON.stringify(defaultRecipe(S.mode));
+  const why = nVers ? `Nicht möglich: ${nVers === 1 ? 'eine gespeicherte Version' : `${nVers} gespeicherte Versionen`} – vorher löschen`
+    : !changed ? 'Nichts geändert' : '';
+  const sub = why || (rotationOnly() ? 'Nur gedreht/gespiegelt: verlustfrei (JPEG, TIFF, DNG) – altes Original in den Papierkorb'
+    : 'Neu berechnet in voller Auflösung – altes Original in den Papierkorb');
+  return h('button', { role: 'menuitem', id: 'btn-replace-original', class: 'warn-item', disabled: !!why, onclick: replaceOriginal }, 'Original ersetzen', h('small', {}, sub));
+}
+async function replaceOriginal() {
+  if (!S.recipe || S.saving || !S.px) return;
+  closeSaveMenu();
+  const id = S.id, lossless = rotationOnly();
+  const name = S.info?.asset?.originalFileName || S.info?.asset?.name || 'das Foto';
+  if (!confirm(`Original „${name}“ ersetzen?\n\n${lossless
+    ? 'Es wurde nur gedreht/gespiegelt: Bei JPEG, TIFF und DNG bleibt die Datei Bit für Bit erhalten, nur die Ausrichtung ändert sich (andere Formate werden neu berechnet).'
+    : `Das Foto wird mit allen Änderungen in voller Auflösung neu berechnet (${settings.format === 'tiff' ? 'TIFF 16 Bit' : `JPEG, Qualität ${settings.quality}`}). Bei RAW-Dateien geht die RAW-Datei damit verloren.`}\n\nAlben, Favorit, Stichwörter, Bewertung, Beschreibung und Ort werden übernommen. Personen erkennt Immich neu. Das alte Original kommt in den Papierkorb von Immich und lässt sich dort wiederherstellen.`)) return;
+  if (S.tool === 'crop') setTool(null);
+  S.saving = true;
+  const btns = [$('#btn-save'), $('#btn-save-more')];
+  btns.forEach((b) => { b.disabled = true; });
+  toast(`<span class="spinner"></span> Original wird ersetzt…`, { html: true, ms: 600000 });
+  try {
+    const res = await api(`/api/replace-original/${id}`, { method: 'POST', json: { recipe: S.recipe, format: settings.format, quality: settings.quality } });
+    S.lib.stale = true;
+    pre.delete(id);
+    markDrafts([id], false);
+    toast(`Original ersetzt${res.lossless ? ' – verlustfrei, nur die Ausrichtung geändert' : ''}. Das alte liegt im Papierkorb von Immich.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 8000 });
+    if (S.id === id) {
+      replaceHash(`#/edit/${res.id}`); // the new original (its settings start from scratch); "back" shows it in the viewer
+    }
+  } catch (e) {
+    toast('Original ersetzen fehlgeschlagen: ' + e.message, { error: true, ms: 10000 });
+  } finally {
+    S.saving = false;
+    btns.forEach((b) => { b.disabled = false; });
+    updateSaveButton();
+  }
+}
 async function doSave({ mode, stack }) {
   if (!S.recipe || S.saving || !S.px) return;
   closeSaveMenu();

@@ -1062,6 +1062,177 @@ async def delete_all_versions(asset_id: str):
         return {"ok": True, "count": len(ids), "editId": None, "versions": [], "warnings": warnings}
 
 
+# ------------------------------------------------------------------ replace the original
+# EXIF orientation codes as 2x2 matrices: stored pixel coordinates (centred, x right,
+# y down) -> displayed coordinates
+_ORIENT = {1: (1, 0, 0, 1), 2: (-1, 0, 0, 1), 3: (-1, 0, 0, -1), 4: (1, 0, 0, -1),
+           5: (0, 1, 1, 0), 6: (0, -1, 1, 0), 7: (0, -1, -1, 0), 8: (0, 1, -1, 0)}
+# lossless (only the orientation tag changes): formats whose orientation tag the
+# decoders here and in Immich honour
+_LOSSLESS_EXT = {"jpg", "jpeg", "tif", "tiff", "dng"}
+
+
+def _mat_mul(a, b):
+    return (a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
+            a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3])
+
+
+def _same(a, b) -> bool:
+    """recipe values equal (0 == 0.0, lists element-wise)"""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(float(a) - float(b)) < 1e-9
+    return a == b
+
+
+def _rotation_only(recipe: dict, mode: str) -> tuple[int, bool] | None:
+    """(quarter turns clockwise, mirrored) when the recipe only rotates / mirrors the
+    photo, else None"""
+    r = E.merge_recipe(recipe, mode)
+    g = r["geometry"]
+    plain = {**r, "geometry": {**g, "rot": 0, "flip": False}}
+    if not _same(plain, E.merge_recipe(None, mode)):
+        return None
+    return int(g["rot"]) % 4, bool(g["flip"])
+
+
+def _new_orientation(old: int, rot: int, flip: bool) -> int:
+    """orientation code showing the stored pixels like `old` followed by the edit
+    (mirror first, then `rot` quarter turns clockwise - as the engine does)"""
+    g = (-1, 0, 0, 1) if flip else (1, 0, 0, 1)
+    for _ in range(rot):
+        g = _mat_mul((0, -1, 1, 0), g)
+    m = _mat_mul(g, _ORIENT.get(old, _ORIENT[1]))
+    return next(k for k, v in _ORIENT.items() if v == m)
+
+
+def _exif_orientation(path: Path) -> int:
+    r = subprocess.run(["exiftool", "-s3", "-n", "-Orientation", "--", str(path)], capture_output=True, timeout=60)
+    try:
+        return int(r.stdout.decode().strip() or 1)
+    except ValueError:
+        return 1
+
+
+def _set_orientation(src: bytes, ext: str, code: int) -> bytes:
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / f"in.{ext}"
+        p.write_bytes(src)
+        r = subprocess.run(["exiftool", "-q", "-q", "-overwrite_original", "-n", f"-Orientation={code}", "--", str(p)],
+                           capture_output=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError("exiftool: " + r.stderr.decode(errors="replace")[:200])
+        if _exif_orientation(p) != code:
+            raise RuntimeError("Ausrichtung ließ sich nicht schreiben")
+        return p.read_bytes()
+
+
+@app.post("/api/replace-original/{asset_id}")
+async def replace_original(asset_id: str, body: dict = Body(...)):
+    """Replace the original in Immich by the edited photo.  Only rotated / mirrored:
+    lossless (the same file, only its orientation tag changes - for JPEG, TIFF, DNG).
+    Otherwise rendered at full size like a saved version.  The new file takes over
+    albums, favourite, shared links, tags, rating, description, location and the
+    stack; the old original goes to Immich's trash (restorable there)."""
+    async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+        ld = await load(asset_id)
+        a = await immich.asset(asset_id)
+        if a.get("type") == "VIDEO":
+            raise HTTPException(400, "Videos lassen sich hier nicht ersetzen")
+        if a.get("livePhotoVideoId"):
+            raise HTTPException(400, "Bei Live-Fotos nicht möglich (der Videoteil hängt am Original)")
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+        if meta.get("sourceId"):
+            raise HTTPException(400, "Das ist eine gespeicherte Version, kein Original")
+        if meta and await _live_versions(meta):
+            raise HTTPException(409, "Das Foto hat gespeicherte Versionen. Original ersetzen geht nur ohne Versionen – "
+                                     "lösche sie vorher oder speichere als neue Version.")
+        recipe = E.merge_recipe(body.get("recipe"), ld.mode)
+        fmt = "tiff" if body.get("format") == "tiff" else "jpeg"
+        quality = max(50, min(100, int(body.get("quality") or 95)))
+        name = a.get("originalFileName") or "photo.jpg"
+        ext0 = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        stem = name.rsplit(".", 1)[0]
+        if not _orig_path(a).exists():
+            await original_bytes(a)
+        src_path = _orig_path(a)
+        ro = _rotation_only(recipe, ld.mode)
+        if ro == (0, False):
+            raise HTTPException(400, "Keine Änderungen – das Original bliebe gleich")
+        t0 = time.time()
+        uid = uuid.uuid4().hex
+        lossless = bool(ro) and ext0 in _LOSSLESS_EXT and shutil.which("exiftool") is not None
+
+        def work():
+            if lossless:
+                code = _new_orientation(_exif_orientation(src_path), *ro)
+                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "tif": "image/tiff", "tiff": "image/tiff"}.get(ext0, "image/x-adobe-dng")
+                return _set_orientation(src_path.read_bytes(), ext0, code), name, mime
+            y = E.render_parallel(**ld.develop(recipe), scale=1.0)
+            h, w = y.shape[:2]
+            if fmt == "tiff":
+                out, ext, mime = E.to_tiff16(y), "tif", "image/tiff"
+            else:
+                out, ext, mime = E.to_jpeg(y, quality, comment=f"darkroom:{uid}"), "jpg", "image/jpeg"
+            out = _exiftool_copy(src_path.read_bytes(), name, out, ext, w, h, uid)
+            return out, (name if ext == ext0 else f"{stem}.{ext}"), mime
+
+        async with ld.lock:
+            out, filename, mime = await run_in_threadpool(work)
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        up = await immich.upload(out, filename, mime, file_created_at=a.get("fileCreatedAt") or now,
+                                 file_modified_at=a.get("fileModifiedAt") or now,
+                                 metadata=[{"key": META_KEY, "value": {"replacedOriginal": asset_id, "replacedAt": now}}])
+        new_id = up["id"]
+        if up.get("status") == "duplicate" or new_id == asset_id:
+            raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
+        warnings = []
+
+        async def step(what, coro):
+            try:
+                return await coro
+            except Exception as e:  # keep going, report
+                log.warning("%s failed: %s", what, e)
+                warnings.append(f"{what}: {e}")
+
+        await step("Alben/Favorit", immich.copy_asset(asset_id, new_id))
+        if tids := [t["id"] for t in a.get("tags") or []]:
+            await step("Stichwörter", immich.tags_assign(tids, [new_id]))
+        fx = a.get("exifInfo") or {}
+        upd = {"description": fx["description"]} if fx.get("description") else {}
+        if fx.get("rating") is not None:
+            upd["rating"] = fx["rating"]
+        if fx.get("latitude") is not None and fx.get("longitude") is not None:
+            upd |= {"latitude": fx["latitude"], "longitude": fx["longitude"]}
+        if a.get("visibility") and a["visibility"] != "timeline":
+            upd["visibility"] = a["visibility"]
+        if upd:
+            await step("Metadaten", immich.update_asset(new_id, upd))
+        # stack (e.g. a burst): the new file takes the original's place
+        stack = a.get("stack")
+        if stack and stack.get("id"):
+            st = await step("Stapel lesen", immich.stack(stack["id"]))
+            if st:
+                ids = [m["id"] for m in st.get("assets", []) if not m.get("isTrashed")]
+                primary = st.get("primaryAssetId")
+                ids = [new_id if i == asset_id else i for i in ids]
+                top = new_id if primary == asset_id else primary
+                if top in ids:
+                    ids = [top] + [i for i in ids if i != top]
+                await step("Stapel aufheben", immich.delete_stack(stack["id"]))
+                if len(ids) >= 2:
+                    await step("Stapel", immich.create_stack(ids))
+            _stacks_changed()
+        await immich.trash([asset_id])
+        _draft_path(asset_id).unlink(missing_ok=True)
+        _edited_cache["ids"].discard(asset_id)
+        log.info("replaced original %s by %s (%s) in %.1fs", asset_id, new_id, "lossless" if lossless else "rendered", time.time() - t0)
+        return {"ok": True, "id": new_id, "lossless": lossless, "filename": filename, "warnings": warnings}
+
+
 _EXIF_SKIP_GROUPS = {"ExifTool", "System"}  # tool version, paths and permissions inside the container
 
 

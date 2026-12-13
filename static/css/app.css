@@ -793,7 +793,9 @@ body.mobile .size-ctl input[type=range] { width: 84px; }
 #discard-split .caret.hidden { display: none; }
 .menu button:disabled { opacity: .45; background: transparent; cursor: default; }
 .menu button.current { color: var(--accent2); }
-.menu button.warn-item { color: #ff8080; }
+.menu button.warn-item { color: #ff8a8a; background: rgba(255, 90, 90, .06); }
+.menu button.warn-item:hover:not(:disabled) { background: rgba(255, 90, 90, .14); }
+.menu button:disabled { opacity: .55; cursor: default; }
 body.mobile #discard-split { margin-right: 0; }
 body.mobile #discard-split #btn-discard { border-radius: 0; }
 body.mobile #discard-split .caret, body.mobile #discard-split .caret.solo { background: transparent; border: none; padding: 0 2px; min-width: 0; }
