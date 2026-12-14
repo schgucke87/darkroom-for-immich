@@ -262,6 +262,9 @@ def playback(aid: str, request: Request):
 async def upload(assetData: UploadFile = File(...), fileCreatedAt: str = Form(...), fileModifiedAt: str = Form(...),
                  filename: str = Form(None), metadata: str = Form(None), deviceAssetId: str = Form(None), deviceId: str = Form(None),
                  sidecarData: UploadFile = File(None)):
+    # like Immich: each part is checked against the "filename" field when it is given
+    if sidecarData is not None and not (filename or sidecarData.filename or "").lower().endswith(".xmp"):
+        raise HTTPException(400, f"Unsupported file type {filename or sidecarData.filename}")
     data = await assetData.read()
     # like Immich: a file it already has (same checksum, also in the trash) is not added again
     ck = base64.b64encode(hashlib.sha1(data).digest()).decode()

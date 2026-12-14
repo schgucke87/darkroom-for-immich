@@ -148,6 +148,11 @@ class Immich:
             "fileModifiedAt": file_modified_at,
             "filename": filename,
         }
+        if sidecar:
+            # Immich checks every uploaded part against the "filename" field if it is
+            # set - the .xmp would count as a CR2 ("Unsupported file type"): the
+            # parts carry their names themselves
+            del form["filename"]
         if metadata:
             form["metadata"] = json.dumps(metadata)
         extra = {"sidecarData": (filename.rsplit(".", 1)[0] + ".xmp", sidecar, "application/rdf+xml")} if sidecar else {}
