@@ -87,9 +87,10 @@ vec3 fromOklab(vec3 o){
 
 // tone curve parameters (lo, hi, al, ar) from contrast/whites/blacks (/100)
 vec4 toneP(float con, float wh, float bl){
-  float m = 0.16 * exp2(con * 0.85);
-  float hi = min(5.0, max(0.6, 2.6 - wh * 1.5));
-  float lo = min(-min(10.0, 2.9 * YG / m) - bl * 2.5, -1.0);
+  // slider strengths: as TC in engine.py
+  float m = 0.16 * exp2(con * 0.5);
+  float hi = min(5.0, max(0.6, (2.6 - wh * (wh > 0.0 ? 1.0 : 2.4)) * exp2(-con * 0.3)));
+  float lo = min(-min(10.0, 2.9 * YG / m) - bl * (bl > 0.0 ? 4.5 : 3.5), -1.0);
   return vec4(lo, hi, min(3.0, m * (-lo) / YG), min(3.0, m * hi / (1.0 - YG)));
 }
 float toneRaw(float c, vec4 tp){
@@ -284,7 +285,7 @@ void main(){
   // ---- local tone (shadows/highlights/clarity/texture/dehaze)
   float off = ev - log2(GREY);
   float bt = lt + off, bc = lc + off, bb = lb + off;
-  float bb2 = bb + sh*1.6*(1.0 - smoothstep(-6.0, 0.5, bb)) + hl*1.6*smoothstep(-1.5, 2.5, bb);
+  float bb2 = bb + sh*2.4*(1.0 - smoothstep(-5.0, 1.2, bb)) + hl*1.6*smoothstep(-1.5, 2.5, bb);
   float v2 = bb2 + (v - bb);
   float mid = smoothstep(-8.0, -3.0, v) * (1.0 - smoothstep(1.5, 3.5, v));
   v2 += clar*0.7*(v - bc)*mid + tex*0.8*(v - bt) + dhz*0.5*(v - bb);

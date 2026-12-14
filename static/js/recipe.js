@@ -104,9 +104,11 @@ export function wbFromNeutral([r, g, b]) {
 }
 
 export function toneParams(r) {
-  const m = 0.16 * 2 ** ((r.contrast / 100) * 0.85);
-  const hi = Math.min(5, Math.max(0.6, 2.6 - (r.whites / 100) * 1.5));
-  let lo = -Math.min(10, (2.9 * YG) / m) - (r.blacks / 100) * 2.5;
+  // slider strengths: as TC in engine.py
+  const con = r.contrast / 100, wh = r.whites / 100, bl = r.blacks / 100;
+  const m = 0.16 * 2 ** (con * 0.5);
+  const hi = Math.min(5, Math.max(0.6, (2.6 - wh * (wh > 0 ? 1.0 : 2.4)) * 2 ** (-con * 0.3)));
+  let lo = -Math.min(10, (2.9 * YG) / m) - bl * (bl > 0 ? 4.5 : 3.5);
   lo = Math.min(lo, -1);
   const al = Math.min(3, (m * -lo) / YG);
   const ar = Math.min(3, (m * hi) / (1 - YG));

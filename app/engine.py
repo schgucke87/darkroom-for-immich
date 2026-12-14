@@ -650,11 +650,19 @@ def tone_params(r: dict) -> dict:
     return tone_params_v(r["contrast"], r["whites"], r["blacks"])
 
 
+# slider strengths (raw tone curve, local shadows): the same numbers in shader.js / recipe.js
+TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=2.4, sh_hi=1.2, sh_lo=-5.0)
+
+
 def tone_params_v(contrast, whites, blacks) -> dict:
     """Tone curve parameters; scalars or per-pixel arrays (local adjustments)."""
-    m = 0.16 * np.exp2(np.asarray(contrast, np.float32) / 100.0 * 0.85)
-    hi = np.minimum(5.0, np.maximum(0.6, 2.6 - np.asarray(whites, np.float32) / 100.0 * 1.5))
-    lo = -np.minimum(10.0, 2.9 * YG / m) - np.asarray(blacks, np.float32) / 100.0 * 2.5
+    con = np.asarray(contrast, np.float32) / 100.0
+    wh = np.asarray(whites, np.float32) / 100.0
+    bl = np.asarray(blacks, np.float32) / 100.0
+    m = 0.16 * np.exp2(con * TC["c_m"])
+    hi = (2.6 - wh * np.where(wh > 0, TC["w_pos"], TC["w_neg"])) * np.exp2(-con * TC["c_hi"])
+    hi = np.minimum(5.0, np.maximum(0.6, hi))
+    lo = -np.minimum(10.0, 2.9 * YG / m) - bl * np.where(bl > 0, TC["b_pos"], TC["b_neg"])
     lo = np.minimum(lo, -1.0)
     al = np.minimum(3.0, m * (-lo) / YG)
     ar = np.minimum(3.0, m * hi / (1.0 - YG))
@@ -996,7 +1004,7 @@ def render(
     off = np.float32(ev - math.log2(GREY)) if not np.ndim(ev) else (ev - math.log2(GREY)).astype(np.float32)
     bt, bc, bb = lt + off, lc + off, lb + off
     sh, hl = loc["shadows"] / 100.0, loc["highlights"] / 100.0
-    bb2 = bb + sh * 1.6 * (1 - smoothstep(-6.0, 0.5, bb)) + hl * 1.6 * smoothstep(-1.5, 2.5, bb)
+    bb2 = bb + sh * TC["sh"] * (1 - smoothstep(TC["sh_lo"], TC["sh_hi"], bb)) + hl * 1.6 * smoothstep(-1.5, 2.5, bb)
     v2 = bb2 + (v - bb)
     mid = smoothstep(-8.0, -3.0, v) * (1 - smoothstep(1.5, 3.5, v))
     v2 = (

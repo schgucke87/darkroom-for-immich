@@ -779,6 +779,11 @@ wieder aus; die Mitteltöne liegen wie bei normaler Entwicklung, die Lichter ble
 („Lichter“ holt sie zurück). Dazu kommt eine feste Grundbelichtung von +0,5 EV wie bei anderen
 RAW-Entwicklern.
 
+Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
+ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in
+`static/js/shader.js` und `static/js/recipe.js`). Kontrast dreht um das Mittelgrau und hebt die Lichter
+so weit an, wie er die Schatten absenkt.
+
 ## Tests
 
 ```bash
