@@ -438,6 +438,8 @@ export function initTools(ctx) {
   // ------------------------------------------------------------------ tool: camera originals from a backup folder into their stacks
   const IMPORT_TABS = [['sure', 'Sicher'], ['unsure', 'Unsicher'], ['none', 'Ohne Partner'], ['present', 'Schon in Immich']];
   const fmtTime = (s) => (s ? new Date(s.replace(/Z$/, '')).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Zeit unbekannt');
+  const xmpText = (x) => [...(x.develop || []), x.rating ? '★'.repeat(x.rating) : '', x.keywords ? `${x.keywords} ${x.keywords === 1 ? 'Stichwort' : 'Stichwörter'}` : '',
+    x.description ? 'Beschreibung' : ''].filter(Boolean).join(', ') || 'keine Änderungen';
   const importTool = {
     id: 'import',
     title: 'Originale zuordnen',
@@ -477,7 +479,9 @@ export function initTools(ctx) {
           a.ok.forEach((x) => st.selected.delete(x.file));
           const warn = a.ok.filter((x) => x.warnings?.length).length;
           const al = a.album;
+          const np = a.ok.filter((x) => x.preset).length;
           toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
+            (np ? ` ${np} mit XMP-Voreinstellungen.` : '') +
             (al ? (al.error ? ` Album „${al.name}“ fehlgeschlagen: ${al.error}` : ` Im Album „${al.name}“${al.created ? ' (neu angelegt)' : ''}.`) : '') +
             (a.failed.length ? ` ${a.failed.length} fehlgeschlagen: ${a.failed[0].error}` : '') +
             (warn ? ` ${warn} mit Hinweisen (Protokoll).` : ''), { error: !!a.failed.length, ms: 9000 });
@@ -568,7 +572,8 @@ export function initTools(ctx) {
         h('div', { class: 'pa' }, h('img', { src: `/api/import/thumb?f=${encodeURIComponent(it.file)}`, loading: 'lazy', alt: '' }), h('div', {},
           h('div', { class: 'name', title: it.file }, it.name),
           h('div', { class: 'muted' }, [fmtTime(it.time), fmtBytes(it.size)].join(' · ')),
-          h('div', { class: 'muted small-text' }, [it.camera, it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : ''].filter(Boolean).join(' · ')))),
+          h('div', { class: 'muted small-text' }, [it.camera, it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : ''].filter(Boolean).join(' · ')),
+          it.xmp ? h('div', { class: 'small-text imp-xmp', title: it.xmp.file }, 'XMP: ' + xmpText(it.xmp)) : null)),
         h('span', { class: 'arrow' }, t ? '→' : ''),
         t ? h('div', { class: 'pa' }, h('img', { src: `/api/thumb/${t.id}`, loading: 'lazy', alt: '' }), h('div', {},
           h('div', { class: 'name' }, t.name),
@@ -653,13 +658,23 @@ export function initTools(ctx) {
       };
       albumOn.addEventListener('change', () => { albumName.disabled = !albumOn.checked; if (albumOn.checked) albumName.focus(); hint(); });
       albumName.addEventListener('input', hint);
+      // XMP sidecars: metadata into Immich, develop settings as start settings of the original
+      const withXmp = sel.filter((it) => it.xmp);
+      const xMeta = h('input', { type: 'checkbox', id: 'imp-xmp-meta', checked: this.state.xmpMeta !== false });
+      const xDev = h('input', { type: 'checkbox', id: 'imp-xmp-dev', checked: this.state.xmpDevelop !== false });
+      const nDev = withXmp.filter((it) => it.xmp.develop?.length).length;
+      const xmpBox = withXmp.length ? h('div', { class: 'imp-xmp-box' },
+        h('div', {}, `${withXmp.length} ${withXmp.length === 1 ? 'Original hat' : 'Originale haben'} eine XMP-Datei:`),
+        h('label', { class: 'row gap' }, xMeta, 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)'),
+        h('label', { class: 'row gap' }, xDev, `Entwicklung als Voreinstellung übernehmen (${nDev} mit Zuschnitt/Reglern) – gilt beim Öffnen im Editor, kein Entwurf`)) : null;
       api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); hint(); }).catch(() => {});
       go.addEventListener('click', async () => {
         go.disabled = true; cancel.disabled = true;
         const album = albumOn.checked ? albumName.value.trim() : null;
         if (album) this.state.albumName = album;
         try {
-          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
+          this.state.xmpMeta = xMeta.checked; this.state.xmpDevelop = xDev.checked;
+          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, xmpMeta: xMeta.checked, xmpDevelop: xDev.checked, items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
           modal(null);
           this.render();
           this.poll();
@@ -675,6 +690,7 @@ export function initTools(ctx) {
           h('li', {}, 'Jedes Original kommt in den Stapel seines Fotos; das Foto in Immich bleibt oben sichtbar.'),
           h('li', {}, 'Alben, Favorit, Stichwörter und Sichtbarkeit (Archiv, gesperrt) werden übernommen.'),
           h('li', {}, 'Der Sicherungsordner bleibt unverändert.')),
+        xmpBox,
         h('div', { class: 'imp-album' }, h('label', { class: 'row gap', for: 'imp-album-on' }, albumOn, 'Zusätzlich in Album legen:'), albumName, albumList),
         albumHint,
         h('div', { class: 'actions' }, cancel, go),

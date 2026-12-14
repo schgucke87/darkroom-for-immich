@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import engine as E
+from . import xmpimport as XI
 
 log = logging.getLogger("darkroom.import")
 
@@ -181,7 +182,7 @@ class Importer:
                 f.write(str(self.dir / r) + "\n")
             args = f.name
         try:
-            r = subprocess.run(["exiftool", "-j", "-n", "-fast2", "-q", "-q", "-DateTimeOriginal", "-CreateDate", "-Make", "-Model",
+            r = subprocess.run(["exiftool", "-j", "-n", "-fast2", "-q", "-q", "-DateTimeOriginal", "-CreateDate", "-Make", "-Model", "-Orientation",
                                 "-@", args], capture_output=True, timeout=600)
             rows = json.loads(r.stdout or b"[]")
         except Exception as e:
@@ -194,7 +195,30 @@ class Importer:
         for row in rows:
             src = row.get("SourceFile", "")
             rel = src[len(base):] if src.startswith(base) else src
-            out[rel] = {"t": row.get("DateTimeOriginal") or row.get("CreateDate"), "make": row.get("Make"), "model": row.get("Model")}
+            out[rel] = {"t": row.get("DateTimeOriginal") or row.get("CreateDate"), "make": row.get("Make"), "model": row.get("Model"),
+                        "orient": row.get("Orientation") or 1}
+        return out
+
+    def _sidecars(self, rels: list[str]) -> dict[str, tuple[str, float]]:
+        """file -> (its XMP sidecar, mtime): IMG_1.xmp or IMG_1.CR2.xmp in the same folder"""
+        by_dir: dict[str, dict[str, str]] = {}
+        out = {}
+        for r in rels:
+            d, _, name = r.rpartition("/")
+            if d not in by_dir:
+                try:
+                    by_dir[d] = {n.lower(): n for n in os.listdir(self.dir / d) if n.lower().endswith(".xmp")}
+                except OSError:
+                    by_dir[d] = {}
+            names = by_dir[d]
+            for cand in (name.rsplit(".", 1)[0] + ".xmp", name + ".xmp"):
+                if cand.lower() in names:
+                    rx = f"{d}/{names[cand.lower()]}" if d else names[cand.lower()]
+                    try:
+                        out[r] = (rx, (self.dir / rx).stat().st_mtime)
+                    except OSError:
+                        pass
+                    break
         return out
 
     async def _index(self) -> list[dict]:
@@ -223,7 +247,7 @@ class Importer:
             rel = st.get("path") or ""
             files = await run_in_thread(self._files, rel)
             st |= {"phase": "Aufnahmedaten lesen", "total": len(files)}
-            todo = [r for r, size, mt in files if (c := self.exif.get(r)) is None or c.get("size") != size or c.get("mtime") != mt]
+            todo = [r for r, size, mt in files if (c := self.exif.get(r)) is None or c.get("size") != size or c.get("mtime") != mt or "orient" not in c]
             st["done"] = len(files) - len(todo)
             meta = {r: (size, mt) for r, size, mt in files}
             for i in range(0, len(todo), CHUNK):
@@ -231,6 +255,24 @@ class Importer:
                 got = await run_in_thread(self._read_exif, part)
                 for r in part:
                     self.exif[r] = (got.get(r) or {}) | {"size": meta[r][0], "mtime": meta[r][1]}
+                st["done"] += len(part)
+            # XMP sidecars next to the files: what they would bring (read again when changed)
+            st |= {"phase": "XMP-Dateien lesen", "done": 0}
+            side = await run_in_thread(self._sidecars, [r for r, _, _ in files])
+            xtodo = []
+            for r, _, _ in files:
+                c = self.exif[r]
+                if r not in side:
+                    c.pop("xmp", None)
+                elif (c.get("xmp") or {}).get("file") != side[r][0] or c["xmp"].get("mtime") != side[r][1]:
+                    xtodo.append(r)
+            st["total"] = len(xtodo)
+            for i in range(0, len(xtodo), CHUNK):
+                part = xtodo[i:i + CHUNK]
+                tags = await run_in_thread(XI.read_tags, [self.dir / side[r][0] for r in part])
+                for r in part:
+                    tg = tags.get(str(self.dir / side[r][0])) or {}
+                    self.exif[r]["xmp"] = {"file": side[r][0], "mtime": side[r][1], "sum": XI.summary(tg, self.exif[r].get("orient"))}
                 st["done"] += len(part)
             # forget files that are gone from the scanned folder (other folders keep theirs)
             pre = rel + "/" if rel else ""
@@ -279,7 +321,8 @@ class Importer:
             cam = _norm_cam(ex.get("make"), ex.get("model"))
             item = {"file": rel, "name": name, "size": ex.get("size"), "time": t.isoformat() if t else None,
                     "camera": cam_label(ex.get("make"), ex.get("model")),
-                    "status": "none", "reason": "Kein passendes Foto in Immich", "target": None}
+                    "status": "none", "reason": "Kein passendes Foto in Immich", "target": None,
+                    "xmp": ({**ex["xmp"]["sum"], "file": ex["xmp"]["file"]} if ex.get("xmp") else None)}
             out.append(item)
             if (name.lower(), ex.get("size")) in by_name_size:
                 item |= {"status": "present", "reason": "Datei ist schon in Immich"}

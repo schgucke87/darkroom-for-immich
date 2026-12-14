@@ -139,6 +139,7 @@ class Immich:
         file_created_at: str,
         file_modified_at: str,
         metadata: list | None = None,
+        sidecar: bytes | None = None,  # an XMP sidecar: Immich reads rating, keywords, description, GPS from it
     ) -> dict:
         form = {
             "deviceAssetId": f"darkroom-{uuid.uuid4()}",
@@ -149,10 +150,11 @@ class Immich:
         }
         if metadata:
             form["metadata"] = json.dumps(metadata)
+        extra = {"sidecarData": (filename.rsplit(".", 1)[0] + ".xmp", sidecar, "application/rdf+xml")} if sidecar else {}
         if isinstance(data, (bytes, bytearray)):
-            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, data, mime)})
+            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, data, mime), **extra})
         with open(data, "rb") as f:
-            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, f, mime)})
+            return await self._req("POST", "/assets", data=form, files={"assetData": (filename, f, mime), **extra})
 
     async def copy_asset(self, source_id: str, target_id: str):
         body = {

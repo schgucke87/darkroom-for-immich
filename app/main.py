@@ -40,6 +40,7 @@ from . import accel as AC
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
+from . import xmpimport as XI
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -739,6 +740,7 @@ async def search(body: dict = Body(...)):
     smap = await stack_map(force=page == 1)
     drafts = {f.stem for f in (DATA / "drafts").glob("*.json")}
     draft_stacks = {smap[d][0] for d in drafts if d in smap}
+    preset_shown = presets.ids | {smap[p][0] for p in presets.ids if p in smap}
     items, next_page = [], page
     # filters checked here can thin out a page: read on until it is reasonably full
     for _ in range(12 if post else 1):
@@ -768,6 +770,8 @@ async def search(body: dict = Body(...)):
                 it["stack"] = count
             if a["id"] in drafts or a["id"] in draft_stacks:
                 it["draft"] = True  # unsaved changes waiting in Darkroom
+            if a["id"] in preset_shown:
+                it["preset"] = True  # start settings from an XMP (in the stack)
             items.append(it)
         nxt = assets.get("nextPage")
         next_page = int(nxt) if nxt else None
@@ -1399,6 +1403,10 @@ async def asset_info(asset_id: str):
         "savedAt": cur.get("savedAt") if cur else None,
         "draft": draft and draft.get("recipe"),
         "draftEditId": draft and draft.get("editId"),
+        # start settings from an XMP sidecar (Originale zuordnen): until a version is saved
+        "preset": meta.get("presetRecipe") if not versions else None,
+        "presetNotes": meta.get("presetNotes") if not versions else None,
+        "presetFrom": meta.get("presetFrom") if not versions else None,
     }
 
 
@@ -1898,6 +1906,7 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
     res = await _save_version(asset_id, a, out, ext, mime, recipe, body)
     if draft is None or read_draft(asset_id) == draft:
         _draft_path(asset_id).unlink(missing_ok=True)
+    presets.discard(asset_id)  # a saved version replaces the start settings (badge)
     return {**res, "width": w, "height": h, "seconds": round(time.time() - t0, 1)}
 
 
@@ -2857,10 +2866,44 @@ def _is_derived(a: dict) -> bool:
     return bool(_DERIVED.search((a.get("originalFileName") or "").rsplit(".", 1)[0]))
 
 
-async def _import_one(rel: str, target_id: str) -> dict:
+class _Presets:
+    """Originals with start settings from an XMP sidecar (for the badge in the
+    library; the settings themselves are in the Immich metadata)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            self.ids = set(json.loads(path.read_text()))
+        except Exception:
+            self.ids = set()
+
+    def add(self, i: str):
+        self.ids.add(i)
+        self.path.write_text(json.dumps(sorted(self.ids)))
+
+    def discard(self, i: str):
+        if i in self.ids:
+            self.ids.discard(i)
+            self.path.write_text(json.dumps(sorted(self.ids)))
+
+
+presets = _Presets(DATA / "presets.json")
+
+
+def _as_shot_kelvin(path: Path) -> float | None:
+    r = subprocess.run(["exiftool", "-n", "-s3", "-ColorTempAsShot", "--", str(path)], capture_output=True, timeout=60)
+    try:
+        return float(r.stdout.split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_develop: bool = True) -> dict:
     """Upload a file of the import folder into the stack of an Immich photo.
     The photo stays on top of the stack; the original gets its albums,
-    favourite, tags and visibility."""
+    favourite, tags and visibility.  An XMP sidecar next to the file: uploaded
+    with it (Immich reads it), rating / description / keywords also on the
+    photo on top, develop settings as the original's start settings."""
     path = importer.resolve(rel)
     async with _export_locks.setdefault(target_id, asyncio.Lock()):
         a = await immich.asset(target_id)
@@ -2868,9 +2911,24 @@ async def _import_one(rel: str, target_id: str) -> dict:
             raise HTTPException(409, "Das Foto in Immich liegt im Papierkorb")
         name = path.name
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        value = {"importedFor": target_id, "importedAt": now}
+        cached = importer.exif.get(rel) or {}
+        tags, sidecar, xm = {}, None, {}
+        if cached.get("xmp") and (xmp_meta or xmp_develop):
+            xp = importer.resolve(cached["xmp"]["file"])
+            tags = (await run_in_threadpool(XI.read_tags, [xp])).get(str(xp)) or {}
+            if xmp_meta:
+                sidecar = xp.read_bytes()
+                xm = XI.meta(tags)
+            if xmp_develop and tags:
+                wb_custom = str(tags.get("WhiteBalance") or "As Shot") != "As Shot"
+                kelvin = await run_in_threadpool(_as_shot_kelvin, path) if wb_custom else None
+                rec, notes = XI.to_recipe(tags, cached.get("orient") or 1, kelvin)
+                if notes:
+                    value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name}
         up = await immich.upload(path, name, IM.mime_of(name), file_created_at=a.get("fileCreatedAt") or now,
                                  file_modified_at=a.get("fileModifiedAt") or now,
-                                 metadata=[{"key": META_KEY, "value": {"importedFor": target_id, "importedAt": now}}])
+                                 metadata=[{"key": META_KEY, "value": value}], sidecar=sidecar)
         new_id = up["id"]
         if new_id == target_id:
             raise HTTPException(409, "Das ist dieselbe Datei wie das Foto in Immich")
@@ -2878,6 +2936,12 @@ async def _import_one(rel: str, target_id: str) -> dict:
             dup = await immich.asset(new_id)
             if dup.get("isTrashed"):
                 raise HTTPException(409, "Die Datei liegt schon in Immich – im Papierkorb")
+            if "presetRecipe" in value:  # the file was there already: add the start settings
+                old = await immich.get_metadata(new_id, META_KEY) or {}
+                if not _versions(old):
+                    await immich.put_metadata(new_id, META_KEY, {**old, **value})
+        if "presetRecipe" in value:
+            presets.add(new_id)
         warnings = []
 
         async def step(what, coro):
@@ -2905,10 +2969,24 @@ async def _import_one(rel: str, target_id: str) -> dict:
                 await step("Stapel aufheben", immich.delete_stack(stack["id"]))
         await step("Stapel", immich.create_stack(ids))
         _stacks_changed()
+        # XMP metadata: on the original and on the photo on top (without overwriting what it has)
+        if xm:
+            tx = a.get("exifInfo") or {}
+            upd = {k: xm[k] for k in ("rating", "description") if k in xm}
+            if upd:
+                await step("Bewertung/Beschreibung", immich.update_asset(new_id, upd))
+                top = {k: v for k, v in upd.items() if not tx.get(k)}
+                if top:
+                    await step("Bewertung/Beschreibung (Foto)", immich.update_asset(target_id, top))
+            if xm.get("keywords"):
+                made = await step("Stichwörter (XMP)", immich.tags_upsert([n for n in (_clean_tag(k) for k in xm["keywords"]) if n]))
+                if made:
+                    await step("Stichwörter zuweisen", immich.tags_assign([t["id"] for t in made], [new_id, target_id]))
         if E.is_raw_name(name):
             KINDS.put(new_id, "raw")
         log.info("imported %s -> %s (stack of %s)", rel, new_id, target_id)
-        return {"file": rel, "id": new_id, "target": target_id, "duplicate": up.get("status") == "duplicate", "warnings": warnings}
+        return {"file": rel, "id": new_id, "target": target_id, "duplicate": up.get("status") == "duplicate", "warnings": warnings,
+                "preset": "presetRecipe" in value, "xmpMeta": bool(xm)}
 
 
 async def _album_for(name: str, ids: list[str]) -> dict:
@@ -2925,12 +3003,12 @@ async def _album_for(name: str, ids: list[str]) -> dict:
     return {"name": name.strip(), "id": al["id"], "created": True, "added": len(ids)}
 
 
-async def _import_many(pairs: list[tuple[str, str]], album: str | None = None):
+async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, xmp_meta: bool = True, xmp_develop: bool = True):
     j = importer.apply_state
     try:
         for rel, tid in pairs:
             try:
-                j["ok"].append(await _import_one(rel, tid))
+                j["ok"].append(await _import_one(rel, tid, xmp_meta, xmp_develop))
                 importer.drop([rel])
             except Exception as e:
                 msg = getattr(e, "detail", None) or str(e)
@@ -3005,7 +3083,7 @@ async def import_apply(body: dict = Body(...)):
         raise HTTPException(400, "Ungültiger Albumname")
     album = (album or "").strip() or None
     importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[], album=None)
-    asyncio.create_task(_import_many(todo, album))
+    asyncio.create_task(_import_many(todo, album, body.get("xmpMeta") is not False, body.get("xmpDevelop") is not False))
     return _import_view()
 
 

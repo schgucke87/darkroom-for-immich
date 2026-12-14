@@ -11,6 +11,7 @@ from fastapi.responses import Response, JSONResponse
 app = FastAPI()
 KEY = os.environ.get("MOCK_KEY", "test-key")
 ASSETS, ALBUMS, STACKS, META, TAGS = {}, {}, {}, {}, {}
+SIDECARS = {}  # asset id -> size of the XMP sent with the upload
 LOG = []
 
 def now(): return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -259,13 +260,16 @@ def playback(aid: str, request: Request):
 
 @app.post("/api/assets")
 async def upload(assetData: UploadFile = File(...), fileCreatedAt: str = Form(...), fileModifiedAt: str = Form(...),
-                 filename: str = Form(None), metadata: str = Form(None), deviceAssetId: str = Form(None), deviceId: str = Form(None)):
+                 filename: str = Form(None), metadata: str = Form(None), deviceAssetId: str = Form(None), deviceId: str = Form(None),
+                 sidecarData: UploadFile = File(None)):
     data = await assetData.read()
     # like Immich: a file it already has (same checksum, also in the trash) is not added again
     ck = base64.b64encode(hashlib.sha1(data).digest()).decode()
     if dup := next((a["id"] for a in ASSETS.values() if a.get("checksum") == ck), None):
         return JSONResponse({"id": dup, "status": "duplicate"}, status_code=200)
     aid = add_asset(filename or assetData.filename, data, created=fileCreatedAt)
+    if sidecarData is not None:
+        SIDECARS[aid] = len(await sidecarData.read())
     try:  # like Immich: the camera from the file's EXIF
         from PIL import Image
         ex = Image.open(io.BytesIO(data)).getexif()
@@ -388,4 +392,4 @@ async def tag_untag(tid: str, req: Request):
 @app.get("/mock/state")
 def state():
     return {"assets": {k: dto(v) | {"albums": [al["albumName"] for al in ALBUMS.values() if k in al["assets"]], "size": len(v["data"])} for k, v in ASSETS.items()},
-            "stacks": STACKS, "tags": {t["id"]: t["value"] for t in TAGS.values()}, "meta": {f"{a}:{k}": v for (a, k), v in META.items()}, "log": LOG[-50:]}
+            "stacks": STACKS, "sidecars": SIDECARS, "tags": {t["id"]: t["value"] for t in TAGS.values()}, "meta": {f"{a}:{k}": v for (a, k), v in META.items()}, "log": LOG[-50:]}

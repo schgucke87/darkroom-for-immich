@@ -549,6 +549,25 @@ bestehender Stapel wird erweitert. Das Original übernimmt Alben, Favorit, Stich
 Sichtbarkeit (Archiv, gesperrt). Gelesene Aufnahmedaten merkt sich Darkroom
 (`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
 
+**XMP-Begleitdateien:** Liegt neben der RAW eine XMP-Datei mit gleichem Namen (`IMG_5089.xmp` oder
+`IMG_5089.CR2.xmp`, wie sie RAW-Konverter schreiben), zeigt die Liste, was sie mitbringt
+(z. B. „XMP: Zuschnitt, Regler, ★★★★, 2 Stichwörter“). Beim Zuordnen, jeweils abschaltbar:
+- **Metadaten:** Die XMP wird als Sidecar mit hochgeladen (Immich liest daraus u. a. GPS).
+  Bewertung, Beschreibung und Stichwörter (hierarchische als `Orte/Italien`) setzt Darkroom am
+  Original und am Foto oben im Stapel – dort ohne vorhandene Bewertung/Beschreibung zu überschreiben.
+- **Entwicklung als Voreinstellung:** Die Entwicklungseinstellungen werden in Darkroom-Regler
+  übersetzt und als *Voreinstellung* am Original gespeichert (Immich-Metadaten). Das ist kein Entwurf:
+  Die Übersicht zeigt am Stapel nur ein kleines **XMP**-Abzeichen, nichts unter „Entwürfe“. Öffnest du
+  das Original im Editor, startet es mit diesen Einstellungen (Hinweis „XMP-Voreinstellungen“);
+  erst eine Änderung wird ein Entwurf, „Änderungen verwerfen“ führt zurück zur Voreinstellung,
+  „Zurücksetzen“ auf Standard. Mit dem ersten Speichern einer Version verschwindet das Abzeichen.
+  Exakt übernommen werden Zuschnitt, Drehung und Ausrichten; Belichtung, Kontrast, Lichter/Tiefen,
+  Weiß/Schwarz, Textur, Klarheit, Dunst, Dynamik, Sättigung, Farbmischer (HSL, gleiche 8 Farben),
+  Color Grading, Gradationskurve, Schärfen, Rauschreduzierung, Vignette, Körnung und
+  Objektivkorrektur entsprechen sich, sehen wegen anderer Rechenwege aber nicht pixelgleich aus. Ein
+  eigener Weißabgleich wird über die Aufnahme-Farbtemperatur der Kamera umgerechnet. Lokale
+  Masken und Bereichsreparaturen werden nicht übernommen.
+
 Tipp: Falsche RAWs aus iCloud (siehe oben) vorher korrigieren – sonst heißen Foto und Original beide
 `IMG_8853.CR3`.
 
@@ -752,7 +771,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`
