@@ -545,11 +545,12 @@ Ortszeit):
 **Album aus dem Ordner:** Ist der Sicherungsordner nach Alben sortiert, kannst du beim Zuordnen
 „Zusätzlich in Album legen“ anhaken. Vorgeschlagen wird der Name des gewählten Ordners, vorhandene
 Alben werden zur Auswahl angeboten (Groß-/Kleinschreibung egal). Gibt es das Album schon, kommen die
-Fotos dazu, sonst wird es angelegt. Ins Album kommen die zugeordneten Immich-Fotos und ihre Originale.
+Fotos dazu, sonst wird es angelegt. Ins Album kommen die zugeordneten Immich-Fotos (oben im Stapel) –
+nicht die Originale darunter, siehe „Stapel und Alben“.
 
 Beim Zuordnen bleibt das Foto aus Immich oben im Stapel (die Zeitachse sieht aus wie vorher), ein
-bestehender Stapel wird erweitert. Das Original übernimmt Alben, Favorit, Stichwörter und
-Sichtbarkeit (Archiv, gesperrt). Gelesene Aufnahmedaten merkt sich Darkroom
+bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter und
+Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom
 (`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
 
 **XMP-Begleitdateien:** Liegt neben der RAW eine XMP-Datei mit gleichem Namen (`IMG_5089.xmp` oder
@@ -574,6 +575,19 @@ Sichtbarkeit (Archiv, gesperrt). Gelesene Aufnahmedaten merkt sich Darkroom
 Tipp: Falsche RAWs aus iCloud (siehe oben) vorher korrigieren – sonst heißen Foto und Original beide
 `IMG_8853.CR3`.
 
+## Stapel und Alben
+
+Immich faltet Stapel nur in der Zeitachse zusammen; in einem Album erscheint jedes Foto des Stapels
+einzeln (jedes mit Stapel-Abzeichen). Darkroom legt deshalb nur das **oberste Foto** eines Stapels in
+Alben: Wird gestapelt (Version speichern, Originale zuordnen, Zusammenfügen, Entrauschen …), wandern
+die Album-Zugehörigkeiten der Fotos darunter auf das oberste. Wird die oberste Version gelöscht,
+bekommt das neue oberste Foto ihre Alben – bei zugeordneten Originalen wieder das Immich-Foto, das
+vorher oben lag. Eigenständig (ungestapelt) gespeicherte Versionen kommen wie bisher selbst in die Alben.
+
+Ältere Alben räumt **Werkzeuge → Stapel in Alben** auf: „Alben prüfen“ listet Alben mit Fotos
+unterhalb eines Stapels, „Aufräumen“ nimmt diese heraus und legt das oberste Foto hinein, falls es
+fehlt. Gelöscht wird nichts. Dafür braucht der API-Schlüssel `albumAsset.delete`.
+
 ## Installation auf Unraid
 
 ### 1. Image bauen lassen (einmalig)
@@ -592,7 +606,7 @@ Ist das Repository privat, stelle das Paket in GitHub unter *Packages → Packag
 
 Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige Rechte:
 `asset.read`, `asset.view`, `asset.download`, `asset.upload`, `asset.update`, `asset.delete`,
-`asset.copy`, `album.read`, `album.create`, `albumAsset.create`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
+`asset.copy`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
 `tag.read`, `tag.create`, `tag.asset`.
 
 ### 3. Container anlegen
@@ -774,7 +788,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

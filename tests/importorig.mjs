@@ -117,7 +117,8 @@ const stackOf = (id) => Object.values(st.stacks).find((s) => s.assets.includes(i
 const sA = stackOf(nA.id), sB = stackOf(nB.id);
 ok(sA && sA.primaryAssetId === tA && sA.assets.includes(jpg.id) && sA.assets.length === 3, 'A: in the existing stack, Immich photo on top ' + JSON.stringify(sA));
 ok(sB && sB.primaryAssetId === tB && sB.assets.length === 2, 'B: new stack, Immich photo on top');
-ok(nA.isFavorite && nA.albums.includes(alb.albumName) && nA.tags.some((t) => t.value === 'Reise'), 'A: favourite, album, tag moved');
+ok(nA.isFavorite && nA.tags.some((t) => t.value === 'Reise'), 'A: favourite, tag moved');
+ok(!nA.albums.includes(alb.albumName) && st.assets[tA].albums.includes(alb.albumName), 'A: the album keeps only the photo on top (Immich shows every stack member there)');
 ok(nB.visibility === 'archive', 'B: archived like its photo');
 ok(st.meta[`${nA.id}:darkroom`]?.importedFor === tA, 'noted in the metadata');
 // rescan: A and B are now in Immich
@@ -163,7 +164,7 @@ await page.click('#modal-box .actions .primary');
 await page.waitForFunction(() => /Im Album „Ausflug 2023“ \(neu angelegt\)/.test(document.body.textContent), null, { timeout: 30000 });
 const st4 = await state();
 const nD = Object.values(st4.assets).find((a) => a.originalFileName === 'IMG_4000.CR2');
-ok(st4.assets[tD].albums.includes('Ausflug 2023') && nD?.albums.includes('Ausflug 2023'), 'photo and original in the new album');
+ok(st4.assets[tD].albums.includes('Ausflug 2023') && nD && !nD.albums.includes('Ausflug 2023'), 'photo on top in the new album, the original below not');
 ok(!st4.assets[tA].albums.includes('Ausflug 2023'), 'nothing else in it');
 await page.reload();
 await page.waitForSelector('.imp-folder');

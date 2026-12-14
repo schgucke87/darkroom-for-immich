@@ -594,6 +594,39 @@ def _stacks_changed():
     _stacks_cache["t"] = 0.0
 
 
+# Immich shows every photo of a stack in an album (only the timeline folds
+# stacks), so only the photo on top belongs in albums: when a stack is built,
+# the album memberships of the photos below move to the one on top.
+async def _move_albums(from_ids, to_id: str, remove: bool = True) -> list[str]:
+    from_ids = [i for i in dict.fromkeys(from_ids) if i and i != to_id]
+    warnings: list[str] = []
+    if not from_ids or not to_id:
+        return warnings
+    lists = await asyncio.gather(*(immich.albums(i) for i in from_ids), return_exceptions=True)
+    by_album: dict[str, list[str]] = {}
+    for i, al in zip(from_ids, lists):
+        for x in al if isinstance(al, list) else []:
+            by_album.setdefault(x["id"], []).append(i)
+    for alid, ids in by_album.items():
+        try:
+            await immich.album_add(alid, [to_id])
+            if remove:
+                await immich.album_remove(alid, ids)
+        except ImmichError as e:  # e.g. someone else's shared album: leave it as it is
+            log.warning("albums %s -> %s: %s", ids, to_id, e)
+            warnings.append(f"Album: {e}")
+    return warnings
+
+
+async def _stack(ids: list[str], also=()):
+    """Stack the photos, the first on top; it takes over the albums of the
+    others (and of `also`, e.g. a former top going to the trash)."""
+    res = await immich.create_stack(ids)
+    if w := await _move_albums([*ids[1:], *also], ids[0]):
+        log.warning("stack albums: %s", w)
+    return res
+
+
 def _duration(a: dict) -> float | None:
     """Immich: "H:MM:SS.ffffff" (videos)"""
     d = a.get("duration")
@@ -926,6 +959,50 @@ async def albums_remove(body: dict = Body(...)):
     return {"ok": True}
 
 
+async def _stack_album_issues() -> list[dict]:
+    """Albums holding photos that lie below the top of their stack."""
+    smap = await stack_map(force=True)
+    out = []
+    for al in await immich.albums():
+        below: dict[str, str] = {}
+        page = 1
+        while page and page <= 100:
+            res = await immich.search_metadata({"albumIds": [al["id"]], "size": 1000, "page": page})
+            items = (res.get("assets") or {}).get("items") or []
+            for x in items:
+                top = smap.get(x["id"], (x["id"], 1))[0]
+                if top != x["id"]:
+                    below[x["id"]] = top
+            nxt = (res.get("assets") or {}).get("nextPage")
+            page = int(nxt) if nxt and items else None
+        if below:
+            out.append({"id": al["id"], "name": al.get("albumName"), "below": below})
+    return out
+
+
+@app.get("/api/stack-albums")
+async def stack_albums_check():
+    """Stacks whose lower photos are also in an album (Immich shows each of them there)."""
+    issues = await _stack_album_issues()
+    return {"albums": [{"id": x["id"], "name": x["name"], "count": len(x["below"])} for x in issues],
+            "count": sum(len(x["below"]) for x in issues)}
+
+
+@app.post("/api/stack-albums/fix")
+async def stack_albums_fix():
+    """Only the photo on top of a stack stays in the album (it is added if missing)."""
+    moved, failed = 0, []
+    for x in await _stack_album_issues():
+        try:
+            await immich.album_add(x["id"], list(dict.fromkeys(x["below"].values())))
+            await immich.album_remove(x["id"], list(x["below"]))
+            moved += len(x["below"])
+        except ImmichError as e:
+            failed.append({"album": x["name"], "error": str(e)[:300]})
+    _stacks_changed()
+    return {"ok": not failed, "count": moved, "failed": failed}
+
+
 @app.get("/api/albums")
 async def albums():
     al = await immich.albums()
@@ -1059,13 +1136,19 @@ async def delete_version(asset_id: str, edit_id: str):
             st = await step("stack read", immich.stack(stack["id"]))
             if st:
                 live = [m["id"] for m in st.get("assets", []) if m["id"] != edit_id and not m.get("isTrashed")]
+                was_top = st.get("primaryAssetId") == edit_id
                 if len(live) < 2:
                     await step("unstack", immich.delete_stack(stack["id"]))
-                elif st.get("primaryAssetId") == edit_id:
+                    if was_top and live:  # its albums go to the photo left
+                        await step("albums", _move_albums([edit_id], live[0]))
+                elif was_top:
                     stacked = sorted((x for x in rest if x.get("stacked", True) and x["editId"] in live),
                                      key=lambda x: x.get("savedAt") or "", reverse=True)
-                    top = stacked[0]["editId"] if stacked else asset_id
-                    await step("stack", immich.create_stack([top] + [i for i in live if i != top]))
+                    # no version left on top: the photo that was there before (camera originals
+                    # put next to an Immich photo), else the original
+                    was = meta.get("importedFor")
+                    top = stacked[0]["editId"] if stacked else (was if was in live else asset_id if asset_id in live else live[0])
+                    await step("stack", _stack([top] + [i for i in live if i != top], also=[edit_id]))
                 _stacks_changed()
         await immich.trash([edit_id])
         latest = max(rest, key=lambda x: x.get("savedAt") or "") if rest else None
@@ -1109,9 +1192,13 @@ async def delete_all_versions(asset_id: str):
             if st:
                 live = [m["id"] for m in st.get("assets", []) if m["id"] not in ids and not m.get("isTrashed")]
                 await step("unstack", immich.delete_stack(stack["id"]))
+                gone_top = [st["primaryAssetId"]] if st.get("primaryAssetId") in ids else []
+                was = meta.get("importedFor")
+                top = was if was in live else asset_id if asset_id in live else (live[0] if live else None)
                 if len(live) >= 2:  # other photos were stacked too: keep them, the original on top
-                    top = asset_id if asset_id in live else live[0]
-                    await step("stack", immich.create_stack([top] + [i for i in live if i != top]))
+                    await step("stack", _stack([top] + [i for i in live if i != top], also=gone_top))
+                elif top and gone_top:  # the version on top had the albums
+                    await step("albums", _move_albums(gone_top, top))
                 _stacks_changed()
         if ids:
             await immich.trash(ids)
@@ -1234,7 +1321,7 @@ async def _take_over(a: dict, new_id: str) -> list[str]:
                 ids = [top] + [i for i in ids if i != top]
             await step("Stapel aufheben", immich.delete_stack(stack["id"]))
             if len(ids) >= 2:
-                await step("Stapel", immich.create_stack(ids))
+                await step("Stapel", _stack(ids))
         _stacks_changed()
     return warnings
 
@@ -2017,13 +2104,18 @@ async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe
             mates = [m["id"] for m in st.get("assets", []) if m["id"] not in known and not m.get("isTrashed")]
     rest = [v["editId"] for v in stacked] + mates
     if stack_it:
-        await step("stack", immich.create_stack([new_id, asset_id] + rest))
-    elif prev_edit and stack and primary == prev_edit:
-        # the replaced version was on top of the stack: rebuild it without it
-        if rest:
-            await step("stack", immich.create_stack([rest[0], asset_id] + rest[1:]))
-        else:
-            await step("unstack", immich.delete_stack(stack["id"]))
+        await step("stack", _stack([new_id, asset_id] + rest, also=[primary, prev_edit]))
+    else:
+        if primary and primary != asset_id and primary != prev_edit:
+            # a separate version of a photo below the top of its stack: the stack's albums
+            await step("albums", _move_albums([primary], new_id, remove=False))
+        if prev_edit and stack and primary == prev_edit:
+            # the replaced version was on top of the stack: rebuild it without it
+            if rest:
+                await step("stack", _stack([rest[0], asset_id] + rest[1:], also=[prev_edit]))
+            else:
+                await step("unstack", immich.delete_stack(stack["id"]))
+                await step("albums", _move_albums([prev_edit], asset_id))
     _stacks_changed()
     if prev_edit:
         await step("trash previous edit", immich.trash([prev_edit]))
@@ -2034,7 +2126,7 @@ async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe
     versions.sort(key=lambda v: v.get("n") or 1)
     await step(
         "metadata",
-        immich.put_metadata(asset_id, META_KEY, {"recipe": recipe, "editId": new_id, "savedAt": now, "versions": versions}),
+        immich.put_metadata(asset_id, META_KEY, {**prev, "recipe": recipe, "editId": new_id, "savedAt": now, "versions": versions}),
     )
     _edited_cache["ids"].update({asset_id, new_id})  # "bearbeitet" filter, without a new scan
     return {"ok": True, "editId": new_id, "version": n, "versions": [{**v, "name": _vname(v)} for v in versions], "warnings": warnings}
@@ -2408,7 +2500,7 @@ class Merges:
             if x.get("latitude") is not None and x.get("longitude") is not None:
                 await immich.update_asset(new_id, {"latitude": x["latitude"], "longitude": x["longitude"]})
             if opts.get("stack", kind == "hdr"):
-                await immich.create_stack([new_id] + src_ids)
+                await _stack([new_id] + src_ids)
                 _stacks_changed()
         except ImmichError as e:
             log.warning("merge post-processing: %s", e)
@@ -2470,7 +2562,7 @@ class Merges:
                     if (a.get("stack") or {}).get("id"):
                         st = await immich.stack(a["stack"]["id"])
                         mates = [m["id"] for m in st.get("assets", []) if m["id"] not in (sid, new_id) and not m.get("isTrashed")]
-                    await immich.create_stack([new_id, sid] + mates)
+                    await _stack([new_id, sid] + mates)
                     _stacks_changed()
             except ImmichError as e:
                 log.warning("denoise post-processing: %s", e)
@@ -3006,7 +3098,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
                 ids = [primary] + [i for i in members if i != primary] + [new_id]
                 ids = list(dict.fromkeys(ids))
                 await step("Stapel aufheben", immich.delete_stack(stack["id"]))
-        await step("Stapel", immich.create_stack(ids))
+        await step("Stapel", _stack(ids))
         _stacks_changed()
         # XMP metadata: on the original and on the photo on top (without overwriting what it has)
         if xm:
@@ -3024,7 +3116,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
         if E.is_raw_name(name):
             KINDS.put(new_id, "raw")
         log.info("imported %s -> %s (stack of %s)", rel, new_id, target_id)
-        return {"file": rel, "id": new_id, "target": target_id, "duplicate": up.get("status") == "duplicate", "warnings": warnings,
+        return {"file": rel, "id": new_id, "target": target_id, "top": ids[0], "duplicate": up.get("status") == "duplicate", "warnings": warnings,
                 "preset": "presetRecipe" in value, "xmpMeta": bool(xm)}
 
 
@@ -3054,8 +3146,8 @@ async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, x
                 log.warning("import %s: %s", rel, msg)
                 j["failed"].append({"file": rel, "error": str(msg)[:300]})
             j["done"] += 1
-        # the Immich photos (on top of their stacks) and the originals into the album
-        ids = list(dict.fromkeys(i for x in j["ok"] for i in (x["target"], x["id"])))
+        # the photos on top of the stacks into the album (Immich shows every stack member there)
+        ids = list(dict.fromkeys(x.get("top") or x["target"] for x in j["ok"]))
         if album and ids:
             try:
                 j["album"] = await _album_for(album, ids)

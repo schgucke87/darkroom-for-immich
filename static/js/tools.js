@@ -698,7 +698,62 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, geoTool, fakeTool, importTool];
+  // ------------------------------------------------------------------ tool: stacks in albums (only the top photo)
+  const stackAlbumTool = {
+    id: 'stackalbums',
+    title: 'Stapel in Alben',
+    state: { data: null, busy: false },
+
+    async load(check) {
+      const st = this.state;
+      if (check) {
+        st.busy = true; this.render();
+        try { st.data = await api('/api/stack-albums'); } catch (e) { toast('Stapel in Alben: ' + e.message, { error: true }); }
+        st.busy = false;
+      }
+      this.render();
+    },
+
+    async fix() {
+      const st = this.state;
+      st.busy = true; this.render();
+      try {
+        const r = await api('/api/stack-albums/fix', { method: 'POST' });
+        toast(`${r.count} ${r.count === 1 ? 'Foto' : 'Fotos'} aus Alben genommen – oben im Stapel liegt jeweils das Titelbild.` +
+          (r.failed.length ? ` Nicht möglich bei ${r.failed.map((f) => f.album).join(', ')}: ${r.failed[0].error}` : ''), { error: !!r.failed.length, ms: 9000 });
+      } catch (e) { toast('Fehler: ' + e.message, { error: true }); }
+      st.busy = false;
+      await this.load(true);
+    },
+
+    render() {
+      const el = this.el;
+      if (!el) return;
+      const st = this.state, d = st.data;
+      el.innerHTML = '';
+      const head = h('div', { class: 'tool-head' }, h('h2', {}, this.title),
+        h('p', { class: 'muted' },
+          'Immich faltet Stapel nur in der Zeitleiste zusammen – in einem Album erscheint jedes Foto des Stapels einzeln. ',
+          'Darkroom legt deshalb nur das oberste Foto eines Stapels in Alben. Ältere Stapel (oder in Immich selbst einsortierte Fotos) ',
+          'lassen sich hier aufräumen: die Fotos unterhalb verlassen das Album, das oberste kommt hinein, falls es fehlt. ',
+          'Es wird nichts gelöscht.'));
+      const checkBtn = h('button', { id: 'sa-check', disabled: st.busy }, st.busy ? 'Prüfe…' : d ? 'Neu prüfen' : 'Alben prüfen');
+      checkBtn.addEventListener('click', () => this.load(true));
+      const fixBtn = h('button', { id: 'sa-fix', class: 'primary', disabled: st.busy || !d?.count }, d?.count ? `${d.count} ${d.count === 1 ? 'Foto' : 'Fotos'} aufräumen` : 'Aufräumen');
+      fixBtn.addEventListener('click', () => this.fix());
+      const bar = h('div', { class: 'tool-bar' }, checkBtn, h('span', { class: 'grow' }), fixBtn);
+      const list = h('div', { class: 'pair-list', id: 'sa-list' });
+      if (!d) list.append(h('div', { class: 'empty' }, 'Noch nicht geprüft.'));
+      else if (!d.albums.length) list.append(h('div', { class: 'empty' }, 'Alles in Ordnung: in keinem Album liegen Fotos unterhalb eines Stapels.'));
+      else for (const a of d.albums) {
+        list.append(h('div', { class: 'geo-row sa-row' }, h('div', { class: 'name' }, a.name || 'Album'),
+          h('div', { class: 'muted small-text' }, `${a.count} ${a.count === 1 ? 'Foto' : 'Fotos'} unterhalb eines Stapels`)));
+      }
+      el.append(head, bar, list);
+    },
+  };
+
+  const TOOLS = [cleanupTool, geoTool, fakeTool, importTool, stackAlbumTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;

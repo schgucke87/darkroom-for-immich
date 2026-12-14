@@ -400,6 +400,7 @@ body.mobile .geo-row { grid-template-columns: 24px 48px minmax(0, 1fr); }
 .fr-row { grid-template-columns: 24px 56px minmax(0, 1.6fr) 1fr 70px; cursor: pointer; }
 .fr-row.head { cursor: default; }
 .fr-row.selected { background: var(--sel2); }
+.sa-row { grid-template-columns: minmax(0, 1fr) auto; }
 body.mobile .fr-row { grid-template-columns: 24px 48px minmax(0, 1fr) auto; }
 body.mobile .fr-row > a.open { display: none; }
 .fr-row a.open { color: var(--accent2); text-decoration: none; text-align: right; }
