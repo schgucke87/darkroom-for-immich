@@ -772,6 +772,13 @@ Weißabgleich → Belichtung → lokale Tonwerte (Lichter/Tiefen/Klarheit/Strukt
 geblurrter Log-Luminanz) → Tone-Mapping (Filmkurve für RAW) → Farbe in Oklab (HSL, Dynamik,
 Sättigung, Color Grading) → Kurven → Vignette → Körnung → sRGB.
 
+RAW-Grundhelligkeit: LibRaw entwickelt mit überblendeten Lichtern (Zeichnung in ausgebrannten
+Bereichen). Dabei skaliert LibRaw die Weißabgleich-Faktoren am größten statt am kleinsten Wert, was das
+ganze Foto um max/min der Faktoren abdunkelt (bei Tageslicht etwa 1 EV). Darkroom gleicht das pro Foto
+wieder aus; die Mitteltöne liegen wie bei normaler Entwicklung, die Lichter bleiben über Weiß erhalten
+(„Lichter“ holt sie zurück). Dazu kommt eine feste Grundbelichtung von +0,5 EV wie bei anderen
+RAW-Entwicklern.
+
 ## Tests
 
 ```bash

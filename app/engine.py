@@ -143,6 +143,29 @@ def decode_bytes(data: bytes, filename: str) -> Decoded:
         return _decode_raw(data)
 
 
+def _blend_gain(raw) -> float:
+    """LibRaw's highlight blending scales the white balance multipliers by
+    their largest instead of their smallest value (nothing may exceed white),
+    which darkens the whole photo by max/min - about 1 EV in daylight.  The
+    working space is float, so that is undone: midtones as with clipping,
+    the blended highlights stay above white (the Highlights slider)."""
+    def mults(v):
+        v = [float(x) for x in v][:4]
+        if len(v) < 4:
+            return None
+        if v[3] <= 0:
+            v[3] = v[1]
+        return v if min(v) > 0 else None
+    for wb in (raw.camera_whitebalance, raw.daylight_whitebalance):
+        try:
+            m = mults(wb)
+        except Exception:
+            m = None
+        if m:
+            return float(min(max(m) / min(m), 8.0))
+    return 1.0
+
+
 def _decode_raw(data: bytes) -> Decoded:
     with rawpy.imread(io.BytesIO(data)) as raw:
         rgb = raw.postprocess(
@@ -154,8 +177,9 @@ def _decode_raw(data: bytes) -> Decoded:
             highlight_mode=rawpy.HighlightMode.Blend,
             user_flip=None,  # honour the camera orientation
         )
+        gain = _blend_gain(raw)
     # baseline exposure (+0.5 EV) similar to what other raw converters apply
-    img = rgb.astype(np.float32) * np.float32(RAW_BASELINE / 65535.0)
+    img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * gain / 65535.0)
     return Decoded(img=img, mode="raw")
 
 
@@ -177,7 +201,7 @@ def decode_preview(data: bytes, filename: str, long_edge: int) -> tuple[Decoded,
                         no_auto_bright=True, use_camera_wb=True,
                         highlight_mode=rawpy.HighlightMode.Blend, user_flip=None, half_size=True,
                     )
-                    img = rgb.astype(np.float32) * np.float32(RAW_BASELINE / 65535.0)
+                    img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * _blend_gain(raw) / 65535.0)
                     return Decoded(img=img, mode="raw"), full_w, full_h
         except rawpy.LibRawError:
             pass
