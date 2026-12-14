@@ -937,3 +937,6 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .auto-menu .ap-ki { font-size: 9px; font-weight: 600; margin-left: 5px; padding: 1px 4px; border-radius: 4px; background: var(--grad); color: #fff; vertical-align: 1px; }
 .auto-menu .ap-row .ap-reset:hover { color: var(--accent2); }
 .fake-raw { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 3px; background: var(--bg3); color: var(--muted); cursor: help; }
+.sel-bar button.warn-btn:not(:disabled) { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.delorig-skip ul { max-height: 180px; overflow: auto; margin: 6px 0; padding-left: 18px; }
+.delorig-skip summary { cursor: pointer; }

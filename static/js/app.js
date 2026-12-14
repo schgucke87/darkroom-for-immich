@@ -949,6 +949,7 @@ function updateSelBar() {
   $('#sel-export').disabled = !n;
   $('#sel-merge').disabled = n < 2;
   $('#sel-denoise').disabled = !n;
+  $('#sel-delorig').disabled = !n;
   $('#sel-compare').disabled = n < 2 || n > 4;
   $('#sel-compare').title = n > 4 ? 'Bis zu 4 Fotos vergleichen' : 'Ausgewählte Fotos nebeneinander vergleichen (C)';
 }
@@ -992,6 +993,56 @@ $('#sel-kw').addEventListener('click', () => { if (S.sel.size) keywordsDialog([.
 $('#sel-export').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Exportieren'); if (ids.length) exportDialog(ids); });
 $('#sel-merge').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Zusammenfügen'); if (ids.length >= 2) mergeDialog(ids); });
 $('#sel-denoise').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Entrauschen'); if (ids.length) denoiseDialog(ids); });
+$('#sel-delorig').addEventListener('click', () => { if (S.sel.size) deleteOriginalsDialog([...S.sel]); });
+
+// "Originale löschen": the originals of the selected photos go to the Immich
+// trash - only those with a saved Darkroom version (checked by the server, twice)
+async function deleteOriginalsDialog(ids) {
+  modal([h('h3', {}, 'Originale löschen'), h('p', { class: 'hint' }, h('span', { class: 'spinner' }), ' Prüfe, ob gespeicherte Versionen existieren…')]);
+  let res;
+  try { res = await api('/api/originals/check', { method: 'POST', json: { ids } }); } catch (e) { modal(null); toast('Prüfung fehlgeschlagen: ' + e.message, { error: true }); return; }
+  const bytes = res.ok.reduce((s, i) => s + (i.size || 0), 0);
+  const skipList = res.skipped.length ? h('details', { class: 'hint delorig-skip' },
+    h('summary', {}, `${res.skipped.length} ${res.skipped.length === 1 ? 'Foto wird' : 'Fotos werden'} übersprungen`),
+    h('ul', {}, ...res.skipped.slice(0, 50).map((i) => h('li', {}, `${i.name || S.lib.items.find((a) => a.id === i.sel)?.name || i.sel}: ${i.reason}`)),
+      res.skipped.length > 50 ? h('li', {}, `… und ${res.skipped.length - 50} weitere`) : null)) : null;
+  const cancel = h('button', { onclick: () => modal(null) }, res.ok.length ? 'Abbrechen' : 'Schließen');
+  if (!res.ok.length) {
+    modal([h('h3', {}, 'Keine Originale zum Löschen'),
+      h('p', {}, 'Bei keinem der ausgewählten Fotos gibt es eine gespeicherte Version. Originale werden nur gelöscht, wenn eine Bearbeitung in Immich existiert.'),
+      skipList, h('div', { class: 'actions' }, cancel)]);
+    if (skipList) skipList.open = true;
+    return;
+  }
+  const go = h('button', { class: 'danger' }, `${res.ok.length} ${res.ok.length === 1 ? 'Original' : 'Originale'} in den Papierkorb`);
+  const status = h('div', { class: 'hint' });
+  go.addEventListener('click', async () => {
+    go.disabled = true; cancel.disabled = true;
+    status.innerHTML = '<span class="spinner"></span> Wird erneut geprüft und verschoben…';
+    try {
+      const r = await api('/api/originals/trash', { method: 'POST', json: { ids } });
+      modal(null);
+      setSelecting(false);
+      toast(`${r.trashed.length} ${r.trashed.length === 1 ? 'Original' : 'Originale'} (${fmtMB(r.bytes)}) in den Immich-Papierkorb verschoben.` +
+        (r.skipped.length ? ` ${r.skipped.length} übersprungen.` : ''), { ms: 8000 });
+      loadGrid(true);
+    } catch (e) {
+      status.textContent = 'Fehler: ' + e.message;
+      go.disabled = false; cancel.disabled = false;
+    }
+  });
+  const raws = res.ok.filter((i) => i.raw).length;
+  modal([
+    h('h3', {}, `${res.ok.length} ${res.ok.length === 1 ? 'Original' : 'Originale'} löschen?`),
+    h('p', {}, `${res.ok.length} ${res.ok.length === 1 ? 'Original' : 'Originale'}${raws ? ` (davon ${raws} RAW)` : ''}, zusammen ${fmtMB(bytes)} – jedes hat mindestens eine gespeicherte Version in Immich.`),
+    h('ul', { class: 'hint' },
+      h('li', {}, 'Die gespeicherten Versionen bleiben erhalten.'),
+      h('li', {}, 'Die Darkroom-Einstellungen hängen am Original – danach ist kein Nachbearbeiten mit den alten Reglern mehr möglich.'),
+      h('li', {}, 'Bis der Immich-Papierkorb geleert wird, lassen sich die Originale in Immich wiederherstellen.')),
+    skipList, status,
+    h('div', { class: 'actions' }, cancel, go),
+  ]);
+}
 initManage({
   api, h, $, modal, toast, setFlags, items: () => S.lib.items, saveDraft: () => saveDraftNow(), reload: () => loadGrid(true),
   openEdit: (id) => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${id}`; },
@@ -4215,7 +4266,7 @@ function modal(content) {
   const m = $('#modal'), box = $('#modal-box');
   box.innerHTML = '';
   if (!content) { m.classList.add('hidden'); return; }
-  box.append(...content);
+  box.append(...content.filter((c) => c != null));
   m.classList.remove('hidden');
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') modal(null); });

@@ -2749,6 +2749,102 @@ async def cleanup_trash(body: dict = Body(...)):
     return res
 
 
+# ------------------------------------------------------------------ delete originals (selection)
+async def _original_check(sel_id: str) -> dict:
+    """A selected photo (an original or one of its saved versions) -> its
+    original, and whether that may go: only when at least one saved Darkroom
+    version exists in Immich (not trashed) whose metadata points back at it."""
+    a = await immich.asset(sel_id)
+    meta = await immich.get_metadata(sel_id, META_KEY) or {}
+    oid = sel_id
+    if meta.get("sourceId"):  # a saved version was selected: its original
+        oid = meta["sourceId"]
+        try:
+            a = await immich.asset(oid)
+        except ImmichError:
+            return {"sel": sel_id, "ok": False, "reason": "Original nicht mehr vorhanden"}
+        meta = await immich.get_metadata(oid, META_KEY) or {}
+    out = {"sel": sel_id, "id": oid, "name": a.get("originalFileName"), "video": a.get("type") == "VIDEO",
+           "size": (a.get("exifInfo") or {}).get("fileSizeInByte"), "raw": FR.is_raw(a), "ok": False}
+    if a.get("isTrashed"):
+        return out | {"reason": "Original liegt schon im Papierkorb"}
+    if a.get("libraryId"):
+        return out | {"reason": "Externe Bibliothek – Löschen gibt keinen Speicher frei"}
+    versions = []
+    for v in _versions(meta):
+        try:
+            e = await immich.asset(v["editId"])
+            em = await immich.get_metadata(v["editId"], META_KEY) or {}
+        except ImmichError:
+            continue
+        if not e.get("isTrashed") and em.get("sourceId") == oid:
+            versions.append(v["editId"])
+    if not versions:
+        return out | {"reason": "Keine gespeicherte Version vorhanden"}
+    return out | {"ok": True, "versions": len(versions)}
+
+
+async def _originals_check(ids: list[str]) -> list[dict]:
+    async def one(i):
+        try:
+            return await _original_check(i)
+        except Exception as e:
+            log.warning("original check %s: %s", i, e)
+            return {"sel": i, "ok": False, "reason": "Prüfung fehlgeschlagen"}
+
+    sem = asyncio.Semaphore(8)
+
+    async def lim(i):
+        async with sem:
+            return await one(i)
+
+    res = await asyncio.gather(*(lim(i) for i in ids))
+    seen, out = set(), []
+    for r in res:  # an original and its version selected: once
+        key = r.get("id") or r["sel"]
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def _ids_body(body: dict) -> list[str]:
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(400, "Keine Fotos ausgewählt")
+    ids = list(dict.fromkeys(ids))[:5000]
+    for i in ids:
+        _draft_path(i)  # checks the id
+    return ids
+
+
+@app.post("/api/originals/check")
+async def originals_check(body: dict = Body(...)):
+    """What 'Originale löschen' would do with the selection (nothing is changed)."""
+    items = await _originals_check(_ids_body(body))
+    return {"ok": [i for i in items if i["ok"]], "skipped": [i for i in items if not i["ok"]]}
+
+
+@app.post("/api/originals/trash")
+async def originals_trash(body: dict = Body(...)):
+    """Move originals to the Immich trash - each one checked again right before."""
+    items = await _originals_check(_ids_body(body))
+    ok = [i for i in items if i["ok"]]
+    ids = [i["id"] for i in ok]
+    for k in range(0, len(ids), 200):
+        await immich.trash(ids[k:k + 200])
+    for oid in ids:
+        _draft_path(oid).unlink(missing_ok=True)
+        _mem.pop(oid, None)
+        _edited_cache["ids"].discard(oid)
+    if ids and cleanup.result:
+        gone = set(ids)
+        cleanup.result["items"] = [it for it in cleanup.result["items"] if it["original"]["id"] not in gone]
+    _stacks_changed()
+    log.info("originals to trash: %d, skipped %d", len(ids), len(items) - len(ok))
+    return {"trashed": ids, "bytes": sum(i.get("size") or 0 for i in ok), "skipped": [i for i in items if not i["ok"]]}
+
+
 # ------------------------------------------------------------------ geotagging (Dawarich)
 geotag = Geotagger(lambda: immich, DATA, os.environ.get("DAWARICH_URL", ""), os.environ.get("DAWARICH_API_KEY", ""))
 
