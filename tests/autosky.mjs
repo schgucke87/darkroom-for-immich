@@ -108,6 +108,23 @@ const pDark = await pixels();
 ok(mean(pDark, SKY) < mean(pStd, SKY) - 10 && mean(pDark, GRASS) < mean(pStd, GRASS) - 5, `background darker (sky ${mean(pStd, SKY).toFixed(0)} -> ${mean(pDark, SKY).toFixed(0)})`);
 ok(await page.evaluate(() => window.__darkroom.history.some((x) => x.label === 'Auto: Motiv, Hintergrund (Portrait dunkler Hintergrund)')), 'history step names both masks');
 await page.screenshot({ path: `${out}/autoportrait-dark.png` });
+// saving works with these masks (background: blacks / whites without contrast)
+const tDark = await tile(await page.evaluate(() => window.__darkroom.recipe));
+ok(mean(tDark, SKY) < mean(t0, SKY) - 10, 'server render with the background mask works');
+
+// ---- bokeh: depth from the AI, focus on the subject, amount 25
+await pick('portrait-dark-bokeh');
+await page.waitForFunction(() => window.__darkroom.recipe.lensBlur.amount > 0, null, { timeout: 120000 });
+const lb = await page.evaluate(() => window.__darkroom.recipe.lensBlur);
+// (in alps.jpg the subject AI finds the strip of village / trees in the middle)
+ok(lb.amount === 25 && lb.fx > 0.03 && lb.fx < 0.65 && lb.fy > 0.4 && lb.fy < 0.6, `lens blur focused on the subject ${JSON.stringify(lb)}`);
+ok(await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto).length) === 2, 'masks of the portrait profile too');
+ok(await page.evaluate(() => window.__darkroom.history.some((x) => /^Auto: Motiv, Hintergrund, Unschärfe/.test(x.label))), 'history step names the blur');
+const tB = await tile(await page.evaluate(() => window.__darkroom.recipe));
+ok(diff(tB, tDark, GRASS) > 0.5, `server render: the near meadow blurred (${diff(tB, tDark, GRASS).toFixed(2)})`);
+await page.locator('.auto-btn').click(); // undo
+await page.waitForTimeout(400);
+ok(await page.evaluate(() => window.__darkroom.recipe.lensBlur.amount === 0 && !window.__darkroom.recipe.masks.some((m) => m.auto)), 'undo removes blur and masks');
 await pick('portrait');
 await page.waitForTimeout(1500);
 const pm2 = await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto).map((m) => m.auto));
@@ -116,7 +133,7 @@ ok(pm2.join() === 'subject', `Portrait Studio: only the subject mask (${pm2})`);
 // ---- editor: KI badge on the sky slider
 await page.locator('.auto-more').click();
 await page.locator('#btn-auto-new').click();
-ok((await page.locator('#auto-menu .ap-ai .ap-ki').allTextContents()).join() === 'KI,KI,KI', 'sky, subject and background sliders marked as AI');
+ok((await page.locator('#auto-menu .ap-ai .ap-ki').allTextContents()).join() === 'KI,KI,KI,KI', 'sky, subject, background and blur sliders marked as AI');
 await page.screenshot({ path: `${out}/autosky-edit.png` });
 await page.locator('#auto-menu button', { hasText: 'Abbrechen' }).click();
 

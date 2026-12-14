@@ -53,7 +53,7 @@ def info() -> dict:
         import onnxruntime  # noqa: F401
     except Exception:
         reason = "onnxruntime ist nicht installiert."
-        return {k: {"available": False, "reason": reason} for k in ("erase", "subject", "sky")}
+        return {k: {"available": False, "reason": reason} for k in ("erase", "subject", "sky", "depth")}
 
     def one(p: Path, what: str) -> dict:
         if p.exists():
@@ -65,6 +65,7 @@ def info() -> dict:
         "erase": one(LAMA_MODEL, "Modell zum Entfernen"),
         "subject": one(SUBJECT_MODEL, "Modell für die Motiverkennung"),
         "sky": {"available": True} if d["available"] else {"available": False, "reason": d["reason"]},
+        "depth": {"available": True} if d["available"] else {"available": False, "reason": d["reason"]},
     }
 
 

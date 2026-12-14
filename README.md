@@ -69,12 +69,15 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   (umgekehrte Motivmaske: alles drumherum dunkler und ruhiger). Beide messen am fertigen Bild,
   wie hell Motiv und Hintergrund wirklich sind: Der Hintergrund wird mindestens so weit
   abgedunkelt, dass er klar dunkler als das Motiv ist, das Motiv nur so weit aufgehellt, dass
-  es nicht ausfrisst. Die Masken („Himmel (Auto)“,
+  es nicht ausfrisst. **Hintergrund unscharf** berechnet mit der KI die Tiefe und setzt die
+  Objektivunschärfe: scharf bleibt das Motiv (bei einer Person der Kopf, Fokusbereich so weit,
+  dass Haare und Schultern mitkommen), ohne erkanntes Motiv die Bildmitte. Die Masken („Himmel (Auto)“,
   „Motiv (Auto)“, „Hintergrund (Auto)“) lassen sich danach wie jede andere bearbeiten.
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
-  *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), *Schwarz-Weiß* oder eigene Profile
+  *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
+  (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile
   mit selbst gewähltem Namen. Auch die mitgelieferten Profile lassen sich mit ✎ bearbeiten und
   umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
@@ -82,7 +85,8 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Dynamik (0–200 %, 0 = Regler bleibt unberührt), ob Nacht-/Low-Key-Fotos erkannt werden, und
   unter „Farbe“: Sättigung (−100 = Schwarzweiß … +50), Weißabgleich (0–100 %) und Wärme
   (−40 kühler … +40 wärmer), unter „Details“: Schärfen & Rauschen (0–200 %), unter „KI-Masken“:
-  Himmel zurückholen, Motiv aufhellen und Hintergrund abdunkeln (je 0–200 %; 0 = keine KI).
+  Himmel zurückholen, Motiv aufhellen und Hintergrund abdunkeln (je 0–200 %) und Hintergrund
+  unscharf (0–100, der Wert der Objektivunschärfe); 0 = keine KI.
   Im Profil *Standard* sind die KI-Masken aus, damit „Auto“ ohne KI schnell bleibt.
   Beim Anlegen und Bearbeiten siehst du die Wirkung sofort am offenen Foto; „Abbrechen“ stellt
   die Regler wieder her. Das gewählte Profil gilt auch für „Auto“ im Handy-Menü und für

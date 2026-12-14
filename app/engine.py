@@ -634,14 +634,14 @@ def tone_params_v(contrast, whites, blacks) -> dict:
     lo = np.minimum(lo, -1.0)
     al = np.minimum(3.0, m * (-lo) / YG)
     ar = np.minimum(3.0, m * hi / (1.0 - YG))
-    f = (lambda x: float(x)) if np.ndim(m) == 0 else (lambda x: x.astype(np.float32))
+    # each value on its own: a mask may change whites / blacks but not contrast
+    f = lambda x: float(x) if np.ndim(x) == 0 else np.asarray(x, np.float32)  # noqa: E731
     return {"lo": f(lo), "hi": f(hi), "al": f(al), "ar": f(ar)}
 
 
 def tone_raw(c: np.ndarray, tp: dict) -> np.ndarray:
     u = np.log2(np.maximum(c, 2.0**-20) / GREY)
-    ex = (lambda x: x[..., None]) if np.ndim(tp["lo"]) and np.ndim(c) == np.ndim(tp["lo"]) + 1 else (lambda x: x)
-    lo, hi, al, ar = ex(tp["lo"]), ex(tp["hi"]), ex(tp["al"]), ex(tp["ar"])
+    lo, hi, al, ar = (_per_px(tp[k], c) for k in ("lo", "hi", "al", "ar"))
     s = np.clip((u - lo) / (-lo), 0, 1)
     below = YG * ((3 - al) * s * s + (al - 2) * s * s * s)
     s = np.clip(u / hi, 0, 1)
@@ -653,14 +653,20 @@ def tone_display(c: np.ndarray, r: dict) -> np.ndarray:
     return tone_display_v(c, r["contrast"], r["whites"], r["blacks"])
 
 
+def _per_px(v, c):
+    """a per-pixel value (H, W) next to colour data (H, W, 3) gets a colour axis; scalars stay.
+    Each value on its own: a mask may change blacks but not contrast."""
+    v = np.asarray(v, np.float32)
+    return v[..., None] if v.ndim and np.ndim(c) == v.ndim + 1 else v
+
+
 def tone_display_v(c, contrast, whites, blacks) -> np.ndarray:
-    ex = (lambda x: x[..., None]) if np.ndim(contrast) and np.ndim(c) == np.ndim(contrast) + 1 else (lambda x: x)
     y = np.clip(srgb_encode(c), 0, 1)
-    k = ex(np.asarray(contrast, np.float32) / 100.0)
+    k = _per_px(np.asarray(contrast, np.float32) / 100.0, c)
     S = y * y * (3 - 2 * y)
     y = y + k * 0.8 * (S - y)
-    bk = ex(-np.asarray(blacks, np.float32) / 100.0 * 0.15)
-    wt = ex(1.0 - np.asarray(whites, np.float32) / 100.0 * 0.2)
+    bk = _per_px(-np.asarray(blacks, np.float32) / 100.0 * 0.15, c)
+    wt = _per_px(1.0 - np.asarray(whites, np.float32) / 100.0 * 0.2, c)
     return ((y - bk) / (wt - bk)).astype(np.float32)
 
 

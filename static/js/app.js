@@ -3281,7 +3281,7 @@ function findValue(rec, key, end, ok, steps = 7) {
 }
 const AUTO_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'dehaze', 'vibrance', 'saturation'];
 // everything the automatic may change (white balance, detail and its sky mask included)
-const AUTO_PARTS = [...AUTO_KEYS, 'temp', 'tint', 'sharpen', 'nr', 'masks'];
+const AUTO_PARTS = [...AUTO_KEYS, 'temp', 'tint', 'sharpen', 'nr', 'masks', 'lensBlur'];
 const autoTake = (r) => Object.fromEntries(AUTO_PARTS.map((k) => [k, clone(r[k])]));
 const autoPut = (r, v) => { AUTO_PARTS.forEach((k) => { if (k in v) r[k] = clone(v[k]); }); };
 const autoSnap = (r) => JSON.stringify(AUTO_PARTS.map((k) => r[k]));
@@ -3346,6 +3346,8 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const round = (v, d = 0) => Math.round(v * 10 ** d) / 10 ** d;
   // the auto sky mask of an earlier run is measured anew (or goes, if the profile has none)
   rec.masks = (rec.masks || []).filter((m) => !m.auto);
+  // the lens blur of an earlier run goes back to what it was before the automatic (set anew below if wanted)
+  if (before.lensBlur) rec.lensBlur = clone(before.lensBlur);
 
   // 0. white balance: towards neutral mid tones; strong casts (sunset, candle light)
   //    are only softened, they are usually the mood of the photo
@@ -3437,7 +3439,7 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
-  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject'))) autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
+  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject')) || (p.bokeh && aiAvailable('depth'))) autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
   return 'applied';
 }
 const aiAvailable = (k) => S.aiInfo?.[k]?.available !== false && !!S.aiInfo;
@@ -3447,6 +3449,62 @@ async function aiReady(kind) {
   if (S.ai[kind] !== 'ok' && S.ai[kind] !== 'loading') loadAi(kind, { quiet: true });
   for (let i = 0; i < 1200 && S.id === id && S.ai[kind] === 'loading'; i++) await new Promise((r) => setTimeout(r, 100));
   return S.id === id && S.ai[kind] === 'ok';
+}
+/**
+ * Lens blur for the automatic: the focus lies on the subject's upper part (for a
+ * person: the face) and its depth; the focus range covers the subject's depth so
+ * hair and shoulders stay sharp. Without a subject: the middle of the picture.
+ */
+function autoFocus(amount, subj) {
+  const d = S.depth;
+  let fx = 0.5, fy = 0.45, focus = depthAt(0.5, 0.45, 0.06), spread = 10;
+  if (subj) {
+    // the largest connected part of the subject mask (on a coarse grid): the person, not a speck
+    const mw = R.ai.w, mh = R.ai.h, G = 4, gw = Math.ceil(mw / G), gh = Math.ceil(mh / G);
+    const on = new Uint8Array(gw * gh);
+    for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) if (subj[y * mw + x] > 128) on[((y / G) | 0) * gw + ((x / G) | 0)] = 1;
+    const lab = new Int32Array(gw * gh);
+    let best = 0, bestN = 0, cur = 0;
+    const stack = [];
+    for (let i = 0; i < on.length; i++) {
+      if (!on[i] || lab[i]) continue;
+      cur++; let n = 0;
+      lab[i] = cur; stack.push(i);
+      while (stack.length) {
+        const j = stack.pop(); n++;
+        const x = j % gw, y = (j / gw) | 0;
+        for (const k of [x > 0 ? j - 1 : -1, x < gw - 1 ? j + 1 : -1, y > 0 ? j - gw : -1, y < gh - 1 ? j + gw : -1]) {
+          if (k >= 0 && on[k] && !lab[k]) { lab[k] = cur; stack.push(k); }
+        }
+      }
+      if (n > bestN) { bestN = n; best = cur; }
+    }
+    let top = gh, bot = -1;
+    for (let i = 0; i < lab.length; i++) if (lab[i] === best) { const y = (i / gw) | 0; if (y < top) top = y; if (y > bot) bot = y; }
+    if (bestN > 0) {
+      const band = top + (bot - top) * 0.4; // the upper 40 %: for a person the head
+      let sx = 0, sy = 0, n = 0;
+      const ds = [];
+      for (let i = 0; i < lab.length; i++) {
+        if (lab[i] !== best) continue;
+        const x = i % gw, y = (i / gw) | 0;
+        if (y > band) continue;
+        sx += x; sy += y; n++;
+        const u = (x + 0.5) / gw, v = (y + 0.5) / gh;
+        ds.push(d.data[Math.min(d.h - 1, Math.floor(v * d.h)) * d.w + Math.min(d.w - 1, Math.floor(u * d.w))]);
+      }
+      if (n) {
+        fx = (sx / n + 0.5) / gw; fy = (sy / n + 0.5) / gh;
+        ds.sort((a, b) => a - b);
+        focus = Math.round((ds[ds.length >> 1] / 255) * 1000) / 10;
+        spread = ((ds[Math.floor(ds.length * 0.9)] - ds[Math.floor(ds.length * 0.1)]) / 255) * 100;
+      }
+    }
+  }
+  return {
+    amount: Math.round(clamp(amount, 0, 100)), focus, range: Math.round(clamp(spread * 1.2 + 8, 12, 40)), boost: 0,
+    fx: Math.round(fx * 1e4) / 1e4, fy: Math.round(fy * 1e4) / 1e4,
+  };
 }
 /** weighted statistics of the source photo inside / outside an AI mask */
 function aiMaskStats(mask) {
@@ -3516,7 +3574,9 @@ async function autoAi(p, run, opts) {
       add.push(m);
     }
   }
-  if ((p.subject || p.background) && aiAvailable('subject') && (await aiReady('subject')) && S.autoRun === run && R.ai.subject) {
+  // the subject also gives the focus point for the lens blur
+  const wantSubject = (p.subject || p.background || p.bokeh) && aiAvailable('subject');
+  if (wantSubject && (await aiReady('subject')) && S.autoRun === run && R.ai.subject && (p.subject || p.background)) {
     const st = aiMaskStats(R.ai.subject);
     if (st.cover >= 0.008 && st.cover <= 0.95) {
       // measured on what you see now (after the global automatic); else from the source
@@ -3558,13 +3618,20 @@ async function autoAi(p, run, opts) {
       }
     }
   }
-  if (!add.length || S.autoRun !== run || !S.recipe) return; // nothing found / another run, undo or photo since
+  // lens blur: depth from the AI, focus on the subject (its upper part: the face), else the middle
+  let lb = null;
+  if (p.bokeh && aiAvailable('depth') && S.autoRun === run) {
+    const id = S.id;
+    if (S.depthId !== id) await loadDepth(true);
+    if (S.autoRun === run && S.depthId === id && S.depth) lb = autoFocus(p.bokeh, wantSubject && S.ai.subject === 'ok' ? R.ai.subject : null);
+  }
+  if ((!add.length && !lb) || S.autoRun !== run || !S.recipe) return; // nothing found / another run, undo or photo since
   const masks = (S.recipe.masks || []).filter((q) => !q.auto);
   const room = MAX_MASKS - masks.length;
-  if (room <= 0) return;
-  S.recipe.masks = [...masks, ...add.slice(0, room)];
+  S.recipe.masks = [...masks, ...add.slice(0, Math.max(0, room))];
+  if (lb) S.recipe.lensBlur = lb;
   refreshControls(); draw(); local.renderMasks();
-  const what = add.map((m) => ({ sky: 'Himmel', subject: 'Motiv', background: 'Hintergrund' })[m.auto]).join(', ');
+  const what = [...add.map((m) => ({ sky: 'Himmel', subject: 'Motiv', background: 'Hintergrund' })[m.auto]), ...(lb ? ['Unschärfe'] : [])].join(', ');
   if (!opts.silent) commit(`Auto: ${what} (${p.name || 'Standard'})`);
   if (S.autoUndo && S.autoUndo.id === S.id) S.autoUndo.after = autoSnap(S.recipe);
   updateAutoButtons();
@@ -3587,7 +3654,7 @@ function updateAutoButtons() {
  * (100 % = standard, 0 = leave the slider alone), scene = detect night / low-key shots.
  */
 const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
-  saturation: 0, wb: 60, warmth: 0, detail: 100, sky: 0, subject: 0, background: 0 };
+  saturation: 0, wb: 60, warmth: 0, detail: 100, sky: 0, subject: 0, background: 0, bokeh: 0 };
 const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
 const AUTO_PARAMS = [
   { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
@@ -3602,9 +3669,10 @@ const AUTO_PARAMS = [
   { k: 'wb', label: 'Weißabgleich', min: 0, max: 100, step: 5, pct: true, title: 'Farbstich ausgleichen (100 % = ganz neutral). Starke Stimmungen wie Sonnenuntergang werden nur abgeschwächt' },
   { k: 'warmth', label: 'Wärme', min: -40, max: 40, step: 1, fmt: signed, title: 'Danach wärmer (+) oder kühler (−) als neutral' },
   { k: 'detail', label: 'Schärfen & Rauschen', min: 0, max: 200, step: 5, pct: true, group: 'Details', title: 'Schärfen und Rauschreduzierung nach ISO-Wert der Aufnahme (sichtbar in der 1:1-Ansicht und im Export)' },
-  { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', group: 'KI-Masken', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
+  { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', group: 'KI', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
   { k: 'subject', label: 'Motiv aufhellen', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: etwas heller (bei Gegenlicht mehr), Haut weicher' },
   { k: 'background', label: 'Hintergrund abdunkeln', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: alles drumherum dunkler und ruhiger' },
+  { k: 'bokeh', label: 'Hintergrund unscharf', min: 0, max: 100, step: 1, fmt: (v) => (v ? String(v) : 'aus'), ai: 'depth', title: 'KI berechnet die Tiefe, scharf bleibt das Motiv (Gesicht), der Hintergrund wird unscharf (Wert = Unschärfe der Objektivunschärfe)' },
 ];
 const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
@@ -3617,7 +3685,9 @@ const BUILTIN_AUTO = [
   { id: 'cool', name: 'Kühl', builtin: true, wb: 70, warmth: -18, contrast: 4 },
   { id: 'pop', name: 'Pop', builtin: true, saturation: 22, vibrance: 150, contrast: 12, dehaze: 130, blacks: 120, detail: 120 },
   { id: 'portrait', name: 'Portrait Studio', builtin: true, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, subject: 100 },
+  { id: 'portrait-bokeh', name: 'Portrait Studio Bokeh', builtin: true, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, subject: 100, bokeh: 25 },
   { id: 'portrait-dark', name: 'Portrait dunkler Hintergrund', builtin: true, contrast: 8, blacks: 120, vibrance: 80, wb: 70, warmth: 4, detail: 60, subject: 60, background: 120 },
+  { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, contrast: 8, blacks: 120, vibrance: 80, wb: 70, warmth: 4, detail: 60, subject: 60, background: 120, bokeh: 25 },
   { id: 'bw', name: 'Schwarz-Weiß', builtin: true, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
 S.autoPresets = { active: null, presets: [] };
@@ -3648,6 +3718,7 @@ function autoSummary(p) {
   if (p.saturation === -100) parts.push('Schwarzweiß');
   else if (p.saturation) parts.push(`Sättigung ${signed(p.saturation)}`);
   if (p.warmth) parts.push(p.warmth > 0 ? `wärmer ${signed(p.warmth)}` : `kühler ${p.warmth}`);
+  if (p.bokeh) parts.push(`Hintergrund unscharf ${p.bokeh} (KI)`);
   for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== AUTO_DEF[d.k]) parts.push(p[d.k] ? `${d.label} ${p[d.k]} %${d.ai ? ' (KI)' : ''}` : `${d.label} aus`);
   if (!p.scene) parts.push('ohne Szenenerkennung');
   return parts.join(' · ') || 'Ausgewogene Automatik';
