@@ -1,0 +1,131 @@
+// "Originale zuordnen": camera originals in the import folder are matched to the
+// photos in Immich (sure: name + time; unsure: name only, or time + camera) and
+// uploaded into their stack - the Immich photo stays on top, albums/favourite/
+// tags/visibility move along. Needs a fresh mock and an empty IMPORT_DIR (the
+// app's; read from /api/import) and exiftool.
+// Usage: node tests/importorig.mjs <outdir>
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const mock = process.env.MOCK || 'http://localhost:2283';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const H = { 'x-api-key': 'test-key', 'content-type': 'application/json' };
+const state = async () => (await fetch(mock + '/mock/state', { headers: H })).json();
+const errs = [];
+const page = await (await browser.newContext({ viewport: { width: 1400, height: 1000 } })).newPage();
+page.on('pageerror', (e) => errs.push(e.message));
+const api = (path, json) => page.evaluate(async ([path, json]) => {
+  const r = await fetch(path, json === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}, [path, json]);
+const exif = (...args) => execFileSync('exiftool', ['-q', '-q', '-overwrite_original', ...args]);
+
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell img');
+const info = (await api('/api/import')).body;
+ok(info.available, 'import folder available: ' + info.dir);
+const dir = info.dir;
+
+// ---------------------------------------------------------------- set up Immich + backup folder
+const st0 = await state();
+const by = (n) => Object.values(st0.assets).find((a) => a.originalFileName === n);
+const cr2 = by('IMG_0001.CR2'), jpg = by('PHONE_0003.jpg');
+const raw = Buffer.from(await (await fetch(`${mock}/api/assets/${cr2.id}/original`, { headers: H })).arrayBuffer());
+const jpgBytes = Buffer.from(await (await fetch(`${mock}/api/assets/${jpg.id}/original`, { headers: H })).arrayBuffer());
+const tmp = join(out, 'imp-tmp'); mkdirSync(tmp, { recursive: true });
+const upload = async (name, file, created) => {
+  const fd = new FormData();
+  fd.append('assetData', new Blob([await import('node:fs').then((f) => f.readFileSync(file))]), name);
+  fd.append('fileCreatedAt', created); fd.append('fileModifiedAt', created); fd.append('filename', name);
+  return (await (await fetch(`${mock}/api/assets`, { method: 'POST', headers: { 'x-api-key': 'test-key' }, body: fd })).json()).id;
+};
+// an iCloud-like JPEG in Immich (Canon camera in its EXIF)
+const target = async (name, created) => {
+  const f = join(tmp, name); writeFileSync(f, jpgBytes);
+  exif('-Make=Canon', '-Model=Canon EOS 5D', `-Comment=${name}`, f);
+  return upload(name, f, created);
+};
+// a camera original in the backup folder
+const original = (rel, time) => {
+  const f = join(dir, rel); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, raw);
+  exif(`-DateTimeOriginal=${time}`, '-Model=Canon EOS 5D', f);
+};
+const tA = await target('IMG_5000.jpg', '2024-03-01T12:00:01.000Z');
+const tB = await target('IMG_5001.jpg', '2024-03-02T10:00:00.000Z');
+const tC = await target('Bearbeitet.jpg', '2024-03-03T15:30:00.000Z');
+original('2024/IMG_5000.CR2', '2024:03:01 12:00:00'); // sure
+original('2024/IMG_5001.CR2', '2024:03:02 09:00:00'); // unsure: clock corrected later (+1 h)
+original('2024/IMG_5002.CR2', '2024:03:03 15:30:00'); // unsure: time + camera, other name
+original('2024/IMG_5003.CR2', '2024:03:04 08:00:00'); // no partner
+copyFileSync(join(tmp, 'IMG_5000.jpg'), join(dir, 'notes.txt')); // ignored
+writeFileSync(join(dir, 'IMG_0001.CR2'), raw); // already in Immich
+// target A: favourite, in an album, tagged, stacked with another photo (A on top)
+await fetch(`${mock}/api/assets/${tA}`, { method: 'PUT', headers: H, body: JSON.stringify({ isFavorite: true }) });
+const alb = (await (await fetch(`${mock}/api/albums`, { headers: H })).json())[0];
+await fetch(`${mock}/api/albums/${alb.id}/assets`, { method: 'PUT', headers: H, body: JSON.stringify({ ids: [tA] }) });
+const tag = (await (await fetch(`${mock}/api/tags`, { method: 'PUT', headers: H, body: JSON.stringify({ tags: ['Reise'] }) })).json())[0];
+await fetch(`${mock}/api/tags/assets`, { method: 'PUT', headers: H, body: JSON.stringify({ tagIds: [tag.id], assetIds: [tA] }) });
+await fetch(`${mock}/api/stacks`, { method: 'POST', headers: H, body: JSON.stringify({ assetIds: [tA, jpg.id] }) });
+// target B is archived
+await fetch(`${mock}/api/assets/${tB}`, { method: 'PUT', headers: H, body: JSON.stringify({ visibility: 'archive' }) });
+
+// ---------------------------------------------------------------- scan
+await page.goto(base + '/#/tools/import');
+await page.waitForSelector('.tool h2');
+await page.click('.tool-bar button:has-text("durchsuchen")');
+await page.waitForFunction(() => /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || ''), null, { timeout: 30000 });
+const scan = (await api('/api/import')).body.scan;
+const it = Object.fromEntries(scan.items.map((i) => [i.name, i]));
+ok(scan.files === 5, 'files found (no .txt): ' + scan.files);
+ok(it['IMG_5000.CR2']?.status === 'sure' && it['IMG_5000.CR2'].target.id === tA, 'A sure: ' + JSON.stringify(it['IMG_5000.CR2']?.reason));
+ok(it['IMG_5001.CR2']?.status === 'unsure' && it['IMG_5001.CR2'].target.id === tB && /Zeit weicht um 1 h ab/.test(it['IMG_5001.CR2'].reason), 'B unsure (name, time off): ' + it['IMG_5001.CR2']?.reason);
+ok(it['IMG_5002.CR2']?.status === 'unsure' && it['IMG_5002.CR2'].target.id === tC && /Name anders/.test(it['IMG_5002.CR2'].reason), 'C unsure (time + camera): ' + it['IMG_5002.CR2']?.reason);
+ok(it['IMG_5003.CR2']?.status === 'none', 'D no partner');
+ok(it['IMG_0001.CR2']?.status === 'present', 'E already in Immich');
+const tabs = await page.textContent('.imp-tabs');
+ok(/Sicher \(1\).*Unsicher \(2\).*Ohne Partner \(1\).*Schon in Immich \(1\)/.test(tabs), 'tabs: ' + tabs);
+ok(/1 zuordnen/.test(await page.textContent('.tool-bar button.primary')), 'sure one preselected');
+const th = await page.evaluate(async (f) => { const r = await fetch('/api/import/thumb?f=' + encodeURIComponent(f)); return [r.status, r.headers.get('content-type'), (await r.arrayBuffer()).byteLength]; }, '2024/IMG_5000.CR2');
+ok(th[0] === 200 && th[1] === 'image/jpeg' && th[2] > 1000, 'thumbnail of the original ' + th);
+const bad = await page.evaluate(async () => (await fetch('/api/import/thumb?f=' + encodeURIComponent('../../../../etc/passwd'))).status);
+ok(bad === 404, 'nothing outside the folder: ' + bad);
+ok((await api('/api/import/apply', { items: [{ file: '2024/IMG_5003.CR2', target: tA }] })).status === 400, 'unknown pairing refused');
+await page.screenshot({ path: `${out}/import_sure.png` });
+// unsure tab: pick B
+await page.click('.imp-tabs button[data-tab=unsure]');
+await page.waitForSelector('.imp-row.unsure');
+await page.screenshot({ path: `${out}/import_unsure.png` });
+await page.click('.imp-row[data-file="2024/IMG_5001.CR2"]');
+ok(/2 zuordnen/.test(await page.textContent('.tool-bar button.primary')), 'two selected');
+
+// ---------------------------------------------------------------- apply
+await page.click('.tool-bar button.primary');
+await page.waitForSelector('.modal button.primary, #modal-box button.primary');
+ok(/davon 1 unsicher/.test(await page.textContent('#modal-box')), 'dialog names the unsure one');
+await page.click('#modal-box button.primary');
+await page.waitForFunction(() => /2 Originale hochgeladen/.test(document.querySelector('#toast, .toast')?.textContent || document.body.textContent), null, { timeout: 30000 });
+const st = await state();
+const nA = Object.values(st.assets).find((a) => a.originalFileName === 'IMG_5000.CR2');
+const nB = Object.values(st.assets).find((a) => a.originalFileName === 'IMG_5001.CR2');
+ok(nA && nB && !Object.values(st.assets).some((a) => a.originalFileName === 'IMG_5002.CR2'), 'A and B uploaded, C not');
+const stackOf = (id) => Object.values(st.stacks).find((s) => s.assets.includes(id));
+const sA = stackOf(nA.id), sB = stackOf(nB.id);
+ok(sA && sA.primaryAssetId === tA && sA.assets.includes(jpg.id) && sA.assets.length === 3, 'A: in the existing stack, Immich photo on top ' + JSON.stringify(sA));
+ok(sB && sB.primaryAssetId === tB && sB.assets.length === 2, 'B: new stack, Immich photo on top');
+ok(nA.isFavorite && nA.albums.includes(alb.albumName) && nA.tags.some((t) => t.value === 'Reise'), 'A: favourite, album, tag moved');
+ok(nB.visibility === 'archive', 'B: archived like its photo');
+ok(st.meta[`${nA.id}:darkroom`]?.importedFor === tA, 'noted in the metadata');
+// rescan: A and B are now in Immich
+await page.click('.tool-bar button:has-text("Neu scannen")');
+await page.waitForFunction(() => /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || '') && !document.querySelector('.tool-bar button:disabled:not(.primary)'), null, { timeout: 30000 });
+await page.waitForTimeout(500);
+const scan2 = (await api('/api/import')).body.scan;
+const it2 = Object.fromEntries(scan2.items.map((i) => [i.name, i.status]));
+ok(it2['IMG_5000.CR2'] === 'present' && it2['IMG_5001.CR2'] === 'present' && it2['IMG_5002.CR2'] === 'unsure', 'rescan: ' + JSON.stringify(it2));
+ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
+await browser.close();

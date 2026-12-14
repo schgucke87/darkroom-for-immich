@@ -1,0 +1,329 @@
+"""'Originale zuordnen': camera originals kept outside Immich (a backup folder,
+mounted read-only at IMPORT_DIR) are matched to the photos already in Immich
+(e.g. iCloud exports) and uploaded into their stack.
+
+Matching uses the capture time (wall clock: EXIF DateTimeOriginal of the file,
+Immich's localDateTime) and the file name stem:
+- sure:   same stem and the same time (±2 s); the camera, if both know it, agrees
+- unsure: same stem, other time (the clock was corrected later), or the same
+          time and camera with another name
+- none:   no partner
+- present: the file is in Immich already (same name and size)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import mimetypes
+import os
+import re
+import subprocess
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import engine as E
+
+log = logging.getLogger("darkroom.import")
+
+EXTS = E.RAW_EXTENSIONS | {"jpg", "jpeg", "heic", "heif", "tif", "tiff", "png"}
+TOL = 2.0  # seconds
+CHUNK = 200  # files per exiftool call
+
+
+def stem_key(name: str) -> str:
+    """IMG_8853.CR3, IMG_E8853.JPG (Apple: edited), IMG_8853 (1).jpg -> img_8853"""
+    s = name.rsplit(".", 1)[0].lower().strip()
+    s = re.sub(r"\s*\(\d+\)$", "", s)
+    s = re.sub(r"^img_e(\d)", r"img_\1", s)
+    return s
+
+
+def parse_time(s) -> datetime | None:
+    """EXIF '2024:06:01 10:00:00' or ISO '2024-06-01T10:00:00.000Z' -> naive wall clock"""
+    if not s or not isinstance(s, str):
+        return None
+    m = re.match(r"(\d{4})[:-](\d\d)[:-](\d\d)[T ](\d\d):(\d\d):(\d\d)", s)
+    if not m or m.group(1) == "0000":
+        return None
+    try:
+        return datetime(*map(int, m.groups()))
+    except ValueError:
+        return None
+
+
+def _norm_cam(make, model) -> str:
+    m = f"{model or ''}".lower().replace("canon ", "").replace("nikon ", "").strip()
+    return re.sub(r"\s+", " ", m)
+
+
+def cam_label(make, model) -> str | None:
+    make, model = (make or "").strip(), (model or "").strip()
+    if model.lower().startswith(make.lower()):
+        return model or None
+    return " ".join(v for v in (make, model) if v) or None
+
+
+def fmt_delta(sec: float) -> str:
+    sec = abs(sec)
+    if sec < 120:
+        return f"{sec:.0f} s"
+    if sec < 3600:
+        return f"{sec / 60:.0f} min"
+    if sec < 172800:
+        h = sec / 3600
+        return f"{h:.0f} h" if abs(h - round(h)) < 0.02 else f"{h:.1f} h".replace(".", ",")
+    return f"{sec / 86400:.0f} Tage"
+
+
+class Importer:
+    def __init__(self, immich_getter, data_dir: Path, import_dir: Path):
+        self._immich = immich_getter
+        self.dir = import_dir
+        self.cache_path = data_dir / "import-exif.json"
+        self.path = data_dir / "import.json"
+        self.thumbs = data_dir / "importthumbs"
+        self.thumbs.mkdir(parents=True, exist_ok=True)
+        self.exif: dict[str, dict] = {}
+        try:
+            self.exif = json.loads(self.cache_path.read_text())
+        except Exception:
+            pass
+        self.state: dict = {"running": False, "phase": None, "done": 0, "total": 0, "items": [], "scannedAt": None}
+        try:
+            self.state |= json.loads(self.path.read_text()) | {"running": False}
+        except Exception:
+            pass
+        self.apply_state: dict = {"running": False, "done": 0, "total": 0, "ok": [], "failed": []}
+
+    @property
+    def immich(self):
+        return self._immich()
+
+    def available(self) -> bool:
+        return self.dir.is_dir() and os.access(self.dir, os.R_OK)
+
+    def resolve(self, rel: str) -> Path:
+        """a path inside the import folder (nothing outside it is read)"""
+        p = (self.dir / rel).resolve()
+        if not p.is_relative_to(self.dir.resolve()) or not p.is_file():
+            raise ValueError("Datei nicht im Import-Ordner")
+        return p
+
+    # ------------------------------------------------------------- scan
+    def _files(self) -> list[tuple[str, int, float]]:
+        out = []
+        for root, dirs, files in os.walk(self.dir, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "@")))
+            for f in sorted(files):
+                if f.startswith(".") or f.rsplit(".", 1)[-1].lower() not in EXTS:
+                    continue
+                p = Path(root) / f
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                out.append((str(p.relative_to(self.dir)), st.st_size, st.st_mtime))
+        return out
+
+    def _read_exif(self, rels: list[str]) -> dict[str, dict]:
+        with tempfile.NamedTemporaryFile("w", suffix=".args", delete=False) as f:
+            for r in rels:
+                f.write(str(self.dir / r) + "\n")
+            args = f.name
+        try:
+            r = subprocess.run(["exiftool", "-j", "-n", "-fast2", "-q", "-q", "-DateTimeOriginal", "-CreateDate", "-Make", "-Model",
+                                "-@", args], capture_output=True, timeout=600)
+            rows = json.loads(r.stdout or b"[]")
+        except Exception as e:
+            log.warning("exiftool: %s", e)
+            rows = []
+        finally:
+            os.unlink(args)
+        out = {}
+        base = str(self.dir).rstrip("/") + "/"
+        for row in rows:
+            src = row.get("SourceFile", "")
+            rel = src[len(base):] if src.startswith(base) else src
+            out[rel] = {"t": row.get("DateTimeOriginal") or row.get("CreateDate"), "make": row.get("Make"), "model": row.get("Model")}
+        return out
+
+    async def _index(self) -> list[dict]:
+        out, page = [], 1
+        while True:
+            res = await self.immich.search_metadata({"type": "IMAGE", "withExif": True, "page": page, "size": 1000})
+            items = res["assets"]["items"]
+            out.extend(a for a in items if not a.get("isTrashed"))
+            if not res["assets"].get("nextPage") or not items:
+                return out
+            page += 1
+
+    def start(self, run_in_thread, is_edit, fake_of) -> dict:
+        if not self.state["running"]:
+            self.state |= {"running": True, "phase": "Dateien suchen", "done": 0, "total": 0, "error": None}
+            asyncio.create_task(self._scan(run_in_thread, is_edit, fake_of))
+        return self.state
+
+    async def _scan(self, run_in_thread, is_edit, fake_of):
+        st = self.state
+        t0 = time.time()
+        try:
+            if not self.available():
+                raise RuntimeError(f"Import-Ordner {self.dir} nicht gefunden")
+            files = await run_in_thread(self._files)
+            st |= {"phase": "Aufnahmedaten lesen", "total": len(files)}
+            todo = [r for r, size, mt in files if (c := self.exif.get(r)) is None or c.get("size") != size or c.get("mtime") != mt]
+            st["done"] = len(files) - len(todo)
+            meta = {r: (size, mt) for r, size, mt in files}
+            for i in range(0, len(todo), CHUNK):
+                part = todo[i:i + CHUNK]
+                got = await run_in_thread(self._read_exif, part)
+                for r in part:
+                    self.exif[r] = (got.get(r) or {}) | {"size": meta[r][0], "mtime": meta[r][1]}
+                st["done"] += len(part)
+            keep = set(meta)
+            self.exif = {k: v for k, v in self.exif.items() if k in keep}
+            self.cache_path.write_text(json.dumps(self.exif))
+            st |= {"phase": "Immich-Fotos lesen", "done": 0, "total": 0}
+            assets = [a for a in await self._index() if not is_edit(a)]
+            st["phase"] = "Zuordnen"
+            items = self.match([(r, self.exif[r]) for r, _, _ in files], assets, fake_of)
+            counts = {}
+            for it in items:
+                counts[it["status"]] = counts.get(it["status"], 0) + 1
+            st |= {"items": items, "counts": counts, "scannedAt": time.time(), "seconds": round(time.time() - t0, 1), "files": len(files)}
+            log.info("import scan: %d files, %s (%.1fs)", len(files), counts, time.time() - t0)
+        except Exception as e:
+            log.exception("import scan")
+            st["error"] = str(e)[:300]
+        finally:
+            st |= {"running": False, "phase": None}
+            self.save()
+
+    @staticmethod
+    def asset_info(a: dict, fake_of=None) -> dict:
+        x = a.get("exifInfo") or {}
+        return {"id": a["id"], "name": a.get("originalFileName"), "time": a.get("localDateTime") or x.get("dateTimeOriginal"),
+                "camera": cam_label(x.get("make"), x.get("model")),
+                "fake": fake_of(a) if fake_of else None}
+
+    def match(self, files: list[tuple[str, dict]], assets: list[dict], fake_of=None) -> list[dict]:
+        by_stem: dict[str, list] = {}
+        by_sec: dict[int, list] = {}
+        by_name_size = set()
+        for a in assets:
+            name = a.get("originalFileName") or ""
+            x = a.get("exifInfo") or {}
+            t = parse_time(a.get("localDateTime") or x.get("dateTimeOriginal"))
+            rec = (a, t, _norm_cam(x.get("make"), x.get("model")))
+            by_stem.setdefault(stem_key(name), []).append(rec)
+            if t:
+                by_sec.setdefault(int(t.timestamp()), []).append(rec)
+            by_name_size.add((name.lower(), x.get("fileSizeInByte")))
+        out = []
+        for rel, ex in files:
+            name = rel.rsplit("/", 1)[-1]
+            t = parse_time(ex.get("t"))
+            cam = _norm_cam(ex.get("make"), ex.get("model"))
+            item = {"file": rel, "name": name, "size": ex.get("size"), "time": t.isoformat() if t else None,
+                    "camera": cam_label(ex.get("make"), ex.get("model")),
+                    "status": "none", "reason": "Kein passendes Foto in Immich", "target": None}
+            out.append(item)
+            if (name.lower(), ex.get("size")) in by_name_size:
+                item |= {"status": "present", "reason": "Datei ist schon in Immich"}
+                continue
+            # candidates with the same name stem (not the file itself in another format of it)
+            cands = [c for c in by_stem.get(stem_key(name), []) if (c[0].get("originalFileName") or "").lower() != name.lower() or fake_of and fake_of(c[0])]
+            cam_ok = lambda c: not cam or not c[2] or c[2] == cam  # noqa: E731
+
+            def dt(c):
+                return abs((c[1] - t).total_seconds()) if (t and c[1]) else None
+
+            sure = [c for c in cands if dt(c) is not None and dt(c) <= TOL and cam_ok(c)]
+            if len(sure) == 1:
+                item |= {"status": "sure", "reason": "Name und Aufnahmezeit passen", "target": self.asset_info(sure[0][0], fake_of)}
+                continue
+            if len(sure) > 1:
+                best = min(sure, key=lambda c: (0 if fake_of and fake_of(c[0]) else 1, dt(c)))
+                item |= {"status": "unsure", "reason": f"{len(sure)} Fotos mit gleichem Namen und gleicher Zeit",
+                         "target": self.asset_info(best[0], fake_of)}
+                continue
+            named = [c for c in cands if cam_ok(c)] or cands
+            if named:
+                best = min(named, key=lambda c: dt(c) if dt(c) is not None else 1e12)
+                d = dt(best)
+                why = f"Name passt, Zeit weicht um {fmt_delta(d)} ab" if d is not None else "Name passt, Aufnahmezeit unbekannt"
+                if len(named) > 1:
+                    why += f" ({len(named)} Fotos mit diesem Namen)"
+                item |= {"status": "unsure", "reason": why, "target": self.asset_info(best[0], fake_of)}
+                continue
+            if t and cam:
+                s = int(t.timestamp())
+                timed = [c for k in range(s - int(TOL), s + int(TOL) + 1) for c in by_sec.get(k, []) if c[2] == cam]
+                if len(timed) == 1:
+                    item |= {"status": "unsure", "reason": "Aufnahmezeit und Kamera passen, Name anders",
+                             "target": self.asset_info(timed[0][0], fake_of)}
+                elif len(timed) > 1:
+                    item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig"}
+        order = {"sure": 0, "unsure": 1, "none": 2, "present": 3}
+        out.sort(key=lambda i: (order[i["status"]], i["time"] or "", i["file"]))
+        return out
+
+    def drop(self, files):
+        files = set(files)
+        for it in self.state["items"]:
+            if it["file"] in files:
+                it |= {"status": "present", "reason": "Zugeordnet und hochgeladen"}
+        counts = {}
+        for it in self.state["items"]:
+            counts[it["status"]] = counts.get(it["status"], 0) + 1
+        self.state["counts"] = counts
+        self.save()
+
+    def save(self):
+        keep = {k: self.state.get(k) for k in ("items", "counts", "scannedAt", "seconds", "files")}
+        self.path.write_text(json.dumps(keep))
+
+    # ------------------------------------------------------------- thumbnails
+    def thumb(self, rel: str) -> bytes | None:
+        """a small JPEG of a file in the import folder (its embedded preview)"""
+        p = self.resolve(rel)
+        import hashlib
+        st = p.stat()
+        key = hashlib.sha1(f"{rel}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:20]
+        cp = self.thumbs / f"{key}.jpg"
+        if cp.exists():
+            return cp.read_bytes()
+        data = None
+        for tag in ("PreviewImage", "JpgFromRaw", "ThumbnailImage"):
+            r = subprocess.run(["exiftool", "-b", f"-{tag}", "--", str(p)], capture_output=True, timeout=60)
+            if r.returncode == 0 and r.stdout[:3] == b"\xff\xd8\xff":
+                data = r.stdout
+                break
+        from PIL import Image, ImageOps
+        import io
+        try:
+            src = io.BytesIO(data) if data else p
+            im = Image.open(src)
+            if data:  # embedded previews follow the main image's orientation tag
+                o = subprocess.run(["exiftool", "-n", "-s3", "-Orientation", "--", str(p)], capture_output=True, timeout=30).stdout.strip()
+                rot = {b"3": 180, b"6": 270, b"8": 90}.get(o)
+                im = im.rotate(rot, expand=True) if rot else im
+            else:
+                im = ImageOps.exif_transpose(im)
+            im.thumbnail((400, 400))
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=80)
+        except Exception as e:
+            log.info("import thumb %s: %s", rel, e)
+            return None
+        cp.write_bytes(buf.getvalue())
+        return buf.getvalue()
+
+
+def mime_of(name: str) -> str:
+    ext = name.rsplit(".", 1)[-1].lower()
+    return {"cr2": "image/x-canon-cr2", "cr3": "image/x-canon-cr3", "nef": "image/x-nikon-nef", "arw": "image/x-sony-arw",
+            "dng": "image/x-adobe-dng", "heic": "image/heic"}.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"

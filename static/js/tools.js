@@ -435,7 +435,178 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, geoTool, fakeTool];
+  // ------------------------------------------------------------------ tool: camera originals from a backup folder into their stacks
+  const IMPORT_TABS = [['sure', 'Sicher'], ['unsure', 'Unsicher'], ['none', 'Ohne Partner'], ['present', 'Schon in Immich']];
+  const fmtTime = (s) => (s ? new Date(s.replace(/Z$/, '')).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Zeit unbekannt');
+  const importTool = {
+    id: 'import',
+    title: 'Originale zuordnen',
+    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200 },
+
+    async load(refresh) {
+      const st = this.state;
+      const first = !st.data;
+      try {
+        st.data = await api(refresh ? '/api/import/scan' : '/api/import', refresh ? { method: 'POST' } : undefined);
+        if (first || refresh) this.preselect();
+      } catch (e) {
+        toast('Originale zuordnen: ' + e.message, { error: true, ms: 8000 });
+      }
+      this.render();
+      this.poll();
+    },
+
+    // sure pairs are selected right away, unsure ones on purpose
+    preselect() {
+      const st = this.state;
+      st.selected = new Set((st.data?.scan?.items || []).filter((it) => it.status === 'sure').map((it) => it.file));
+    },
+
+    poll() {
+      const st = this.state;
+      clearTimeout(st.timer);
+      if (!st.data || !(st.data.scan.running || st.data.apply.running)) return;
+      st.timer = setTimeout(async () => {
+        if (!this.el?.isConnected) return;
+        const was = { scan: st.data.scan.running, apply: st.data.apply.running };
+        try { st.data = await api('/api/import'); } catch { /* next try */ }
+        if (was.scan && !st.data.scan.running) this.preselect();
+        if (was.apply && !st.data.apply.running) {
+          const a = st.data.apply;
+          a.ok.forEach((x) => st.selected.delete(x.file));
+          const warn = a.ok.filter((x) => x.warnings?.length).length;
+          toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
+            (a.failed.length ? ` ${a.failed.length} fehlgeschlagen: ${a.failed[0].error}` : '') +
+            (warn ? ` ${warn} mit Hinweisen (Protokoll).` : ''), { error: !!a.failed.length, ms: 9000 });
+        }
+        this.render();
+        this.poll();
+      }, 800);
+    },
+
+    render() {
+      const el = this.el;
+      if (!el) return;
+      const st = this.state;
+      const scan = st.data?.scan, ap = st.data?.apply;
+      const all = scan?.items || [];
+      const items = all.filter((it) => it.status === st.tab);
+      const pickable = (it) => (it.status === 'sure' || it.status === 'unsure') && it.target;
+      const sel = all.filter((it) => pickable(it) && st.selected.has(it.file));
+      el.innerHTML = '';
+
+      const head = h('div', { class: 'tool-head' },
+        h('h2', {}, this.title),
+        h('p', { class: 'muted' },
+          'Kamera-Originale aus einem Sicherungsordner (z. B. CR2/CR3) werden den Fotos in Immich zugeordnet – etwa den JPEG/HEIC aus iCloud – ',
+          'und in deren Stapel hochgeladen. Das Foto in Immich bleibt oben im Stapel sichtbar; das Original übernimmt Alben, Favorit, Stichwörter und Sichtbarkeit. ',
+          'Der Ordner wird nur gelesen.'),
+        h('p', { class: 'muted' },
+          h('b', {}, 'Sicher'), ': gleicher Dateiname und gleiche Aufnahmezeit (±2 s). ',
+          h('b', {}, 'Unsicher'), ': Name passt, Zeit nicht (z. B. nachträglich korrigierte Kamerazeit) – oder Zeit und Kamera passen bei anderem Namen. Bitte mit den Vorschaubildern prüfen.'));
+      if (st.data && !st.data.available) {
+        el.append(head, h('div', { class: 'empty', style: 'text-align:left' },
+          h('p', {}, `Der Import-Ordner ${st.data.dir} ist nicht eingebunden.`),
+          h('p', { class: 'muted' }, 'Unraid: Container bearbeiten → „Originale (Import)“ auf den Sicherungsordner setzen, z. B. /mnt/user/Fotos/Originale → /import (nur lesen).')));
+        return;
+      }
+
+      const busy = scan?.running || ap?.running;
+      const scanBtn = h('button', { disabled: busy },
+        scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : (scan?.scannedAt ? 'Neu scannen' : 'Ordner durchsuchen'));
+      scanBtn.addEventListener('click', () => this.load(true));
+      const goBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
+        ap?.running ? `Lade hoch… ${ap.done}/${ap.total}` : `${sel.length} zuordnen`);
+      goBtn.addEventListener('click', () => this.confirm(sel));
+      const counts = scan?.counts || {};
+      const tabs = h('div', { class: 'imp-tabs' }, ...IMPORT_TABS.map(([k, label]) => {
+        const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, `${label} (${counts[k] || 0})`);
+        b.addEventListener('click', () => { st.tab = k; st.shown = 200; this.render(); });
+        return b;
+      }));
+      const bar = h('div', { class: 'tool-bar' }, scanBtn, tabs, h('span', { class: 'grow' }),
+        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} Dateien · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
+
+      const list = h('div', { class: 'pair-list' });
+      if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
+      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}…`));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine Dateien in dieser Gruppe.' : 'Noch nicht gesucht.'));
+      else {
+        const selectable = items.filter(pickable);
+        if (selectable.length) {
+          const allCb = h('input', { type: 'checkbox', title: 'Alle auswählen' });
+          allCb.checked = selectable.every((it) => st.selected.has(it.file));
+          allCb.indeterminate = !allCb.checked && selectable.some((it) => st.selected.has(it.file));
+          allCb.addEventListener('change', () => { selectable.forEach((it) => (allCb.checked ? st.selected.add(it.file) : st.selected.delete(it.file))); this.render(); });
+          list.append(h('div', { class: 'pair head' }, allCb, h('span', {}, 'Original (Ordner)'), h('span', {}, ''), h('span', {}, 'Foto in Immich'), h('span', {}, '')));
+        }
+        for (const it of items.slice(0, st.shown)) list.append(this.row(it, pickable(it)));
+        if (items.length > st.shown) {
+          const more = h('button', {}, `Weitere ${Math.min(200, items.length - st.shown)} von ${items.length - st.shown} zeigen`);
+          more.addEventListener('click', () => { st.shown += 200; this.render(); });
+          list.append(h('div', { style: 'padding:10px' }, more));
+        }
+      }
+      if (scan?.scannedAt) list.append(h('div', { class: 'muted small-text', style: 'padding:10px 4px' }, `Stand: ${new Date(scan.scannedAt * 1000).toLocaleString('de-DE')}`));
+      el.append(head, bar, list);
+    },
+
+    row(it, pickable) {
+      const st = this.state;
+      const cb = h('input', { type: 'checkbox', disabled: !pickable, checked: pickable && st.selected.has(it.file) });
+      cb.addEventListener('change', () => { cb.checked ? st.selected.add(it.file) : st.selected.delete(it.file); this.render(); });
+      const t = it.target;
+      const row = h('div', { class: 'pair imp-row' + (pickable && st.selected.has(it.file) ? ' selected' : '') + (it.status === 'unsure' ? ' unsure' : ''), 'data-file': it.file },
+        cb,
+        h('div', { class: 'pa' }, h('img', { src: `/api/import/thumb?f=${encodeURIComponent(it.file)}`, loading: 'lazy', alt: '' }), h('div', {},
+          h('div', { class: 'name', title: it.file }, it.name),
+          h('div', { class: 'muted' }, [fmtTime(it.time), fmtBytes(it.size)].join(' · ')),
+          h('div', { class: 'muted small-text' }, [it.camera, it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : ''].filter(Boolean).join(' · ')))),
+        h('span', { class: 'arrow' }, t ? '→' : ''),
+        t ? h('div', { class: 'pa' }, h('img', { src: `/api/thumb/${t.id}`, loading: 'lazy', alt: '' }), h('div', {},
+          h('div', { class: 'name' }, t.name),
+          h('div', { class: 'muted' }, fmtTime(t.time)),
+          h('div', { class: it.status === 'unsure' ? 'warn small-text' : 'muted small-text' }, it.reason),
+          t.fake ? h('div', { class: 'muted small-text' }, 'Ziel ist ein falsches RAW – Tipp: vorher unter „Falsche RAWs“ korrigieren') : null))
+          : h('div', { class: 'muted' }, it.reason),
+        t ? h('a', { href: `#/edit/${t.id}`, class: 'open', title: 'Foto in Darkroom öffnen' }, 'Öffnen') : h('span', {}));
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('a, input') || !pickable) return;
+        cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
+      });
+      return row;
+    },
+
+    confirm(sel) {
+      const unsure = sel.filter((it) => it.status === 'unsure').length;
+      const bytes = sel.reduce((s, it) => s + (it.size || 0), 0);
+      const go = h('button', { class: 'primary' }, `${sel.length} zuordnen`);
+      const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
+      go.addEventListener('click', async () => {
+        go.disabled = true; cancel.disabled = true;
+        try {
+          this.state.data = await api('/api/import/apply', { method: 'POST', json: { items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
+          modal(null);
+          this.render();
+          this.poll();
+        } catch (e) {
+          toast('Fehler: ' + e.message, { error: true });
+          go.disabled = false; cancel.disabled = false;
+        }
+      });
+      modal([
+        h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Original' : 'Originale'} hochladen und stapeln?`),
+        h('p', {}, `${sel.length} Dateien, zusammen ${fmtBytes(bytes)}${unsure ? ` – davon ${unsure} unsicher zugeordnet` : ''}.`),
+        h('ul', { class: 'hint' },
+          h('li', {}, 'Jedes Original kommt in den Stapel seines Fotos; das Foto in Immich bleibt oben sichtbar.'),
+          h('li', {}, 'Alben, Favorit, Stichwörter und Sichtbarkeit (Archiv, gesperrt) werden übernommen.'),
+          h('li', {}, 'Der Sicherungsordner bleibt unverändert.')),
+        h('div', { class: 'actions' }, cancel, go),
+      ]);
+    },
+  };
+
+  const TOOLS = [cleanupTool, geoTool, fakeTool, importTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;

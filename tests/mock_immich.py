@@ -266,6 +266,13 @@ async def upload(assetData: UploadFile = File(...), fileCreatedAt: str = Form(..
     if dup := next((a["id"] for a in ASSETS.values() if a.get("checksum") == ck), None):
         return JSONResponse({"id": dup, "status": "duplicate"}, status_code=200)
     aid = add_asset(filename or assetData.filename, data, created=fileCreatedAt)
+    try:  # like Immich: the camera from the file's EXIF
+        from PIL import Image
+        ex = Image.open(io.BytesIO(data)).getexif()
+        if ex.get(271) or ex.get(272):
+            ASSETS[aid]["exifInfo"] |= {"make": ex.get(271), "model": ex.get(272)}
+    except Exception:
+        pass
     if metadata:
         for it in json.loads(metadata): META[(aid, it["key"])] = it["value"]
     return JSONResponse({"id": aid, "status": "created"}, status_code=201)
@@ -287,6 +294,7 @@ async def update(aid: str, req: Request):
     if "isFavorite" in b: a["isFavorite"] = b["isFavorite"]
     if "rating" in b: a["exifInfo"]["rating"] = b["rating"]
     if "latitude" in b: a["exifInfo"]["latitude"], a["exifInfo"]["longitude"] = b["latitude"], b["longitude"]
+    if "visibility" in b: a["visibility"] = b["visibility"]
     return dto(a)
 
 @app.put("/api/assets")

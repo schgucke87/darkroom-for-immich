@@ -517,6 +517,34 @@ und gespeicherte Versionen gehen auf die neue Datei über; die alte wandert in d
 Live-Fotos und Dateien aus externen Bibliotheken werden nur angezeigt. Gesichter erkennt Immich für
 die neue Datei neu.
 
+## Originale zuordnen (Kamera-RAWs aus einer Sicherung in den Stapel)
+
+Liegen die Kamera-Originale (z. B. CR2/CR3) separat gesichert, während in Immich die Fotos aus
+iCloud stecken, bringt **Werkzeuge → Originale zuordnen** sie zusammen: Jedes Original wird zu
+„seinem“ Foto in Immich hochgeladen und mit ihm gestapelt.
+
+Einrichtung: Den Sicherungsordner in den Container einbinden, z. B. `/mnt/user/Fotos/Originale` →
+`/import` (Unraid-Vorlage: „Originals to import“, nur lesen). Unterordner werden mit durchsucht; am
+Ordner ändert Darkroom nichts. Anderer Pfad im Container: `IMPORT_DIR`.
+
+Zuordnung (Aufnahmezeit aus den EXIF-Daten der Datei gegen die Aufnahmezeit in Immich, beide als
+Ortszeit):
+- **Sicher**: gleicher Dateiname (ohne Endung; `IMG_E8853` und `IMG_8853 (1)` zählen wie
+  `IMG_8853`) und gleiche Aufnahmezeit (±2 s), die Kamera stimmt überein. Diese sind vorausgewählt.
+- **Unsicher**: Der Name passt, die Zeit aber nicht – z. B. weil die Kamerazeit später korrigiert
+  wurde (der Grund nennt die Abweichung). Oder Zeit und Kamera passen bei anderem Namen. Mit den
+  Vorschaubildern nebeneinander prüfen und einzeln anhaken.
+- **Ohne Partner** und **Schon in Immich** (gleicher Name und gleiche Größe) werden nur angezeigt.
+- Darkrooms eigene Ergebnisse (`_edit`, HDR, Pano, Entrauscht) gelten nicht als Partner.
+
+Beim Zuordnen bleibt das Foto aus Immich oben im Stapel (die Zeitachse sieht aus wie vorher), ein
+bestehender Stapel wird erweitert. Das Original übernimmt Alben, Favorit, Stichwörter und
+Sichtbarkeit (Archiv, gesperrt). Gelesene Aufnahmedaten merkt sich Darkroom
+(`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
+
+Tipp: Falsche RAWs aus iCloud (siehe oben) vorher korrigieren – sonst heißen Foto und Original beide
+`IMG_8853.CR3`.
+
 ## Installation auf Unraid
 
 ### 1. Image bauen lassen (einmalig)
@@ -535,7 +563,7 @@ Ist das Repository privat, stelle das Paket in GitHub unter *Packages → Packag
 
 Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige Rechte:
 `asset.read`, `asset.view`, `asset.download`, `asset.upload`, `asset.update`, `asset.delete`,
-`asset.copy`, `album.read`, `stack.read`, `stack.create`, `user.read` und für Stichwörter
+`asset.copy`, `album.read`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
 `tag.read`, `tag.create`, `tag.asset`.
 
 ### 3. Container anlegen
@@ -717,7 +745,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

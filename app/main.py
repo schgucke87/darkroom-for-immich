@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import logging
 import math
 import os
@@ -38,6 +39,7 @@ from . import retouch as RT
 from . import accel as AC
 from . import video as VID
 from . import fakeraw as FR
+from . import importer as IM
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -2843,6 +2845,135 @@ async def originals_trash(body: dict = Body(...)):
     _stacks_changed()
     log.info("originals to trash: %d, skipped %d", len(ids), len(items) - len(ok))
     return {"trashed": ids, "bytes": sum(i.get("size") or 0 for i in ok), "skipped": [i for i in items if not i["ok"]]}
+
+
+# ------------------------------------------------------------------ import originals into stacks
+importer = IM.Importer(lambda: immich, DATA, Path(os.environ.get("IMPORT_DIR", "/import")))
+_DERIVED = re.compile(r"(_edit\d*|-HDR|-Pano|-Enhanced-NR)$", re.I)
+
+
+def _is_derived(a: dict) -> bool:
+    """Darkroom's own results (versions, HDR, panorama, denoise): no partners for originals"""
+    return bool(_DERIVED.search((a.get("originalFileName") or "").rsplit(".", 1)[0]))
+
+
+async def _import_one(rel: str, target_id: str) -> dict:
+    """Upload a file of the import folder into the stack of an Immich photo.
+    The photo stays on top of the stack; the original gets its albums,
+    favourite, tags and visibility."""
+    path = importer.resolve(rel)
+    async with _export_locks.setdefault(target_id, asyncio.Lock()):
+        a = await immich.asset(target_id)
+        if a.get("isTrashed"):
+            raise HTTPException(409, "Das Foto in Immich liegt im Papierkorb")
+        name = path.name
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        up = await immich.upload(path, name, IM.mime_of(name), file_created_at=a.get("fileCreatedAt") or now,
+                                 file_modified_at=a.get("fileModifiedAt") or now,
+                                 metadata=[{"key": META_KEY, "value": {"importedFor": target_id, "importedAt": now}}])
+        new_id = up["id"]
+        if new_id == target_id:
+            raise HTTPException(409, "Das ist dieselbe Datei wie das Foto in Immich")
+        if up.get("status") == "duplicate":
+            dup = await immich.asset(new_id)
+            if dup.get("isTrashed"):
+                raise HTTPException(409, "Die Datei liegt schon in Immich – im Papierkorb")
+        warnings = []
+
+        async def step(what, coro):
+            try:
+                return await coro
+            except Exception as e:
+                log.warning("import %s: %s failed: %s", rel, what, e)
+                warnings.append(f"{what}: {e}")
+
+        await step("Alben/Favorit", immich.copy_asset(target_id, new_id))
+        if tids := [t["id"] for t in a.get("tags") or []]:
+            await step("Stichwörter", immich.tags_assign(tids, [new_id]))
+        if a.get("visibility") and a["visibility"] != "timeline":
+            await step("Sichtbarkeit", immich.update_asset(new_id, {"visibility": a["visibility"]}))
+        # the stack: the photo shown in Immich stays on top
+        ids = [target_id, new_id]
+        stack = a.get("stack")
+        if stack and stack.get("id"):
+            st = await step("Stapel lesen", immich.stack(stack["id"]))
+            if st:
+                members = [m["id"] for m in st.get("assets", []) if not m.get("isTrashed")]
+                primary = st.get("primaryAssetId") or target_id
+                ids = [primary] + [i for i in members if i != primary] + [new_id]
+                ids = list(dict.fromkeys(ids))
+                await step("Stapel aufheben", immich.delete_stack(stack["id"]))
+        await step("Stapel", immich.create_stack(ids))
+        _stacks_changed()
+        if E.is_raw_name(name):
+            KINDS.put(new_id, "raw")
+        log.info("imported %s -> %s (stack of %s)", rel, new_id, target_id)
+        return {"file": rel, "id": new_id, "target": target_id, "duplicate": up.get("status") == "duplicate", "warnings": warnings}
+
+
+async def _import_many(pairs: list[tuple[str, str]]):
+    j = importer.apply_state
+    try:
+        for rel, tid in pairs:
+            try:
+                j["ok"].append(await _import_one(rel, tid))
+                importer.drop([rel])
+            except Exception as e:
+                msg = getattr(e, "detail", None) or str(e)
+                log.warning("import %s: %s", rel, msg)
+                j["failed"].append({"file": rel, "error": str(msg)[:300]})
+            j["done"] += 1
+    finally:
+        j["running"] = False
+
+
+def _import_view():
+    return {"scan": importer.state, "apply": importer.apply_state, "available": importer.available(), "dir": str(importer.dir)}
+
+
+@app.get("/api/import")
+async def import_state():
+    return _import_view()
+
+
+@app.post("/api/import/scan")
+async def import_scan():
+    if not importer.available():
+        raise HTTPException(400, f"Import-Ordner {importer.dir} nicht gefunden – in Unraid den Pfad /import einbinden")
+    importer.start(run_in_threadpool, _is_derived, KINDS.fake)
+    return _import_view()
+
+
+@app.post("/api/import/apply")
+async def import_apply(body: dict = Body(...)):
+    pairs = body.get("items")
+    if not isinstance(pairs, list) or not pairs:
+        raise HTTPException(400, "Nichts ausgewählt")
+    if importer.apply_state["running"]:
+        raise HTTPException(409, "Das Zuordnen läuft schon")
+    known = {it["file"]: it for it in importer.state.get("items") or []}
+    todo = []
+    for p in pairs:
+        f, t = (p or {}).get("file"), (p or {}).get("target")
+        it = known.get(f)
+        # only pairs the scan proposed
+        if not it or not it.get("target") or it["target"]["id"] != t or it["status"] not in ("sure", "unsure"):
+            raise HTTPException(400, f"Unbekannte Zuordnung: {f}")
+        todo.append((f, t))
+    importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[])
+    asyncio.create_task(_import_many(todo))
+    return _import_view()
+
+
+@app.get("/api/import/thumb")
+async def import_thumb(f: str):
+    try:
+        data = await run_in_threadpool(importer.thumb, f)
+    except ValueError:
+        raise HTTPException(404, "nicht gefunden")
+    if not data:
+        raise HTTPException(404, "keine Vorschau")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ------------------------------------------------------------------ geotagging (Dawarich)
