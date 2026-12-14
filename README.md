@@ -378,6 +378,9 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   die Ansicht, 🗑 löscht eine Version (Papierkorb von Immich, wiederherstellbar; wird die gerade gezeigte
   gelöscht, erscheint die neueste übrige bzw. das Original). Der Pfeil klappt die Leiste ein – das bleibt
   gespeichert.
+  Die Leiste zeigt auch die übrigen Fotos eines Immich-Stapels – etwa das iCloud-JPEG und das per
+  *Originale zuordnen* daneben gelegte Kamera-Original (beschriftet mit Dateityp, „oben im Stapel“ markiert
+  das Titelbild); sie erscheint daher auch ohne gespeicherte Versionen.
 - **Zurück zum Original:** der kleine Pfeil neben „Verwerfen“ (wie beim Speichern-Button) öffnet ein Menü:
   *Änderungen verwerfen* (zurück zum gespeicherten Stand), *Zurück zum Original* (alle Regler auf
   Standard, Speichern legt eine neue Version an – die gespeicherten bleiben), jede gespeicherte

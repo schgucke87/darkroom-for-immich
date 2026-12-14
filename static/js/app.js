@@ -1517,9 +1517,13 @@ function renderViewerVersions() {
   box.classList.toggle('collapsed', !open);
   $('#v-vers-head').setAttribute('aria-expanded', String(open));
   const n = fam.versions.length;
+  const others = fam.others || [];
   const cur = fam.versions.find((v) => v.editId === S.vid);
-  $('#v-vers-title').textContent = open ? `${n} ${n === 1 ? 'Version' : 'Versionen'}` : `${cur ? cur.name : 'Original'} · ${n} ${n === 1 ? 'Version' : 'Versionen'}`;
-  $('#v-vers-head').title = open ? 'Versionen einklappen' : 'Versionen zeigen';
+  const curOther = others.find((o) => o.id === S.vid);
+  const origLabel = fam.originalLabel || 'Original';
+  const count = others.length ? `${1 + n + others.length} im Stapel` : `${n} ${n === 1 ? 'Version' : 'Versionen'}`;
+  $('#v-vers-title').textContent = open ? count : `${cur ? cur.name : curOther ? curOther.label : origLabel} · ${count}`;
+  $('#v-vers-head').title = open ? 'Einklappen' : (others.length ? 'Fotos im Stapel zeigen' : 'Versionen zeigen');
   const strip = $('#v-vers-strip');
   const key = JSON.stringify([fam, S.vid, open]);
   if (strip.dataset.key === key) return;
@@ -1535,8 +1539,14 @@ function renderViewerVersions() {
     if (v) wrap.append(h('button', { class: 'vv-del', title: `${v.name} löschen`, 'aria-label': `${v.name} löschen`, onclick: (e) => { e.stopPropagation(); viewerDeleteVersion(fam, v); } }, '🗑'));
     return wrap;
   };
-  strip.append(item(fam.original, 'Original', '', null));
-  for (const v of fam.versions) strip.append(item(v.editId, v.name, v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '', v));
+  const topMark = (id) => (fam.top === id ? ' · oben' : '');
+  strip.append(item(fam.original, origLabel, !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null));
+  for (const v of fam.versions) strip.append(item(v.editId, v.name, (v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '') + (others.length ? topMark(v.editId) : ''), v));
+  for (const o of others) {
+    const el = item(o.id, o.label, o.top ? 'oben im Stapel' : '', null);
+    el.querySelector('.vv-item').title = `${o.name || o.label} ansehen`;
+    strip.append(el);
+  }
   requestAnimationFrame(() => strip.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
 }
 $('#v-vers-head').addEventListener('click', () => {
@@ -1564,7 +1574,7 @@ async function viewerDeleteVersion(fam, v) {
     }
     if (S.vInfo?.family === fam) {
       fam.versions = fam.versions.filter((x) => x.editId !== v.editId);
-      if (!fam.versions.length) S.vInfo.family = null;
+      if (!fam.versions.length && !fam.others?.length) S.vInfo.family = null;
       if (S.vInfo.darkroom?.versions) S.vInfo.darkroom.versions = fam.versions.length || null;
       if (S.vInfo.darkroom && !S.vInfo.darkroom.edit && !fam.versions.length) S.vInfo.darkroom = null;
       renderViewerBar(); renderViewerInfo();

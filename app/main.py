@@ -1331,6 +1331,44 @@ def _exiftool_dump(path: Path) -> dict | None:
     return groups
 
 
+def _ext_label(name: str | None) -> str:
+    return (name or "").rsplit(".", 1)[-1].upper() if "." in (name or "") else "Foto"
+
+
+async def _stack_family(a: dict, family: dict | None) -> dict | None:
+    """The viewer's picker also shows the other photos of the stack - e.g. the
+    iCloud JPEG and the camera original put next to it by 'Originale zuordnen'.
+    Without saved versions, the camera original (or the top photo) is 'original'."""
+    sid = (a.get("stack") or {}).get("id")
+    if not sid:
+        return family
+    try:
+        st = await immich.stack(sid)
+    except ImmichError:
+        return family
+    mem = [m for m in st.get("assets", []) if not m.get("isTrashed")][:30]
+    if len(mem) < 2:
+        return family
+    top = st.get("primaryAssetId")
+    mem.sort(key=lambda m: m["id"] != top)
+    metas = await asyncio.gather(*(immich.get_metadata(m["id"], META_KEY) for m in mem), return_exceptions=True)
+    mm = {m["id"]: (x if isinstance(x, dict) else {}) for m, x in zip(mem, metas)}
+    if not family:
+        orig = next((m["id"] for m in mem if _versions(mm[m["id"]])), None) \
+            or next((mm[m["id"]]["sourceId"] for m in mem if mm[m["id"]].get("sourceId") in mm), None) \
+            or next((m["id"] for m in mem if mm[m["id"]].get("importedFor")), None)
+        family = {"original": orig or top or mem[0]["id"], "versions": await _live_versions(mm[orig]) if orig else []}
+        if not orig:  # e.g. a burst: no original among them
+            family["originalLabel"] = _ext_label(next((m.get("originalFileName") for m in mem if m["id"] == family["original"]), None))
+    known = {family["original"], *(v.get("editId") for v in family["versions"])}
+    names = {m["id"]: m.get("originalFileName") for m in mem}
+    family["originalExt"] = _ext_label(names.get(family["original"]))
+    family["top"] = top
+    family["others"] = [{"id": m["id"], "label": _ext_label(m.get("originalFileName")), "name": m.get("originalFileName"),
+                         "top": m["id"] == top} for m in mem if m["id"] not in known]
+    return family
+
+
 @app.get("/api/exif/{asset_id}")
 async def exif_details(asset_id: str, full: int = 0):
     """Metadata of one photo for the viewer and the EXIF dialog: Immich's EXIF
@@ -1350,10 +1388,11 @@ async def exif_details(asset_id: str, full: int = 0):
         vs = await _live_versions(meta)
         dr = {"versions": len(vs)}
         family = {"original": asset_id, "versions": vs}
+    family = await _stack_family(a, family)
     if family:
         vs = sorted((v for v in family["versions"] if v.get("editId") and v["editId"] != family["original"]), key=lambda v: v.get("n") or 1)
         family["versions"] = [{"editId": v["editId"], "n": v.get("n") or 1, "name": _vname(v), "savedAt": v.get("savedAt")} for v in vs]
-        if not family["versions"]:
+        if not family["versions"] and not family.get("others"):
             family = None
     await _sniff(a)
     out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr, "family": family}

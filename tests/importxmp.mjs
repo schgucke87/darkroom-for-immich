@@ -135,6 +135,23 @@ await discardItem.click();
 await page.waitForTimeout(2200);
 const back = await page.evaluate(() => window.__darkroom.recipe.exposure);
 ok(Math.abs(back - 0.5) < 1e-6 && (await api('/api/drafts')).body.count === 0, 'discarded: start settings again, no draft');
+// the viewer's picker shows the stack: the photo on top and the camera original
+const picker = async (id) => {
+  await page.goto(`${base}/#/view/${id}`);
+  await page.waitForFunction((id) => window.__darkroom?.vInfo?.asset?.id === id || document.querySelector('#v-vers-strip .vv-item.current'), id, { timeout: 15000 }).catch(() => {});
+  await page.waitForSelector('#v-vers-strip .vv-item', { timeout: 15000 }).catch(() => {});
+  return page.evaluate(() => ({ hidden: document.querySelector('#v-vers').classList.contains('hidden'), title: document.querySelector('#v-vers-title').textContent,
+    items: [...document.querySelectorAll('#v-vers-strip .vv-item')].map((b) => [b.dataset.id, b.querySelector('.vv-label').textContent, b.classList.contains('current')]),
+    del: document.querySelectorAll('#v-vers-strip .vv-del').length }));
+};
+let pk = await picker(tA);
+ok(!pk.hidden && pk.title === '2 im Stapel' && pk.items.length === 2 && pk.del === 0, 'viewer: stack picker ' + JSON.stringify(pk));
+ok(pk.items[0][0] === nA.id && pk.items[0][1] === 'OriginalCR2' && pk.items[1][0] === tA && pk.items[1][1] === 'JPGoben im Stapel' && pk.items[1][2], 'picker: original + photo on top (current)');
+await page.click(`#v-vers-strip .vv-item[data-id="${nA.id}"]`);
+await page.waitForFunction((id) => location.hash === `#/view/${id}` && document.querySelector('#v-vers-strip .vv-item.current')?.dataset.id === id, nA.id, { timeout: 15000 }).catch(() => {});
+ok(await page.evaluate((id) => document.querySelector('#v-vers-strip .vv-item.current')?.dataset.id === id, nA.id), 'picker: switch to the camera original');
+pk = await picker(tB);
+ok(!pk.hidden && pk.items.length === 2, 'picker also without XMP: ' + pk.title);
 // saving a version: the badge goes
 const sv = (await api(`/api/export/${nA.id}`, { recipe: { exposure: 0.5 }, mode: 'duplicate' })).body;
 ok(sv?.editId, 'version saved');
@@ -142,5 +159,7 @@ await page.goto(base + '/#/');
 await page.reload();
 await page.waitForSelector('#grid .cell img');
 ok(!(await page.$('#grid .tag.preset')), 'no XMP badge after saving a version');
+pk = await picker(sv.editId);
+ok(pk.title === '3 im Stapel' && pk.items.map((i) => i[0]).join() === [nA.id, sv.editId, tA].join() && pk.del === 1, 'picker with a version: ' + JSON.stringify(pk));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();
