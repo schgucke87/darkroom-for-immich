@@ -82,6 +82,23 @@ class Immich:
     async def download_original(self, asset_id: str) -> bytes:
         return await self._req("GET", f"/assets/{asset_id}/original")
 
+    async def head_bytes(self, asset_id: str, n: int = 64) -> bytes:
+        """the first n bytes of the original (a byte range: the whole file is not sent)"""
+        req = self.client.build_request("GET", f"/assets/{asset_id}/original", headers={"Range": f"bytes=0-{n - 1}"})
+        r = await self.client.send(req, stream=True)
+        try:
+            if r.status_code >= 400:
+                await r.aread()
+                raise ImmichError(r.status_code, r.text[:300])
+            buf = b""
+            async for chunk in r.aiter_bytes():
+                buf += chunk
+                if len(buf) >= n:
+                    break
+            return buf[:n]
+        finally:
+            await r.aclose()
+
     async def download_to(self, asset_id: str, path) -> None:
         """original file streamed to disk (videos can be large)"""
         async with self.client.stream("GET", f"/assets/{asset_id}/original") as r:

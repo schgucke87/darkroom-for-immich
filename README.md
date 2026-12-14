@@ -484,6 +484,32 @@ Ausgewählte Originale wandern in den **Immich-Papierkorb**:
 Gefunden werden Bearbeitungen über den Dateinamen (`*_edit.*`) und den Verweis auf das Original
 in den Immich-Metadaten, also auch solche, die vor dieser Funktion gespeichert wurden.
 
+## Falsche RAWs (z. B. aus iCloud)
+
+Apple Fotos / iCloud exportiert in Apple Fotos bearbeitete RAW-Fotos als fertiges Bild – aber unter
+dem Namen der Kameradatei: `IMG_8853.CR3` ist dann in Wahrheit ein JPEG (oder HEIC). Immich
+übernimmt die Endung und hält die Datei für ein RAW.
+
+**Erkennung am Inhalt:** Darkroom liest die ersten 64 Bytes einer RAW-benannten Datei (Byte-Bereich,
+nicht die ganze Datei) und erkennt daran JPEG, HEIC/AVIF, PNG und WebP. Solche Dateien
+- werden im Editor wie ein JPEG bearbeitet (JPEG-Standardwerte, Automatik mit JPEG-Dämpfung, kein
+  „RAW wird entwickelt“); neben den Aufnahmedaten steht „JPEG, kein RAW“,
+- bekommen in der Übersicht kein RAW-Abzeichen und fallen aus dem Filter „RAW“ heraus,
+- heißen in der Info-Leiste „JPEG (als .CR3 gespeichert)“.
+
+Geprüft wird beim Öffnen und im Hintergrund für jede Übersichtsseite; das Ergebnis merkt sich
+Darkroom (`/data/filekinds.json`).
+
+**Werkzeuge → Falsche RAWs** durchsucht die ganze Bibliothek nach solchen Dateien und korrigiert
+ausgewählte (oder alle): Dieselbe Datei wird mit der richtigen Endung (`IMG_8853.jpg`) neu
+hochgeladen – keine Neuberechnung, die Bilddaten bleiben Byte für Byte gleich, Farbprofil und EXIF
+bleiben erhalten. Weil Immich eine Datei mit gleicher Prüfsumme ablehnt (auch im Papierkorb),
+vermerkt Darkroom den alten Namen in den XMP-Daten (`xmpMM:PreservedFileName`). Alben, Favorit,
+Freigabe-Links, Stichwörter, Bewertung, Beschreibung, Standort, Sichtbarkeit, Stapel, Darkroom-Entwurf
+und gespeicherte Versionen gehen auf die neue Datei über; die alte wandert in den Immich-Papierkorb.
+Live-Fotos und Dateien aus externen Bibliotheken werden nur angezeigt. Gesichter erkennt Immich für
+die neue Datei neu.
+
 ## Installation auf Unraid
 
 ### 1. Image bauen lassen (einmalig)
@@ -684,7 +710,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

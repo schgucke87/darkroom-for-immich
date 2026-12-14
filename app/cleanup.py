@@ -13,7 +13,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import engine as E
+from . import fakeraw as FR
 from .immich import Immich, ImmichError
 
 log = logging.getLogger("darkroom.cleanup")
@@ -41,7 +41,7 @@ def _slim(asset: dict) -> dict:
         "name": asset.get("originalFileName"),
         "size": _size(asset),
         "date": asset.get("localDateTime") or asset.get("fileCreatedAt"),
-        "raw": E.is_raw_name(asset.get("originalFileName") or ""),
+        "raw": FR.is_raw(asset),
         "external": bool(asset.get("libraryId")),
         "favorite": asset.get("isFavorite"),
     }

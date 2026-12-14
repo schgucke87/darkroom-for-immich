@@ -37,6 +37,7 @@ from . import depth as DP
 from . import retouch as RT
 from . import accel as AC
 from . import video as VID
+from . import fakeraw as FR
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -77,6 +78,7 @@ SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/dark
 (DATA / "depth").mkdir(parents=True, exist_ok=True)
 (DATA / "erase").mkdir(parents=True, exist_ok=True)
 (DATA / "aimask").mkdir(parents=True, exist_ok=True)
+KINDS = FR.init(DATA)  # what RAW-named files really hold (fake RAWs)
 AC.configure(DATA)
 
 app = FastAPI(title="Darkroom for Immich")
@@ -443,11 +445,65 @@ async def original_bytes(asset: dict) -> bytes:
         os.utime(path)
         return path.read_bytes()
     data = await immich.download_original(asset["id"])
+    if E.is_raw_name(asset.get("originalFileName") or ""):
+        KINDS.put(asset["id"], FR.classify(data[:FR.HEAD]))
     tmp = path.with_suffix(".part")
     tmp.write_bytes(data)
     tmp.replace(path)
     _trim_disk_cache()
     return data
+
+
+async def _sniff(asset: dict, save: bool = True) -> str | None:
+    """What a RAW-named file really is (None: not RAW-named or unreadable).
+    Reads only the first bytes: from the cached original or a byte range."""
+    if not E.is_raw_name(asset.get("originalFileName") or ""):
+        return None
+    kind = KINDS.get(asset["id"])
+    if kind is None:
+        try:
+            kind = FR.classify(await _head_bytes(asset))
+        except Exception as e:
+            log.info("file type of %s unknown: %s", asset["id"], e)
+            return None
+        KINDS.put(asset["id"], kind, save=save)
+    return kind
+
+
+_sniffing: set[str] = set()
+
+
+def _sniff_later(assets: list[dict]):
+    """RAW-named files of a library page not checked yet: in the background, so
+    the next listing shows them right (no RAW badge for a JPEG named .CR3)."""
+    todo = [a for a in assets if a["id"] not in _sniffing and KINDS.get(a["id"]) is None
+            and a.get("type") != "VIDEO" and E.is_raw_name(a.get("originalFileName") or "")]
+    if not todo:
+        return
+    _sniffing.update(a["id"] for a in todo)
+
+    async def run():
+        sem = asyncio.Semaphore(4)
+
+        async def one(a):
+            async with sem:
+                try:
+                    await _sniff(a, save=False)
+                finally:
+                    _sniffing.discard(a["id"])
+
+        await asyncio.gather(*(one(a) for a in todo), return_exceptions=True)
+        KINDS.save()
+
+    asyncio.create_task(run())
+
+
+async def _head_bytes(asset: dict) -> bytes:
+    path = _orig_path(asset)
+    if path.exists():
+        with open(path, "rb") as f:
+            return f.read(FR.HEAD)
+    return await immich.head_bytes(asset["id"], FR.HEAD)
 
 
 async def load(asset_id: str, cache: bool = True) -> Loaded:
@@ -561,7 +617,8 @@ def _slim(a: dict) -> dict:
         "h": a.get("height"),
         "date": a.get("localDateTime") or a.get("fileCreatedAt"),
         "stack": (a.get("stack") or {}).get("assetCount") if a.get("stack") else None,
-        "raw": E.is_raw_name(a.get("originalFileName") or ""),
+        "raw": FR.is_raw(a),
+        "fake": KINDS.fake(a),  # a JPEG/HEIC/PNG under a RAW name (iCloud exports)
         "thumbhash": a.get("thumbhash"),
         # None = unknown (no EXIF in the response)
         "gps": (a["exifInfo"].get("latitude") is not None) if a.get("exifInfo") else None,
@@ -591,9 +648,9 @@ def _filters(f: dict) -> tuple[dict, list]:
         native["type"] = "VIDEO"
     kind = f.get("kind")
     if kind == "raw":
-        post.append(lambda a: E.is_raw_name(a.get("originalFileName") or ""))
+        post.append(FR.is_raw)
     elif kind == "other":
-        post.append(lambda a: not E.is_raw_name(a.get("originalFileName") or ""))
+        post.append(lambda a: not FR.is_raw(a))
     if f.get("rating"):
         n = int(f["rating"])
         native["rating"] = 5 if n == 5 else None
@@ -695,6 +752,7 @@ async def search(body: dict = Body(...)):
         else:
             res = await immich.search_metadata({**b, "order": "desc"})
         assets = res["assets"]
+        _sniff_later(assets["items"])
         for a in assets["items"]:
             if _not_shown(a):
                 continue
@@ -1130,6 +1188,51 @@ def _set_orientation(src: bytes, ext: str, code: int) -> bytes:
         return p.read_bytes()
 
 
+async def _take_over(a: dict, new_id: str) -> list[str]:
+    """The new file takes the old asset's place: albums, favourite, shared links,
+    tags, rating, description, location, visibility and the stack.  Problems are
+    reported, not raised (the new file exists already)."""
+    asset_id = a["id"]
+    warnings = []
+
+    async def step(what, coro):
+        try:
+            return await coro
+        except Exception as e:  # keep going, report
+            log.warning("%s failed: %s", what, e)
+            warnings.append(f"{what}: {e}")
+
+    await step("Alben/Favorit", immich.copy_asset(asset_id, new_id))
+    if tids := [t["id"] for t in a.get("tags") or []]:
+        await step("Stichwörter", immich.tags_assign(tids, [new_id]))
+    fx = a.get("exifInfo") or {}
+    upd = {"description": fx["description"]} if fx.get("description") else {}
+    if fx.get("rating") is not None:
+        upd["rating"] = fx["rating"]
+    if fx.get("latitude") is not None and fx.get("longitude") is not None:
+        upd |= {"latitude": fx["latitude"], "longitude": fx["longitude"]}
+    if a.get("visibility") and a["visibility"] != "timeline":
+        upd["visibility"] = a["visibility"]
+    if upd:
+        await step("Metadaten", immich.update_asset(new_id, upd))
+    # stack (e.g. a burst): the new file takes the original's place
+    stack = a.get("stack")
+    if stack and stack.get("id"):
+        st = await step("Stapel lesen", immich.stack(stack["id"]))
+        if st:
+            ids = [m["id"] for m in st.get("assets", []) if not m.get("isTrashed")]
+            primary = st.get("primaryAssetId")
+            ids = [new_id if i == asset_id else i for i in ids]
+            top = new_id if primary == asset_id else primary
+            if top in ids:
+                ids = [top] + [i for i in ids if i != top]
+            await step("Stapel aufheben", immich.delete_stack(stack["id"]))
+            if len(ids) >= 2:
+                await step("Stapel", immich.create_stack(ids))
+        _stacks_changed()
+    return warnings
+
+
 @app.post("/api/replace-original/{asset_id}")
 async def replace_original(asset_id: str, body: dict = Body(...)):
     """Replace the original in Immich by the edited photo.  Only rotated / mirrored:
@@ -1189,43 +1292,7 @@ async def replace_original(asset_id: str, body: dict = Body(...)):
         new_id = up["id"]
         if up.get("status") == "duplicate" or new_id == asset_id:
             raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
-        warnings = []
-
-        async def step(what, coro):
-            try:
-                return await coro
-            except Exception as e:  # keep going, report
-                log.warning("%s failed: %s", what, e)
-                warnings.append(f"{what}: {e}")
-
-        await step("Alben/Favorit", immich.copy_asset(asset_id, new_id))
-        if tids := [t["id"] for t in a.get("tags") or []]:
-            await step("Stichwörter", immich.tags_assign(tids, [new_id]))
-        fx = a.get("exifInfo") or {}
-        upd = {"description": fx["description"]} if fx.get("description") else {}
-        if fx.get("rating") is not None:
-            upd["rating"] = fx["rating"]
-        if fx.get("latitude") is not None and fx.get("longitude") is not None:
-            upd |= {"latitude": fx["latitude"], "longitude": fx["longitude"]}
-        if a.get("visibility") and a["visibility"] != "timeline":
-            upd["visibility"] = a["visibility"]
-        if upd:
-            await step("Metadaten", immich.update_asset(new_id, upd))
-        # stack (e.g. a burst): the new file takes the original's place
-        stack = a.get("stack")
-        if stack and stack.get("id"):
-            st = await step("Stapel lesen", immich.stack(stack["id"]))
-            if st:
-                ids = [m["id"] for m in st.get("assets", []) if not m.get("isTrashed")]
-                primary = st.get("primaryAssetId")
-                ids = [new_id if i == asset_id else i for i in ids]
-                top = new_id if primary == asset_id else primary
-                if top in ids:
-                    ids = [top] + [i for i in ids if i != top]
-                await step("Stapel aufheben", immich.delete_stack(stack["id"]))
-                if len(ids) >= 2:
-                    await step("Stapel", immich.create_stack(ids))
-            _stacks_changed()
+        warnings = await _take_over(a, new_id)
         await immich.trash([asset_id])
         _draft_path(asset_id).unlink(missing_ok=True)
         _edited_cache["ids"].discard(asset_id)
@@ -1282,6 +1349,7 @@ async def exif_details(asset_id: str, full: int = 0):
         family["versions"] = [{"editId": v["editId"], "n": v.get("n") or 1, "name": _vname(v), "savedAt": v.get("savedAt")} for v in vs]
         if not family["versions"]:
             family = None
+    await _sniff(a)
     out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr, "family": family}
     if full:
         try:
@@ -1312,6 +1380,7 @@ async def asset_info(asset_id: str):
     exif = a.get("exifInfo") or {}
     versions = await _live_versions(meta) if meta else []
     cur = next((v for v in versions if v["editId"] == meta.get("editId")), versions[-1] if versions else None)
+    await _sniff(a)
     return {
         "asset": _slim(a),
         "exif": {k: exif.get(k) for k in ("make", "model", "lensModel", "fNumber", "exposureTime", "iso", "focalLength", "dateTimeOriginal",
@@ -2358,7 +2427,7 @@ class Merges:
             # development continues on the new file: the photo's settings (raw
             # sources), with the manual noise reduction off
             rec = None
-            if E.is_raw_name(a.get("originalFileName") or ""):
+            if FR.is_raw(a):
                 d = read_draft(sid)
                 meta = await immich.get_metadata(sid, META_KEY) or {}
                 rec = (d or {}).get("recipe") or meta.get("recipe")
@@ -2530,6 +2599,127 @@ async def merge_state(jid: str):
     if not j:
         raise HTTPException(404, "nicht gefunden")
     return merges.public(j)
+
+
+# ------------------------------------------------------------------ fake RAWs
+fake_scan = FR.Scan(lambda: immich, KINDS, DATA)
+_fakefix: dict = {"running": False, "done": 0, "total": 0, "fixed": [], "failed": []}
+
+
+def _mark_file(data: bytes, ext: str, old_name: str) -> bytes:
+    """Immich refuses a file it already has (same checksum, also in the trash):
+    note the old file name in the XMP (xmpMM:PreservedFileName).  exiftool only
+    rewrites the metadata, the image data stays as it is."""
+    if not shutil.which("exiftool"):
+        raise RuntimeError("exiftool fehlt")
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / f"in.{ext}"
+        p.write_bytes(data)
+        r = subprocess.run(["exiftool", "-q", "-q", "-overwrite_original", "-m",
+                            f"-XMP-xmpMM:PreservedFileName={old_name}", "--", str(p)], capture_output=True, timeout=120)
+        out = p.read_bytes()
+        if r.returncode != 0 or out == data:
+            raise RuntimeError("exiftool: " + (r.stderr.decode(errors="replace")[:200] or "Datei unverändert"))
+        return out
+
+
+async def _fix_fake(asset_id: str) -> dict:
+    """Upload the file under its real extension (same image data, nothing is
+    recompressed); it takes the old asset's place, which goes to the trash."""
+    async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+        a = await immich.asset(asset_id)
+        name = a.get("originalFileName") or ""
+        if a.get("isTrashed"):
+            raise HTTPException(409, "liegt schon im Papierkorb")
+        if a.get("type") == "VIDEO" or not E.is_raw_name(name):
+            raise HTTPException(400, "keine RAW-Datei")
+        if a.get("livePhotoVideoId"):
+            raise HTTPException(400, "Live-Foto (der Videoteil hängt an der Datei)")
+        if a.get("libraryId"):
+            raise HTTPException(400, "externe Bibliothek – die Datei liegt außerhalb von Immich")
+        data = await immich.download_original(asset_id)
+        kind = FR.classify(data[:FR.HEAD])
+        KINDS.put(asset_id, kind)
+        if kind not in FR.FAKE:
+            raise HTTPException(400, "ist eine echte RAW-Datei")
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+        if meta.get("sourceId"):
+            raise HTTPException(400, "ist eine gespeicherte Version")
+        ext, mime = FR.EXT[kind]
+        filename = f"{name.rsplit('.', 1)[0]}.{ext}"
+        out = await run_in_threadpool(_mark_file, data, ext, name)
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        # the Darkroom settings and saved versions move along
+        value = {**meta, "replacedFakeRaw": asset_id, "replacedName": name, "replacedAt": now}
+        up = await immich.upload(out, filename, mime, file_created_at=a.get("fileCreatedAt") or now,
+                                 file_modified_at=a.get("fileModifiedAt") or now,
+                                 metadata=[{"key": META_KEY, "value": value}])
+        new_id = up["id"]
+        if up.get("status") == "duplicate" or new_id == asset_id:
+            raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
+        warnings = await _take_over(a, new_id)
+        for v in (await _live_versions(meta)) if meta else []:
+            try:
+                vm = await immich.get_metadata(v["editId"], META_KEY) or {}
+                await immich.put_metadata(v["editId"], META_KEY, {**vm, "sourceId": new_id})
+            except Exception as e:
+                warnings.append(f"Version {v.get('n') or 1}: {e}")
+        await immich.trash([asset_id])
+        old = _draft_path(asset_id)
+        if old.exists():
+            old.replace(_draft_path(new_id))
+        if asset_id in _edited_cache["ids"]:
+            _edited_cache["ids"].discard(asset_id)
+            _edited_cache["ids"].add(new_id)
+        if meta:
+            cleanup.result = None  # pairs point at the old id
+        _orig_path(a).unlink(missing_ok=True)
+        KINDS.forget(asset_id)
+        _mem.pop(asset_id, None)
+        log.info("fake RAW %s (%s) -> %s %s", asset_id, kind, new_id, filename)
+        return {"id": asset_id, "newId": new_id, "filename": filename, "warnings": warnings}
+
+
+async def _fix_fakes(ids: list[str]):
+    j = _fakefix
+    try:
+        for aid in ids:
+            try:
+                j["fixed"].append(await _fix_fake(aid))
+                fake_scan.drop([aid])
+            except Exception as e:
+                msg = getattr(e, "detail", None) or str(e)
+                log.warning("fake RAW %s: %s", aid, msg)
+                j["failed"].append({"id": aid, "error": str(msg)[:300]})
+            j["done"] += 1
+    finally:
+        j["running"] = False
+
+
+@app.get("/api/fakeraw")
+async def fakeraw_state():
+    return {"scan": fake_scan.state, "fix": _fakefix}
+
+
+@app.post("/api/fakeraw/scan")
+async def fakeraw_scan():
+    fake_scan.start(_head_bytes)
+    return {"scan": fake_scan.state, "fix": _fakefix}
+
+
+@app.post("/api/fakeraw/fix")
+async def fakeraw_fix(body: dict = Body(...)):
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(400, "ids fehlen")
+    if _fakefix["running"]:
+        raise HTTPException(409, "Die Korrektur läuft schon")
+    ids = list(dict.fromkeys(ids))
+    for i in ids:
+        _draft_path(i)  # checks the id
+    _fakefix.update(running=True, done=0, total=len(ids), fixed=[], failed=[])
+    asyncio.create_task(_fix_fakes(ids))
+    return {"scan": fake_scan.state, "fix": _fakefix}
 
 
 # ------------------------------------------------------------------ cleanup

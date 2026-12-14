@@ -290,7 +290,152 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, geoTool];
+  // ------------------------------------------------------------------ tool: fake RAW files (iCloud exports)
+  const fakeTool = {
+    id: 'fakeraw',
+    title: 'Falsche RAWs',
+    state: { data: null, selected: new Set(), loading: false, timer: null },
+
+    async load(refresh) {
+      const st = this.state;
+      try {
+        st.data = await api(refresh ? '/api/fakeraw/scan' : '/api/fakeraw', refresh ? { method: 'POST' } : undefined);
+        const valid = new Set(st.data.scan.items.map((it) => it.id));
+        st.selected = new Set([...st.selected].filter((id) => valid.has(id)));
+      } catch (e) {
+        toast('Falsche RAWs: ' + e.message, { error: true });
+      }
+      this.render();
+      this.poll();
+    },
+
+    poll() {
+      const st = this.state;
+      clearTimeout(st.timer);
+      const busy = st.data && (st.data.scan.running || st.data.fix.running);
+      if (!busy) return;
+      st.timer = setTimeout(async () => {
+        if (!this.el?.isConnected) return;
+        const wasFixing = st.data.fix.running;
+        try { st.data = await api('/api/fakeraw'); } catch { /* next try */ }
+        if (wasFixing && !st.data.fix.running) this.fixDone();
+        const valid = new Set(st.data.scan.items.map((it) => it.id));
+        st.selected = new Set([...st.selected].filter((id) => valid.has(id)));
+        this.render();
+        this.poll();
+      }, 700);
+    },
+
+    fixDone() {
+      const f = this.state.data.fix;
+      const warn = f.fixed.filter((x) => x.warnings?.length).length;
+      toast(`${f.fixed.length} ${f.fixed.length === 1 ? 'Datei' : 'Dateien'} korrigiert.` +
+        (f.failed.length ? ` ${f.failed.length} nicht möglich: ${f.failed[0].error}` : '') +
+        (warn ? ` ${warn} mit Hinweisen (siehe Protokoll).` : ''), { error: !!f.failed.length, ms: 9000 });
+    },
+
+    render() {
+      const el = this.el;
+      if (!el) return;
+      const st = this.state;
+      const scan = st.data?.scan, fix = st.data?.fix;
+      const items = scan?.items || [];
+      const selectable = items.filter((it) => !it.live && !it.external);
+      const sel = selectable.filter((it) => st.selected.has(it.id));
+      el.innerHTML = '';
+
+      const head = h('div', { class: 'tool-head' },
+        h('h2', {}, this.title),
+        h('p', { class: 'muted' },
+          'Dateien mit RAW-Endung (.CR3, .NEF, .ARW …), die in Wahrheit ein JPEG, HEIC oder PNG enthalten. So landen z. B. ',
+          'in Apple Fotos bearbeitete RAW-Fotos aus iCloud in Immich: das fertige Bild unter dem Namen der Kameradatei. ',
+          'Darkroom erkennt sie am Dateiinhalt und behandelt sie schon jetzt wie JPEGs.'),
+        h('p', { class: 'muted' },
+          h('b', {}, 'Korrigieren'), ' lädt dieselbe Datei mit der richtigen Endung neu hoch – ohne Neuberechnung, die Bilddaten bleiben ',
+          'Byte für Byte gleich (nur der alte Dateiname wird in den XMP-Daten vermerkt). Alben, Favorit, Freigaben, Stichwörter, ',
+          'Bewertung, Beschreibung, Standort, Stapel und Darkroom-Versionen gehen auf die neue Datei über; die alte wandert in den ',
+          h('b', {}, 'Immich-Papierkorb'), '.'));
+
+      const busy = scan?.running || fix?.running;
+      const scanBtn = h('button', { disabled: busy }, scan?.running ? `Suche läuft… ${scan.done}/${scan.total || '?'}` : (scan?.scannedAt ? 'Neu scannen' : 'Bibliothek durchsuchen'));
+      scanBtn.addEventListener('click', () => this.load(true));
+      const allCb = h('input', { type: 'checkbox', title: 'Alle auswählen' });
+      allCb.checked = selectable.length > 0 && selectable.every((it) => st.selected.has(it.id));
+      allCb.indeterminate = !allCb.checked && selectable.some((it) => st.selected.has(it.id));
+      allCb.addEventListener('change', () => {
+        selectable.forEach((it) => (allCb.checked ? st.selected.add(it.id) : st.selected.delete(it.id)));
+        this.render();
+      });
+      const fixBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
+        fix?.running ? `Korrigiere… ${fix.done}/${fix.total}` : `${sel.length} korrigieren`);
+      fixBtn.addEventListener('click', () => this.confirmFix(sel));
+      const bar = h('div', { class: 'tool-bar' }, scanBtn, h('span', { class: 'grow' }),
+        h('span', { class: 'muted' }, scan?.scannedAt ? `${scan.raws} RAW-Dateien geprüft · ${items.length} falsch · ausgewählt: ` : '', scan?.scannedAt ? h('b', {}, String(sel.length)) : ''),
+        fixBtn);
+
+      const list = h('div', { class: 'pair-list' });
+      if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
+      if (scan?.running && !items.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` Prüfe Dateien… ${scan.done}/${scan.total || '?'}`));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine falschen RAW-Dateien gefunden.' : 'Noch nicht gesucht. Darkroom liest dazu nur die ersten Bytes jeder RAW-Datei.'));
+      else {
+        list.append(h('div', { class: 'geo-row fr-row head' }, allCb, h('span', {}, ''), h('span', {}, 'Datei'), h('span', {}, 'Inhalt'), h('span', {}, '')));
+        for (const it of items) list.append(this.row(it));
+      }
+      if (scan?.scannedAt) {
+        list.append(h('div', { class: 'muted small-text', style: 'padding:10px 4px' }, `Stand: ${new Date(scan.scannedAt * 1000).toLocaleString('de-DE')}`));
+      }
+      el.append(head, bar, list);
+    },
+
+    row(it) {
+      const st = this.state;
+      const blocked = it.live ? 'Live-Foto – nicht möglich' : it.external ? 'Externe Bibliothek – nicht möglich' : '';
+      const cb = h('input', { type: 'checkbox', disabled: !!blocked, checked: st.selected.has(it.id) });
+      cb.addEventListener('change', () => { cb.checked ? st.selected.add(it.id) : st.selected.delete(it.id); this.render(); });
+      const ext = (it.name || '').split('.').pop().toUpperCase();
+      const row = h('div', { class: 'geo-row fr-row' + (st.selected.has(it.id) ? ' selected' : '') }, cb,
+        h('img', { src: `/api/thumb/${it.id}`, loading: 'lazy', alt: '' }),
+        h('div', {}, h('div', { class: 'name' }, it.name),
+          h('div', { class: 'muted small-text' }, [fmtDate(it.date), fmtBytes(it.size), it.camera].filter(Boolean).join(' · ')),
+          blocked ? h('div', { class: 'warn small-text' }, blocked) : null),
+        h('div', {}, h('b', {}, it.label), h('div', { class: 'muted small-text' }, `als .${ext} gespeichert`)),
+        h('a', { href: `#/edit/${it.id}`, class: 'open', title: 'In Darkroom öffnen' }, 'Öffnen'));
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('a, input') || blocked) return;
+        cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
+      });
+      return row;
+    },
+
+    confirmFix(sel) {
+      const go = h('button', { class: 'primary' }, `${sel.length} korrigieren`);
+      const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
+      go.addEventListener('click', async () => {
+        go.disabled = true; cancel.disabled = true;
+        try {
+          this.state.data = await api('/api/fakeraw/fix', { method: 'POST', json: { ids: sel.map((it) => it.id) } });
+          modal(null);
+          this.render();
+          this.poll();
+        } catch (e) {
+          toast('Fehler: ' + e.message, { error: true });
+          go.disabled = false; cancel.disabled = false;
+        }
+      });
+      const kinds = [...new Set(sel.map((it) => it.label))].join(', ');
+      modal([
+        h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Datei' : 'Dateien'} korrigieren?`),
+        h('ul', { class: 'hint' },
+          h('li', {}, `Neu hochgeladen als ${kinds} mit passender Endung – dieselben Bilddaten, keine Qualitätsänderung.`),
+          h('li', {}, 'Alben, Favorit, Freigaben, Stichwörter, Bewertung, Beschreibung, Standort, Stapel und Darkroom-Versionen gehen mit.'),
+          h('li', {}, 'Die alten Dateien wandern in den Immich-Papierkorb und lassen sich dort wiederherstellen.'),
+          h('li', {}, 'Gesichter und Personen erkennt Immich für die neue Datei neu.')),
+        h('div', { class: 'actions' }, cancel, go),
+      ]);
+    },
+  };
+
+  const TOOLS = [cleanupTool, geoTool, fakeTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;

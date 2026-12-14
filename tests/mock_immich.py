@@ -99,7 +99,7 @@ def _dims(a):
             if a["type"] == "VIDEO":
                 st = (_ffprobe(a["data"], "stream=width,height").get("streams") or [{}])[0]
                 w, h = st.get("width", 100), st.get("height", 100)
-            elif a["originalFileName"].lower().endswith((".jpg", ".jpeg", ".png")):
+            elif a["originalFileName"].lower().endswith((".jpg", ".jpeg", ".png")) or a["data"][:3] == b"\xff\xd8\xff":
                 from PIL import Image
                 w, h = Image.open(io.BytesIO(a["data"])).size
             else:
@@ -216,7 +216,16 @@ def get(aid):
 def asset(aid: str): return dto(get(aid))
 
 @app.get("/api/assets/{aid}/original")
-def original(aid: str): return Response(get(aid)["data"], media_type="application/octet-stream")
+def original(aid: str, request: Request):
+    """like Immich: the file, with byte ranges"""
+    data = get(aid)["data"]
+    rng = request.headers.get("range")
+    if rng and rng.startswith("bytes="):
+        lo, _, hi = rng[6:].partition("-")
+        lo = int(lo or 0); hi = min(int(hi) if hi else len(data) - 1, len(data) - 1)
+        return Response(data[lo:hi + 1], status_code=206, media_type="application/octet-stream",
+                        headers={"Content-Range": f"bytes {lo}-{hi}/{len(data)}"})
+    return Response(data, media_type="application/octet-stream")
 
 THUMBS = {}
 @app.get("/api/assets/{aid}/thumbnail")
@@ -252,6 +261,10 @@ def playback(aid: str, request: Request):
 async def upload(assetData: UploadFile = File(...), fileCreatedAt: str = Form(...), fileModifiedAt: str = Form(...),
                  filename: str = Form(None), metadata: str = Form(None), deviceAssetId: str = Form(None), deviceId: str = Form(None)):
     data = await assetData.read()
+    # like Immich: a file it already has (same checksum, also in the trash) is not added again
+    ck = base64.b64encode(hashlib.sha1(data).digest()).decode()
+    if dup := next((a["id"] for a in ASSETS.values() if a.get("checksum") == ck), None):
+        return JSONResponse({"id": dup, "status": "duplicate"}, status_code=200)
     aid = add_asset(filename or assetData.filename, data, created=fileCreatedAt)
     if metadata:
         for it in json.loads(metadata): META[(aid, it["key"])] = it["value"]

@@ -1019,6 +1019,7 @@ async function sourceRecipe(id) {
   const r = info.draft || info.saved;
   return r ? { recipe: mergeRecipe(r, E_mode(info)), name: info.asset.name } : { recipe: null, name: info.asset.name };
 }
+const FAKE_LABEL = { jpeg: 'JPEG', png: 'PNG', heic: 'HEIC', avif: 'AVIF', webp: 'WebP' };
 function E_mode(info) { return info.asset.raw ? 'raw' : 'display'; }
 async function openSync(ids) {
   if (!ids.length) return;
@@ -1165,6 +1166,11 @@ async function openAsset(id) {
       h('span', {}, [ex.make, ex.model].filter(Boolean).join(' ')),
       h('span', {}, [ex.focalLength ? `${Math.round(ex.focalLength)} mm` : '', ex.fNumber ? `f/${ex.fNumber}` : '', ex.exposureTime ? `${ex.exposureTime}s` : '', ex.iso ? `ISO ${ex.iso}` : ''].filter(Boolean).join(' · ')),
     );
+    if (info.asset.fake) {
+      const ext = (info.asset.name || '').split('.').pop().toUpperCase();
+      $('#exif').append(h('span', { class: 'fake-raw', title: `Die Datei heißt .${ext}, enthält aber ein ${FAKE_LABEL[info.asset.fake] || info.asset.fake} (z. B. aus iCloud). Sie wird wie ein ${FAKE_LABEL[info.asset.fake] || info.asset.fake} bearbeitet. Korrigieren: Werkzeuge → Falsche RAWs.` },
+        `${FAKE_LABEL[info.asset.fake] || info.asset.fake}, kein RAW`));
+    }
     stageMsg(`<span class="spinner"></span>${info.asset.raw ? 'RAW wird entwickelt…' : 'Bild wird geladen…'}`);
     const fetchProxy = async () => {
       const r = await authFetch(proxyUrl(id));
@@ -1881,7 +1887,7 @@ function infoContent(a, ex, edit, exifId) {
   const W = a.w || ex.exifImageWidth, H = a.h || ex.exifImageHeight;
   const ext = (a.name || '').split('.').pop().toUpperCase();
   const size = W && H ? `${W} × ${H} px · ${(W * H / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MP` : '';
-  row('🖼', size || ext, [a.raw ? `RAW (${ext})` : ext, ex.fileSizeInByte ? fmtMB(ex.fileSizeInByte) : ''].filter(Boolean).join(' · '));
+  row('🖼', size || ext, [a.raw ? `RAW (${ext})` : a.fake ? `${FAKE_LABEL[a.fake] || a.fake} (als .${ext} gespeichert)` : ext, ex.fileSizeInByte ? fmtMB(ex.fileSizeInByte) : ''].filter(Boolean).join(' · '));
   // place
   const place = [ex.city, ex.state, ex.country].filter(Boolean).filter((x, i, l) => l.indexOf(x) === i).join(', ');
   if (place || ex.latitude != null) row('📍', place || 'Standort gespeichert', ex.latitude != null ? `${(+ex.latitude).toFixed(5)}, ${(+ex.longitude).toFixed(5)}` : '');
