@@ -476,7 +476,9 @@ export function initTools(ctx) {
           const a = st.data.apply;
           a.ok.forEach((x) => st.selected.delete(x.file));
           const warn = a.ok.filter((x) => x.warnings?.length).length;
+          const al = a.album;
           toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
+            (al ? (al.error ? ` Album „${al.name}“ fehlgeschlagen: ${al.error}` : ` Im Album „${al.name}“${al.created ? ' (neu angelegt)' : ''}.`) : '') +
             (a.failed.length ? ` ${a.failed.length} fehlgeschlagen: ${a.failed[0].error}` : '') +
             (warn ? ` ${warn} mit Hinweisen (Protokoll).` : ''), { error: !!a.failed.length, ms: 9000 });
         }
@@ -530,7 +532,7 @@ export function initTools(ctx) {
         return b;
       }));
       const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, h('span', { class: 'grow' }),
-        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} Dateien · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
+        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
 
       const list = h('div', { class: 'pair-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
@@ -636,10 +638,28 @@ export function initTools(ctx) {
       const bytes = sel.reduce((s, it) => s + (it.size || 0), 0);
       const go = h('button', { class: 'primary' }, `${sel.length} zuordnen`);
       const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
+      // optional: the Immich photos (and the originals) into an album - e.g. named like the folder
+      const folder = (this.state.data?.scan?.path || '').split('/').pop();
+      const albumOn = h('input', { type: 'checkbox', id: 'imp-album-on' });
+      const albumName = h('input', { type: 'text', id: 'imp-album', list: 'imp-albums', value: folder || this.state.albumName || '', placeholder: 'Albumname', disabled: true, style: 'flex:1;min-width:0' });
+      const albumList = h('datalist', { id: 'imp-albums' });
+      const albumHint = h('div', { class: 'hint' });
+      let known = [];
+      const hint = () => {
+        const n = albumName.value.trim();
+        const hit = known.find((a) => (a.name || '').trim().toLowerCase() === n.toLowerCase());
+        albumHint.textContent = !albumOn.checked ? '' : !n ? 'Bitte einen Namen eingeben.' : hit ? `Vorhandenes Album „${hit.name}“ (${hit.count} Fotos) – die Fotos kommen dazu.` : `Neues Album „${n}“ wird angelegt.`;
+        go.disabled = albumOn.checked && !n;
+      };
+      albumOn.addEventListener('change', () => { albumName.disabled = !albumOn.checked; if (albumOn.checked) albumName.focus(); hint(); });
+      albumName.addEventListener('input', hint);
+      api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); hint(); }).catch(() => {});
       go.addEventListener('click', async () => {
         go.disabled = true; cancel.disabled = true;
+        const album = albumOn.checked ? albumName.value.trim() : null;
+        if (album) this.state.albumName = album;
         try {
-          this.state.data = await api('/api/import/apply', { method: 'POST', json: { items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
+          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
           modal(null);
           this.render();
           this.poll();
@@ -650,11 +670,13 @@ export function initTools(ctx) {
       });
       modal([
         h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Original' : 'Originale'} hochladen und stapeln?`),
-        h('p', {}, `${sel.length} Dateien, zusammen ${fmtBytes(bytes)}${unsure ? ` – davon ${unsure} unsicher zugeordnet` : ''}.`),
+        h('p', {}, `${sel.length} ${sel.length === 1 ? 'Datei' : 'Dateien'}, zusammen ${fmtBytes(bytes)}${unsure ? ` – davon ${unsure} unsicher zugeordnet` : ''}.`),
         h('ul', { class: 'hint' },
           h('li', {}, 'Jedes Original kommt in den Stapel seines Fotos; das Foto in Immich bleibt oben sichtbar.'),
           h('li', {}, 'Alben, Favorit, Stichwörter und Sichtbarkeit (Archiv, gesperrt) werden übernommen.'),
           h('li', {}, 'Der Sicherungsordner bleibt unverändert.')),
+        h('div', { class: 'imp-album' }, h('label', { class: 'row gap', for: 'imp-album-on' }, albumOn, 'Zusätzlich in Album legen:'), albumName, albumList),
+        albumHint,
         h('div', { class: 'actions' }, cancel, go),
       ]);
     },

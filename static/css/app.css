@@ -950,3 +950,5 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .imp-dir { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .imp-dir:hover { background: var(--bg2); }
 .imp-dir .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-album { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.imp-album label { white-space: nowrap; }

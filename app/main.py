@@ -2911,7 +2911,21 @@ async def _import_one(rel: str, target_id: str) -> dict:
         return {"file": rel, "id": new_id, "target": target_id, "duplicate": up.get("status") == "duplicate", "warnings": warnings}
 
 
-async def _import_many(pairs: list[tuple[str, str]]):
+async def _album_for(name: str, ids: list[str]) -> dict:
+    """Put photos into the album with this name (created if there is none)."""
+    key = name.strip().casefold()
+    found = next((a for a in await immich.albums() if (a.get("albumName") or "").strip().casefold() == key), None)
+    if found:
+        for k in range(0, len(ids), 500):
+            await immich.album_add(found["id"], ids[k:k + 500])
+        return {"name": found.get("albumName"), "id": found["id"], "created": False, "added": len(ids)}
+    al = await immich.album_create(name.strip(), ids[:500])
+    for k in range(500, len(ids), 500):
+        await immich.album_add(al["id"], ids[k:k + 500])
+    return {"name": name.strip(), "id": al["id"], "created": True, "added": len(ids)}
+
+
+async def _import_many(pairs: list[tuple[str, str]], album: str | None = None):
     j = importer.apply_state
     try:
         for rel, tid in pairs:
@@ -2923,6 +2937,14 @@ async def _import_many(pairs: list[tuple[str, str]]):
                 log.warning("import %s: %s", rel, msg)
                 j["failed"].append({"file": rel, "error": str(msg)[:300]})
             j["done"] += 1
+        # the Immich photos (on top of their stacks) and the originals into the album
+        ids = list(dict.fromkeys(i for x in j["ok"] for i in (x["target"], x["id"])))
+        if album and ids:
+            try:
+                j["album"] = await _album_for(album, ids)
+            except Exception as e:
+                log.warning("import album %s: %s", album, e)
+                j["album"] = {"name": album, "error": str(getattr(e, "detail", e))[:300]}
     finally:
         j["running"] = False
 
@@ -2978,8 +3000,12 @@ async def import_apply(body: dict = Body(...)):
         if not it or not it.get("target") or it["target"]["id"] != t or it["status"] not in ("sure", "unsure"):
             raise HTTPException(400, f"Unbekannte Zuordnung: {f}")
         todo.append((f, t))
-    importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[])
-    asyncio.create_task(_import_many(todo))
+    album = body.get("album")
+    if album is not None and (not isinstance(album, str) or len(album.strip()) > 200):
+        raise HTTPException(400, "Ungültiger Albumname")
+    album = (album or "").strip() or None
+    importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[], album=None)
+    asyncio.create_task(_import_many(todo, album))
     return _import_view()
 
 

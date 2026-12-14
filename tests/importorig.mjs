@@ -130,6 +130,7 @@ ok(it2['IMG_5000.CR2'] === 'present' && it2['IMG_5001.CR2'] === 'present' && it2
 
 // ---------------------------------------------------------------- folder picker: scan only a subfolder
 original('2023/Ausflug/IMG_4000.CR2', '2023:08:01 11:00:00');
+const tD = await target('IMG_4000.jpg', '2023-08-01T11:00:00.000Z');
 ok((await api('/api/import/dirs?path=' + encodeURIComponent('../..'))).status === 400, 'picker: nothing outside the folder');
 const top = (await api('/api/import/dirs')).body;
 ok(top.path === '' && top.dirs.map((d) => d.name).join() === '2023,2024' && top.files === 1, 'top level: ' + JSON.stringify(top));
@@ -146,6 +147,24 @@ await page.waitForFunction(() => /\/2023\/Ausflug/.test(document.querySelector('
 await page.waitForTimeout(300);
 const scan3 = (await api('/api/import')).body.scan;
 ok(scan3.path === '2023/Ausflug' && scan3.files === 1 && scan3.items[0].file === '2023/Ausflug/IMG_4000.CR2', 'only the subfolder scanned: ' + JSON.stringify({ path: scan3.path, files: scan3.files }));
+// into an album named like the folder (new)
+await page.click('.imp-tabs button[data-tab=sure]');
+ok(/1 zuordnen/.test(await page.textContent('.tool-bar button.primary')), 'subfolder pair preselected');
+await page.click('.tool-bar button.primary');
+await page.waitForSelector('#imp-album');
+ok(await page.inputValue('#imp-album') === 'Ausflug' && await page.isDisabled('#imp-album'), 'album name suggested from the folder, off by default');
+await page.check('#imp-album-on');
+await page.waitForFunction(() => /Neues Album „Ausflug“/.test(document.querySelector('#modal-box').textContent));
+await page.fill('#imp-album', 'urlaub');
+await page.waitForFunction(() => /Vorhandenes Album „Urlaub“/.test(document.querySelector('#modal-box').textContent));
+await page.fill('#imp-album', 'Ausflug 2023');
+await page.screenshot({ path: `${out}/import_album.png` });
+await page.click('#modal-box .actions .primary');
+await page.waitForFunction(() => /Im Album „Ausflug 2023“ \(neu angelegt\)/.test(document.body.textContent), null, { timeout: 30000 });
+const st4 = await state();
+const nD = Object.values(st4.assets).find((a) => a.originalFileName === 'IMG_4000.CR2');
+ok(st4.assets[tD].albums.includes('Ausflug 2023') && nD?.albums.includes('Ausflug 2023'), 'photo and original in the new album');
+ok(!st4.assets[tA].albums.includes('Ausflug 2023'), 'nothing else in it');
 await page.reload();
 await page.waitForSelector('.imp-folder');
 ok(/\/2023\/Ausflug/.test(await page.textContent('.imp-folder')), 'chosen folder kept after reload');

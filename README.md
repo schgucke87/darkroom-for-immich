@@ -539,6 +539,11 @@ Ortszeit):
 - **Ohne Partner** und **Schon in Immich** (gleicher Name und gleiche Größe) werden nur angezeigt.
 - Darkrooms eigene Ergebnisse (`_edit`, HDR, Pano, Entrauscht) gelten nicht als Partner.
 
+**Album aus dem Ordner:** Ist der Sicherungsordner nach Alben sortiert, kannst du beim Zuordnen
+„Zusätzlich in Album legen“ anhaken. Vorgeschlagen wird der Name des gewählten Ordners, vorhandene
+Alben werden zur Auswahl angeboten (Groß-/Kleinschreibung egal). Gibt es das Album schon, kommen die
+Fotos dazu, sonst wird es angelegt. Ins Album kommen die zugeordneten Immich-Fotos und ihre Originale.
+
 Beim Zuordnen bleibt das Foto aus Immich oben im Stapel (die Zeitachse sieht aus wie vorher), ein
 bestehender Stapel wird erweitert. Das Original übernimmt Alben, Favorit, Stichwörter und
 Sichtbarkeit (Archiv, gesperrt). Gelesene Aufnahmedaten merkt sich Darkroom
@@ -565,7 +570,7 @@ Ist das Repository privat, stelle das Paket in GitHub unter *Packages → Packag
 
 Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige Rechte:
 `asset.read`, `asset.view`, `asset.download`, `asset.upload`, `asset.update`, `asset.delete`,
-`asset.copy`, `album.read`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
+`asset.copy`, `album.read`, `album.create`, `albumAsset.create`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
 `tag.read`, `tag.create`, `tag.asset`.
 
 ### 3. Container anlegen
