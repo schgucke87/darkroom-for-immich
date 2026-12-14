@@ -371,7 +371,7 @@ def _aimask_path(asset: dict, kind: str) -> Path:
 
 def _proxy_cache_path(asset: dict, size: int) -> Path:
     key = asset.get("checksum") or asset["id"]
-    name = hashlib.sha1(f"{key}:{size}:3".encode()).hexdigest()[:16]
+    name = hashlib.sha1(f"{key}:{size}:4".encode()).hexdigest()[:16]
     return DATA / "proxies" / f"{asset['id']}-{name}.drk"
 
 

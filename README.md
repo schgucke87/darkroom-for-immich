@@ -776,13 +776,16 @@ RAW-Grundhelligkeit: LibRaw entwickelt mit überblendeten Lichtern (Zeichnung in
 Bereichen). Dabei skaliert LibRaw die Weißabgleich-Faktoren am größten statt am kleinsten Wert, was das
 ganze Foto um max/min der Faktoren abdunkelt (bei Tageslicht etwa 1 EV). Darkroom gleicht das pro Foto
 wieder aus; die Mitteltöne liegen wie bei normaler Entwicklung, die Lichter bleiben über Weiß erhalten
-(„Lichter“ holt sie zurück). Dazu kommt eine feste Grundbelichtung von +0,5 EV wie bei anderen
-RAW-Entwicklern.
+(„Lichter“ holt sie zurück). Dazu kommt eine feste Grundbelichtung von +1 EV: Die Mitteltöne liegen
+dann etwa so hell wie im JPEG der Kamera (verglichen an Canon- und Nikon-RAWs).
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in
 `static/js/shader.js` und `static/js/recipe.js`). Kontrast dreht um das Mittelgrau und hebt die Lichter
 so weit an, wie er die Schatten absenkt.
+„Tiefen“ hellt vor allem die unteren Mitteltöne auf (etwa ein Gesicht im Schatten), die
+tiefsten Schatten nur wenig – so bleibt das Bild satt und Rauschen in den Schwarztönen kommt
+nicht hoch. Abgeglichen an einem Foto mit Lightroom-Einstellungen in der XMP.
 
 ## Tests
 

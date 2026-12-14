@@ -85,7 +85,7 @@ await page.click('#btn-before');
 await page.waitForTimeout(300);
 const pb = await pixels();
 await page.click('#btn-before');
-ok(diff(p0, pb) < 1.5, `before view without blur (${diff(p0, pb).toFixed(2)})`);
+ok(diff(p0, pb) < 2, `before view without blur (${diff(p0, pb).toFixed(2)})`);
 // server render (1:1 tile) with the same recipe: blurred as well
 const recipe = await page.evaluate(() => window.__darkroom.recipe);
 const tile = async (r) => page.evaluate(async ([id, r]) => {

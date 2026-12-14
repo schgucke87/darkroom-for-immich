@@ -36,7 +36,7 @@ M_709_TO_2020 = np.array(
     [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.0880, 0.8956]], np.float32
 )
 GREY = 0.18
-RAW_BASELINE = 2.0**0.5
+RAW_BASELINE = 2.0**1.0  # +1 EV: midtones like the camera's own JPEG
 YG = 0.4614  # sRGB encoding of 0.18
 
 # blur radii for local adjustments, as a fraction of the image's long edge
@@ -178,7 +178,7 @@ def _decode_raw(data: bytes) -> Decoded:
             user_flip=None,  # honour the camera orientation
         )
         gain = _blend_gain(raw)
-    # baseline exposure (+0.5 EV) similar to what other raw converters apply
+    # baseline exposure (+1 EV): mid tones about as bright as the camera's JPEG
     img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * gain / 65535.0)
     return Decoded(img=img, mode="raw")
 
@@ -287,6 +287,7 @@ def blur_maps(img: np.ndarray) -> dict[str, np.ndarray]:
         "c": gauss(ll, SIGMA_CLARITY * L),
         "b": gauss(ll, SIGMA_BASE * L),
     }
+
 
 
 # ---------------------------------------------------------------- curves
@@ -651,7 +652,8 @@ def tone_params(r: dict) -> dict:
 
 
 # slider strengths (raw tone curve, local shadows): the same numbers in shader.js / recipe.js
-TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=2.4, sh_hi=1.2, sh_lo=-5.0)
+TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=2.4, sh_hi=1.2, sh_lo=-4.0, hl=1.6, hl_lo=-1.5, hl_hi=2.5,
+          sh_deep=0.15, sh_d0=-6.5, sh_d1=-2.5)
 
 
 def tone_params_v(contrast, whites, blacks) -> dict:
@@ -1004,7 +1006,7 @@ def render(
     off = np.float32(ev - math.log2(GREY)) if not np.ndim(ev) else (ev - math.log2(GREY)).astype(np.float32)
     bt, bc, bb = lt + off, lc + off, lb + off
     sh, hl = loc["shadows"] / 100.0, loc["highlights"] / 100.0
-    bb2 = bb + sh * TC["sh"] * (1 - smoothstep(TC["sh_lo"], TC["sh_hi"], bb)) + hl * 1.6 * smoothstep(-1.5, 2.5, bb)
+    bb2 = bb + sh * TC["sh"] * (1 - smoothstep(TC["sh_lo"], TC["sh_hi"], bb)) * (TC["sh_deep"] + (1 - TC["sh_deep"]) * smoothstep(TC["sh_d0"], TC["sh_d1"], bb)) + hl * TC["hl"] * smoothstep(TC["hl_lo"], TC["hl_hi"], bb)
     v2 = bb2 + (v - bb)
     mid = smoothstep(-8.0, -3.0, v) * (1 - smoothstep(1.5, 3.5, v))
     v2 = (
