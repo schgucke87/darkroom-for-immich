@@ -523,9 +523,11 @@ Liegen die Kamera-Originale (z. B. CR2/CR3) separat gesichert, während in Immic
 iCloud stecken, bringt **Werkzeuge → Originale zuordnen** sie zusammen: Jedes Original wird zu
 „seinem“ Foto in Immich hochgeladen und mit ihm gestapelt.
 
-Einrichtung: Den Sicherungsordner in den Container einbinden, z. B. `/mnt/user/Fotos/Originale` →
-`/import` (Unraid-Vorlage: „Originals to import“, nur lesen). Unterordner werden mit durchsucht; am
-Ordner ändert Darkroom nichts. Anderer Pfad im Container: `IMPORT_DIR`.
+Einrichtung: Den Sicherungsordner einmal in den Container einbinden, ruhig eine Ebene höher, z. B.
+`/mnt/user/Fotos` → `/import` (Unraid-Vorlage: „Originals to import“, nur lesen). Im Werkzeug wählst
+du dann über den Ordner-Knopf (📁) gezielt einen Unterordner, etwa `/Originale/2023` – durchsucht
+wird er samt seiner Unterordnern; die Wahl bleibt gespeichert. Am Ordner ändert Darkroom nichts.
+Anderer Pfad im Container: `IMPORT_DIR`.
 
 Zuordnung (Aufnahmezeit aus den EXIF-Daten der Datei gegen die Aufnahmezeit in Immich, beide als
 Ortszeit):

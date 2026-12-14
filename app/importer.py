@@ -113,9 +113,53 @@ class Importer:
         return p
 
     # ------------------------------------------------------------- scan
-    def _files(self) -> list[tuple[str, int, float]]:
+    def subdir(self, rel: str | None) -> Path:
+        """a folder inside the import folder ('' = the folder itself)"""
+        rel = (rel or "").strip("/")
+        p = (self.dir / rel).resolve()
+        if not p.is_relative_to(self.dir.resolve()) or not p.is_dir():
+            raise ValueError("Ordner nicht gefunden")
+        return p
+
+    def list_dirs(self, rel: str | None) -> dict:
+        """the subfolders of a folder (for the folder picker), with the number of
+        photo files directly in each"""
+        base = self.subdir(rel)
+        root = self.dir.resolve()
+        dirs = []
+        try:
+            entries = sorted(os.scandir(base), key=lambda e: e.name.lower())
+        except OSError as e:
+            raise ValueError(f"Ordner nicht lesbar: {e}")
+        files_here = 0
+        for e in entries:
+            if e.name.startswith((".", "@")):
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    n, sub = 0, False
+                    try:
+                        with os.scandir(e.path) as it:
+                            for x in it:
+                                if x.name.startswith((".", "@")):
+                                    continue
+                                if x.is_dir(follow_symlinks=False):
+                                    sub = True
+                                elif x.name.rsplit(".", 1)[-1].lower() in EXTS:
+                                    n += 1
+                    except OSError:
+                        pass
+                    dirs.append({"name": e.name, "path": str(Path(e.path).resolve().relative_to(root)), "files": n, "sub": sub})
+                elif e.name.rsplit(".", 1)[-1].lower() in EXTS:
+                    files_here += 1
+            except OSError:
+                continue
+        rel_out = "" if base == root else str(base.relative_to(root))
+        return {"path": rel_out, "dirs": dirs, "files": files_here}
+
+    def _files(self, rel: str = "") -> list[tuple[str, int, float]]:
         out = []
-        for root, dirs, files in os.walk(self.dir, followlinks=False):
+        for root, dirs, files in os.walk(self.subdir(rel), followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith((".", "@")))
             for f in sorted(files):
                 if f.startswith(".") or f.rsplit(".", 1)[-1].lower() not in EXTS:
@@ -125,7 +169,10 @@ class Importer:
                     st = p.stat()
                 except OSError:
                     continue
-                out.append((str(p.relative_to(self.dir)), st.st_size, st.st_mtime))
+                rp = p.resolve()
+                if not rp.is_relative_to(self.dir.resolve()):
+                    continue  # a link out of the import folder
+                out.append((str(rp.relative_to(self.dir.resolve())), st.st_size, st.st_mtime))
         return out
 
     def _read_exif(self, rels: list[str]) -> dict[str, dict]:
@@ -160,9 +207,10 @@ class Importer:
                 return out
             page += 1
 
-    def start(self, run_in_thread, is_edit, fake_of) -> dict:
+    def start(self, run_in_thread, is_edit, fake_of, rel: str = "") -> dict:
         if not self.state["running"]:
-            self.state |= {"running": True, "phase": "Dateien suchen", "done": 0, "total": 0, "error": None}
+            self.subdir(rel)  # raises for a folder outside / missing
+            self.state |= {"running": True, "phase": "Dateien suchen", "done": 0, "total": 0, "error": None, "path": (rel or "").strip("/")}
             asyncio.create_task(self._scan(run_in_thread, is_edit, fake_of))
         return self.state
 
@@ -172,7 +220,8 @@ class Importer:
         try:
             if not self.available():
                 raise RuntimeError(f"Import-Ordner {self.dir} nicht gefunden")
-            files = await run_in_thread(self._files)
+            rel = st.get("path") or ""
+            files = await run_in_thread(self._files, rel)
             st |= {"phase": "Aufnahmedaten lesen", "total": len(files)}
             todo = [r for r, size, mt in files if (c := self.exif.get(r)) is None or c.get("size") != size or c.get("mtime") != mt]
             st["done"] = len(files) - len(todo)
@@ -183,8 +232,9 @@ class Importer:
                 for r in part:
                     self.exif[r] = (got.get(r) or {}) | {"size": meta[r][0], "mtime": meta[r][1]}
                 st["done"] += len(part)
-            keep = set(meta)
-            self.exif = {k: v for k, v in self.exif.items() if k in keep}
+            # forget files that are gone from the scanned folder (other folders keep theirs)
+            pre = rel + "/" if rel else ""
+            self.exif = {k: v for k, v in self.exif.items() if k in meta or not k.startswith(pre)}
             self.cache_path.write_text(json.dumps(self.exif))
             st |= {"phase": "Immich-Fotos lesen", "done": 0, "total": 0}
             assets = [a for a in await self._index() if not is_edit(a)]
@@ -283,7 +333,7 @@ class Importer:
         self.save()
 
     def save(self):
-        keep = {k: self.state.get(k) for k in ("items", "counts", "scannedAt", "seconds", "files")}
+        keep = {k: self.state.get(k) for k in ("items", "counts", "scannedAt", "seconds", "files", "path")}
         self.path.write_text(json.dumps(keep))
 
     # ------------------------------------------------------------- thumbnails

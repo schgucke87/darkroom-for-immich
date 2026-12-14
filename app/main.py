@@ -2937,11 +2937,29 @@ async def import_state():
 
 
 @app.post("/api/import/scan")
-async def import_scan():
+async def import_scan(body: dict | None = Body(None)):
+    """Scan the import folder, or one of its subfolders (body.path)."""
     if not importer.available():
         raise HTTPException(400, f"Import-Ordner {importer.dir} nicht gefunden – in Unraid den Pfad /import einbinden")
-    importer.start(run_in_threadpool, _is_derived, KINDS.fake)
+    rel = (body or {}).get("path") or ""
+    if not isinstance(rel, str):
+        raise HTTPException(400, "Ungültiger Ordner")
+    try:
+        importer.start(run_in_threadpool, _is_derived, KINDS.fake, rel)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return _import_view()
+
+
+@app.get("/api/import/dirs")
+async def import_dirs(path: str = ""):
+    """Folder picker: the subfolders of a folder inside the import folder."""
+    if not importer.available():
+        raise HTTPException(400, f"Import-Ordner {importer.dir} nicht gefunden")
+    try:
+        return await run_in_threadpool(importer.list_dirs, path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/import/apply")

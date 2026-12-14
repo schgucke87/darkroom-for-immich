@@ -943,3 +943,10 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .imp-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .imp-tabs button.active { background: var(--sel2); border-color: var(--accent2); }
 .imp-row.unsure .warn { color: var(--warn, #e0a34f); }
+.imp-folder { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-crumbs { font-size: 13px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.imp-crumbs a { color: var(--accent2); text-decoration: none; }
+.imp-picker { max-height: 50vh; min-width: min(480px, 80vw); overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.imp-dir { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.imp-dir:hover { background: var(--bg2); }
+.imp-dir .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -441,13 +441,14 @@ export function initTools(ctx) {
   const importTool = {
     id: 'import',
     title: 'Originale zuordnen',
-    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200 },
+    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null },
 
     async load(refresh) {
       const st = this.state;
       const first = !st.data;
       try {
-        st.data = await api(refresh ? '/api/import/scan' : '/api/import', refresh ? { method: 'POST' } : undefined);
+        st.data = await api(refresh ? '/api/import/scan' : '/api/import', refresh ? { method: 'POST', json: { path: st.folder ?? st.data?.scan?.path ?? '' } } : undefined);
+        if (st.folder == null) st.folder = st.data.scan?.path || '';
         if (first || refresh) this.preselect();
       } catch (e) {
         toast('Originale zuordnen: ' + e.message, { error: true, ms: 8000 });
@@ -512,9 +513,13 @@ export function initTools(ctx) {
       }
 
       const busy = scan?.running || ap?.running;
-      const scanBtn = h('button', { disabled: busy },
-        scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : (scan?.scannedAt ? 'Neu scannen' : 'Ordner durchsuchen'));
+      const folder = st.folder ?? scan?.path ?? '';
+      const scanned = scan?.scannedAt && (scan.path || '') === folder;
+      const scanBtn = h('button', { disabled: busy, class: scanned ? '' : 'primary' },
+        scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : (scanned ? 'Neu scannen' : 'Ordner durchsuchen'));
       scanBtn.addEventListener('click', () => this.load(true));
+      const pickBtn = h('button', { class: 'imp-folder', disabled: busy, title: 'Unterordner auswählen' }, '📁 ', h('span', {}, '/' + folder), ' ▾');
+      pickBtn.addEventListener('click', () => this.pickFolder(folder));
       const goBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
         ap?.running ? `Lade hoch… ${ap.done}/${ap.total}` : `${sel.length} zuordnen`);
       goBtn.addEventListener('click', () => this.confirm(sel));
@@ -524,7 +529,7 @@ export function initTools(ctx) {
         b.addEventListener('click', () => { st.tab = k; st.shown = 200; this.render(); });
         return b;
       }));
-      const bar = h('div', { class: 'tool-bar' }, scanBtn, tabs, h('span', { class: 'grow' }),
+      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, h('span', { class: 'grow' }),
         scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} Dateien · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
 
       const list = h('div', { class: 'pair-list' });
@@ -575,6 +580,55 @@ export function initTools(ctx) {
         cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
       });
       return row;
+    },
+
+    // folder picker: browse the subfolders of the import folder, scan one of them
+    async pickFolder(start) {
+      const st = this.state;
+      const body = h('div', { class: 'imp-picker' });
+      const crumbs = h('div', { class: 'imp-crumbs' });
+      const choose = h('button', { class: 'primary' }, 'Diesen Ordner durchsuchen');
+      const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
+      let cur = start || '';
+      const show = async (path) => {
+        body.innerHTML = '<div class="hint"><span class="spinner"></span> Lädt…</div>';
+        let d;
+        try { d = await api(`/api/import/dirs?path=${encodeURIComponent(path)}`); } catch (e) {
+          if (path) return show(''); // folder gone: back to the top
+          body.textContent = 'Fehler: ' + e.message; return;
+        }
+        cur = d.path;
+        crumbs.innerHTML = '';
+        const parts = cur ? cur.split('/') : [];
+        const top = h('a', { href: '#', 'data-path': '' }, st.data?.dir || '/import');
+        crumbs.append(top);
+        parts.forEach((p, i) => crumbs.append(' / ', h('a', { href: '#', 'data-path': parts.slice(0, i + 1).join('/') }, p)));
+        crumbs.querySelectorAll('a').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); show(a.dataset.path); }));
+        body.innerHTML = '';
+        if (cur) {
+          const up = h('div', { class: 'imp-dir up' }, '↩ ', h('span', {}, '..'));
+          up.addEventListener('click', () => show(parts.slice(0, -1).join('/')));
+          body.append(up);
+        }
+        for (const x of d.dirs) {
+          const row = h('div', { class: 'imp-dir', 'data-path': x.path }, '📁 ', h('span', { class: 'n' }, x.name),
+            h('span', { class: 'muted small-text' }, [x.files ? `${x.files} ${x.files === 1 ? 'Bild' : 'Bilder'}` : '', x.sub ? 'Unterordner' : ''].filter(Boolean).join(' · ')));
+          row.addEventListener('click', () => show(x.path));
+          body.append(row);
+        }
+        if (!d.dirs.length) body.append(h('div', { class: 'muted', style: 'padding:8px' }, 'Keine Unterordner.'));
+        choose.textContent = `„/${cur}“ durchsuchen`;
+        here.textContent = d.files ? `${d.files} ${d.files === 1 ? 'Bild' : 'Bilder'} direkt in diesem Ordner, dazu alle Unterordner.` : 'Durchsucht wird der gewählte Ordner samt Unterordnern.';
+      };
+      choose.addEventListener('click', () => {
+        st.folder = cur;
+        modal(null);
+        this.load(true);
+      });
+      const here = h('p', { class: 'hint' });
+      modal([h('h3', {}, 'Ordner wählen'), crumbs, body, here,
+        h('div', { class: 'actions' }, cancel, choose)]);
+      await show(cur);
     },
 
     confirm(sel) {

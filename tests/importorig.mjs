@@ -127,5 +127,27 @@ await page.waitForTimeout(500);
 const scan2 = (await api('/api/import')).body.scan;
 const it2 = Object.fromEntries(scan2.items.map((i) => [i.name, i.status]));
 ok(it2['IMG_5000.CR2'] === 'present' && it2['IMG_5001.CR2'] === 'present' && it2['IMG_5002.CR2'] === 'unsure', 'rescan: ' + JSON.stringify(it2));
+
+// ---------------------------------------------------------------- folder picker: scan only a subfolder
+original('2023/Ausflug/IMG_4000.CR2', '2023:08:01 11:00:00');
+ok((await api('/api/import/dirs?path=' + encodeURIComponent('../..'))).status === 400, 'picker: nothing outside the folder');
+const top = (await api('/api/import/dirs')).body;
+ok(top.path === '' && top.dirs.map((d) => d.name).join() === '2023,2024' && top.files === 1, 'top level: ' + JSON.stringify(top));
+await page.click('.imp-folder');
+await page.waitForSelector('.imp-dir[data-path="2024"]');
+ok(/4 Bilder/.test(await page.textContent('.imp-dir[data-path="2024"]')), 'picker shows the number of photos');
+await page.click('.imp-dir[data-path="2023"]');
+await page.waitForSelector('.imp-dir[data-path="2023/Ausflug"]');
+await page.click('.imp-dir[data-path="2023/Ausflug"]');
+await page.waitForFunction(() => /\/2023\/Ausflug/.test(document.querySelector('#modal-box .actions .primary')?.textContent || ''));
+await page.screenshot({ path: `${out}/import_picker.png` });
+await page.click('#modal-box .actions .primary');
+await page.waitForFunction(() => /\/2023\/Ausflug/.test(document.querySelector('.imp-folder')?.textContent || '') && /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || ''), null, { timeout: 30000 });
+await page.waitForTimeout(300);
+const scan3 = (await api('/api/import')).body.scan;
+ok(scan3.path === '2023/Ausflug' && scan3.files === 1 && scan3.items[0].file === '2023/Ausflug/IMG_4000.CR2', 'only the subfolder scanned: ' + JSON.stringify({ path: scan3.path, files: scan3.files }));
+await page.reload();
+await page.waitForSelector('.imp-folder');
+ok(/\/2023\/Ausflug/.test(await page.textContent('.imp-folder')), 'chosen folder kept after reload');
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();
