@@ -188,8 +188,11 @@ def to_recipe(t: dict, raw_orientation: int | None = 1, as_shot_kelvin: float | 
         notes.append("Gradationskurve")
     # effects
     if abs(_num(t, "PostCropVignetteAmount")) > 0:
-        r["vignette"] = {"amount": clamp(_num(t, "PostCropVignetteAmount")), "midpoint": _num(t, "PostCropVignetteMidpoint", 50),
-                         "feather": _num(t, "PostCropVignetteFeather", 50)}
+        # the converter's midpoint / feather span a different radius: its 9 / 100 darkens from about
+        # a fifth of the way out to the corners, which is our 50 / 65 (measured on an export)
+        r["vignette"] = {"amount": clamp(_num(t, "PostCropVignetteAmount")),
+                         "midpoint": round(45 + 0.5 * _num(t, "PostCropVignetteMidpoint", 50)),
+                         "feather": round(0.65 * _num(t, "PostCropVignetteFeather", 50))}
         notes.append("Vignette")
     if _num(t, "GrainAmount") > 0:
         r["grain"] = {"amount": clamp(_num(t, "GrainAmount"), 0, 100), "size": _num(t, "GrainSize", 25)}

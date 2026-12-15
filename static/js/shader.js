@@ -343,10 +343,10 @@ void main(){
   if (uVigAmt != 0.0) {
     float rr = length((uvo - 0.5)*2.0) / sqrt(2.0);
     float w = smoothstep(uVigMid - uVigFeather*0.5, uVigMid + uVigFeather*0.5 + 0.01, rr);
-    vec3 l2 = srgbDec3(y);
-    if (uVigAmt < 0.0) l2 = l2 * (1.0 + uVigAmt*w);
-    else l2 = l2 + (1.0 - l2)*(uVigAmt*w);
-    y = srgbEnc3(l2);
+    // on display values, squared: -100 black, about -2.5 EV at -58; bright parts kept a little
+    float yl = clamp(dot(y, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    if (uVigAmt < 0.0) { float f = 1.0 + uVigAmt*w*(1.0 - 0.3*smoothstep(0.5, 0.95, yl)); y = y*f*f; }
+    else { float f = 1.0 - uVigAmt*w; y = 1.0 - (1.0 - y)*f*f; }
   }
 
   // ---- grain

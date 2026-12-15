@@ -805,6 +805,11 @@ dort deutlich näher an das Kamera-JPEG bringt. Er wirkt nach der Tonwertkurve, 
 darauf. Umschaltbar unter Grundeinstellungen → Profil (Kamera / Neutral); neue DNGs aus „Entrauschen“
 übernehmen ihn.
 
+Vignette: wirkt auf die Anzeigewerte und quadratisch – −100 macht die Ecken schwarz, −58 dunkelt sie
+um gut zwei Blenden ab; helle Bildteile werden etwas geschont. Beim XMP-Import werden Mittelpunkt und
+weiche Kante auf Darkrooms Radius umgerechnet (abgeglichen an einem Export mit starker Vignette);
+die Rundheit wird nicht übernommen.
+
 ## Tests
 
 ```bash

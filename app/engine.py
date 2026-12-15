@@ -1187,12 +1187,14 @@ def render(
         mp, fe = vg["midpoint"] / 100.0, vg["feather"] / 100.0
         w = smoothstep(mp - fe * 0.5, mp + fe * 0.5 + 0.01, rr)
         amt = vg["amount"] / 100.0
-        lin = srgb_decode(y)
+        # on display values, squared: -100 black, about -2.5 EV at -58; bright parts kept a little
         if amt < 0:
-            lin = lin * (1 + amt * w)[..., None]
+            yl = np.clip(y @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0, 1)
+            f = 1 + amt * w * (1 - 0.3 * smoothstep(0.5, 0.95, yl))
+            y = y * (f * f)[..., None]
         else:
-            lin = lin + (1 - lin) * (amt * w)[..., None]
-        y = srgb_encode(lin)
+            f = 1 - amt * w
+            y = 1 - (1 - y) * (f * f)[..., None]
 
     # --- grain
     gr = r["grain"]
