@@ -798,6 +798,9 @@ entf.“ wirken, ist kein einfacher Weichzeichner mehr, sondern kantenerhaltend 
 dann glättet ein geführter Filter innerhalb von Flächen, lässt aber Kanten ab etwa 0,6 EV stehen.
 Ein Arm vor hellem Himmel wird so mit aufgehellt statt dunkel umrandet, und Äste behalten ihren
 Kontrast. Der Browser bekommt diese Ebene in voller Vorschaugröße.
+„Klarheit“ nutzt ebenfalls eine kantenerhaltende Umgebung (`clarity_base`, geführter Filter,
+Kanten ab etwa 0,9 EV bleiben stehen); starke Klarheit, etwa in einer Himmelmaske, legt so keinen
+hellen Saum mehr an Balken oder Äste vor dem Himmel.
 
 Kamera-Look (RAW): Beim Öffnen eines RAWs wird aus dem eingebetteten JPEG der Kamera ein
 Ausgangs-Look für genau dieses Foto berechnet (`app/look.py`): eine Tonkurve auf der Helligkeit

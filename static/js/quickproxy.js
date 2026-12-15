@@ -13,7 +13,7 @@ import { defaultRecipe, toneParams } from './recipe.js';
 
 const YC = [0.2627, 0.678, 0.0593];
 const GREY = 0.18, YG = 0.4614;
-const SIGMA_TEXTURE = 0.0015, SIGMA_CLARITY = 0.012, SIGMA_BASE = 0.015, BASE_DETAIL = 0.0015, BASE_EPS = 0.35;
+const SIGMA_TEXTURE = 0.0015, SIGMA_CLARITY = 0.012, SIGMA_BASE = 0.015, BASE_DETAIL = 0.0015, BASE_EPS = 0.35, CLARITY_EPS = 0.8;
 const M709_2020 = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.088, 0.8956]];
 
 const srgbDec = (y) => (y <= 0.04045 ? y / 12.92 : ((y + 0.055) / 1.055) ** 2.4);
@@ -194,7 +194,7 @@ export function buildQuickProxy(img, raw, full) {
   const t = gauss(ll, w, h, SIGMA_TEXTURE * Lmax);
   // clarity / base maps: quarter size, blurred there (sigma / 4)
   const q = shrink(ll, w, h, 4);
-  const c = gauss(q.a, q.qw, q.qh, (SIGMA_CLARITY * Lmax) / 4);
+  const c = guidedSelf(q.a, q.qw, q.qh, Math.max(1, (SIGMA_CLARITY * Lmax) / 4), CLARITY_EPS);
   // edge-aware base (engine.tone_base, without the coarse median: a stand-in until the real preview)
   const qL = Math.max(q.qw, q.qh);
   const bb = guidedSelf(medianHV(q.a, q.qw, q.qh, Math.max(1, Math.round(BASE_DETAIL * qL))), q.qw, q.qh, Math.max(1, SIGMA_BASE * qL), BASE_EPS);

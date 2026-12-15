@@ -48,6 +48,7 @@ BASE_DETAIL_MAX = 24
 BASE_COARSE = 3
 BASE_EPS = 0.35  # EV^2: steps of more than ~0.6 EV stay sharp
 BASE_EDGE = 2048
+CLARITY_EPS = 0.8  # EV^2: guided filter of the Clarity base
 
 # lens blur: working size (long edge) and largest blur radius (fraction of the
 # long edge at amount 100)
@@ -301,7 +302,7 @@ def blur_maps(img: np.ndarray) -> dict[str, np.ndarray]:
     L = max(img.shape[:2])
     return {
         "t": gauss(ll, SIGMA_TEXTURE * L),
-        "c": gauss(ll, SIGMA_CLARITY * L),
+        "c": clarity_base(ll),
         "b": tone_base(ll),
     }
 
@@ -340,6 +341,19 @@ def guided_self(p: np.ndarray, sigma: float, eps: float) -> np.ndarray:
     a = var / (var + eps)
     b = mean - a * mean
     return (gauss(a, sigma) * p + gauss(b, sigma)).astype(np.float32)
+
+
+def clarity_base(ll: np.ndarray) -> np.ndarray:
+    """Base of Clarity: edge-aware too (guided filter, steps of more than
+    about 0.9 EV kept), so strong Clarity adds no bright or dark seams along
+    a beam against the sky.  At most BASE_EDGE px, enlarged."""
+    h, w = ll.shape
+    s = min(1.0, BASE_EDGE / max(h, w))
+    small = cv2.resize(ll, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA) if s < 1 else ll
+    base = guided_self(small, max(1.0, SIGMA_CLARITY * max(small.shape)), CLARITY_EPS)
+    if s < 1:
+        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
+    return base.astype(np.float32)
 
 
 def tone_base(ll: np.ndarray) -> np.ndarray:
