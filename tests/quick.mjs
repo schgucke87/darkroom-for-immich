@@ -86,5 +86,31 @@ ok(diff(rr, await r.pixels()) < 0.5, 'profile Kamera: back to the camera look');
 // leaving before the development is done must not swap anything into the next photo
 await r.page.close();
 
+// settings: developed photos kept in server memory (server-side, persisted)
+{
+  const sp = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+  sp.on('pageerror', (e) => errs.push(e.message));
+  await sp.goto(base + '/');
+  await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.waitForSelector('#set-mem-images');
+  const c0 = await (await fetch(`${base}/api/server/settings`)).json();
+  ok(c0.memImages === 2 && c0.memDefault === 2 && await sp.$eval('#set-mem-images', (x) => x.value) === '2', 'memory setting: default 2 shown');
+  ok(c0.memLoaded >= 1 && /MP/.test(await sp.textContent('#mem-now')), `memory setting: shows what is loaded (${await sp.textContent('#mem-now')})`);
+  await sp.selectOption('#set-mem-images', '1');
+  await sp.waitForTimeout(500);
+  const c1 = await (await fetch(`${base}/api/server/settings`)).json();
+  ok(c1.memImages === 1 && c1.memLoaded <= 1, 'memory setting: 1 stored on the server, extra photos dropped');
+  const bad = await fetch(`${base}/api/server/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memImages: 99 }) });
+  ok(bad.status === 400, 'memory setting: out of range refused');
+  await sp.reload();
+  await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.waitForSelector('#set-mem-images');
+  ok(await sp.$eval('#set-mem-images', (x) => x.value) === '1', 'memory setting: kept after reload');
+  await sp.selectOption('#set-mem-images', '2');
+  await sp.waitForTimeout(400);
+  ok((await (await fetch(`${base}/api/server/settings`)).json()).memImages === 2, 'memory setting: back to 2');
+  await sp.close();
+}
+
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

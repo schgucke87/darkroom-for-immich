@@ -5,6 +5,7 @@ General Public License v3.0 (see LICENSE); not affiliated with Immich or FUTO.""
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import json
 import re
@@ -53,7 +54,8 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PROXY_SIZE = int(os.environ.get("PROXY_SIZE", "2048"))
 CACHE_MB = int(os.environ.get("CACHE_MB", "2000"))
 PROXY_CACHE_MB = int(os.environ.get("PROXY_CACHE_MB", "1500"))  # ready previews (~5-12 MB each)
-MEM_IMAGES = int(os.environ.get("MEM_IMAGES", "2"))
+MEM_IMAGES = int(os.environ.get("MEM_IMAGES", "2"))  # default; changeable in the settings page
+MEM_MAX = 6
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 META_KEY = "darkroom"
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -553,9 +555,53 @@ async def load(asset_id: str, cache: bool = True) -> Loaded:
         if not cache:
             return ld
         _mem[asset_id] = ld
-        while len(_mem) > MEM_IMAGES:
-            _mem.popitem(last=False)
+        _evict_mem()
         return ld
+
+
+_server_cfg: dict | None = None
+
+
+def _mem_default() -> int:
+    return max(1, min(MEM_MAX, MEM_IMAGES))
+
+
+def server_cfg() -> dict:
+    """server-side settings from the settings page (DATA/server_settings.json)"""
+    global _server_cfg
+    if _server_cfg is None:
+        c = {"memImages": _mem_default()}
+        p = DATA / "server_settings.json"
+        try:
+            if p.exists():
+                v = json.loads(p.read_text()).get("memImages")
+                if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MEM_MAX:
+                    c["memImages"] = v
+        except Exception as e:
+            log.warning("server settings unreadable: %s", e)
+        _server_cfg = c
+    return _server_cfg
+
+
+def _evict_mem():
+    n = server_cfg()["memImages"]
+    dropped = False
+    while len(_mem) > n:
+        _mem.popitem(last=False)
+        dropped = True
+    if dropped:
+        gc.collect()
+        E._trim_heap()
+
+
+def _rss_mb() -> int | None:
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return None
 
 
 # ------------------------------------------------------------------ drafts / presets
@@ -1663,6 +1709,34 @@ async def depth_map(asset_id: str):
 async def ai_info():
     """which AI tools work here (models present)"""
     return RT.info()
+
+
+def _server_public() -> dict:
+    return {**server_cfg(), "memDefault": _mem_default(), "memMax": MEM_MAX, "memLoaded": len(_mem),
+            "megapixels": [round(ld.img.shape[0] * ld.img.shape[1] / 1e6, 1) for ld in _mem.values()],
+            "rssMb": _rss_mb()}
+
+
+@app.get("/api/server/settings")
+async def server_settings():
+    """server-side settings: how many developed photos stay in memory"""
+    return _server_public()
+
+
+@app.put("/api/server/settings")
+async def server_settings_put(body: dict = Body(...)):
+    global _server_cfg
+    v = body.get("memImages")
+    if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= MEM_MAX:
+        raise HTTPException(400, f"memImages: 1 bis {MEM_MAX}")
+    c = {**server_cfg(), "memImages": v}
+    p = DATA / "server_settings.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(c))
+    tmp.replace(p)
+    _server_cfg = c
+    _evict_mem()
+    return _server_public()
 
 
 @app.get("/api/ai/settings")

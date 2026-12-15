@@ -4478,8 +4478,9 @@ function openSettings() {
       h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
       h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
       h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.'),
+      serverSettingsBox(),
       aiSettingsBox(),
-      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „KI-Berechnung“: die gilt für den Server).`),
+      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Arbeitsspeicher“ und „KI-Berechnung“: die gelten für den Server).`),
       h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
         h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
         h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
@@ -4488,6 +4489,39 @@ function openSettings() {
   ]);
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/** settings: how many developed photos the server keeps in memory */
+function serverSettingsBox() {
+  const title = () => h('h4', {}, 'Arbeitsspeicher (Server)');
+  const box = h('div', { id: 'server-settings' }, title(), h('div', { class: 'hint' }, 'Wird geladen …'));
+  const fill = (c) => {
+    box.innerHTML = '';
+    const sel = h('select', { id: 'set-mem-images' });
+    for (let n = 1; n <= c.memMax; n++) {
+      sel.append(h('option', { value: String(n) }, `${n} ${n === 1 ? 'Foto' : 'Fotos'}${n === c.memDefault ? ' (Standard)' : ''}`));
+    }
+    sel.value = String(c.memImages);
+    const now = h('div', { class: 'hint', id: 'mem-now' });
+    const showNow = (r) => {
+      const mp = r.megapixels || [];
+      now.textContent = `Gerade im Speicher: ${mp.length ? mp.map((m) => `${String(m).replace('.', ',')} MP`).join(', ') : 'keine Fotos'}`
+        + (r.rssMb ? ` · Darkroom belegt insgesamt ca. ${(r.rssMb / 1024).toFixed(1).replace('.', ',')} GB` : '');
+    };
+    showNow(c);
+    sel.addEventListener('change', async () => {
+      try {
+        const r = await api('/api/server/settings', { method: 'PUT', json: { memImages: +sel.value } });
+        showNow(r);
+        toast(`Arbeitsspeicher: ${r.memImages} ${r.memImages === 1 ? 'Foto' : 'Fotos'} bereithalten`, { ms: 2000 });
+      } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); sel.value = String(c.memImages); }
+    });
+    box.append(title(), h('div', { class: 'field' }, h('span', {}, 'Entwickelte Fotos bereithalten'), sel),
+      h('div', { class: 'hint' }, 'So viele zuletzt geöffnete Fotos bleiben fertig entwickelt im Arbeitsspeicher des Servers – zurückblättern, Zoomen und Speichern gehen dann ohne neue RAW-Entwicklung. Pro Foto etwa 13 Byte je Pixel: 24 MP ≈ 0,3 GB, 32 MP ≈ 0,42 GB, dazu kurzzeitig gut 1 GB beim Speichern. Weniger spart Speicher, kostet aber beim Zurückblättern ein paar Sekunden.'),
+      now);
+  };
+  api('/api/server/settings').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
 
 /** settings: graphics card or processor per AI task (stored on the server) */
 function aiSettingsBox() {

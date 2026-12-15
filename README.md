@@ -646,7 +646,7 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `PROXY_SIZE` | größte erlaubte lange Kante der Live-Vorschau (Standard 2048; die Größe wählst du in ⚙ Einstellungen) |
 | `CACHE_MB` | Platz für zwischengespeicherte Originale in `/data` |
 | `PROXY_CACHE_MB` | Platz für fertige Vorschauen in `/data/proxies` (Standard 1500, je 3–12 MB) |
-| `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (Standard 2; je etwa 13 Byte pro Pixel: 24 MP ≈ 0,3 GB, 32 MP ≈ 0,42 GB) |
+| `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (Standard 2, höchstens 6; je etwa 13 Byte pro Pixel: 24 MP ≈ 0,3 GB, 32 MP ≈ 0,42 GB). Lässt sich auch unter Einstellungen → „Arbeitsspeicher (Server)“ ändern; der Wert dort (gespeichert in `DATA_DIR/server_settings.json`) hat Vorrang |
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
@@ -802,6 +802,8 @@ bleiben in der Größe, in der sie berechnet werden (höchstens 2048 px bzw. hal
 werden beim Entwickeln direkt dort abgetastet. Die Vorschau wird in Stücken parallel komprimiert
 (ein gewöhnlicher gzip-Strom), der Median der Lichter/Tiefen-Ebene läuft über ein Sortiernetz,
 JPEGs werden ohne Huffman-Optimierung geschrieben (etwa 2 % größer, dreimal schneller).
+Wie viele entwickelte Fotos der Server bereithält, steht unter Einstellungen → „Arbeitsspeicher
+(Server)“; dort steht auch, was gerade geladen ist und wie viel Speicher Darkroom insgesamt belegt.
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in
