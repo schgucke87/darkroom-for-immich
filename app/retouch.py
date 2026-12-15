@@ -285,7 +285,9 @@ def sky_map(lin: np.ndarray) -> np.ndarray:
     lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
     X = lab.reshape(-1, 3)
     cs, ss = _kmeans(X[seed.reshape(-1)], 4)
-    ground = d > 0.3  # clearly near: walls, ground (not tree crowns with sky between the twigs)
+    # clearly not sky: walls, ground, and far trees (sky lies at practically zero disparity, a
+    # far tree line already several times above it - even with a beam right in front of the lens)
+    ground = d > 0.03
     if ground.sum() > 100:
         cg, sg = _kmeans(X[ground.reshape(-1)], 6)
     else:
@@ -293,7 +295,10 @@ def sky_map(lin: np.ndarray) -> np.ndarray:
     dsky = _cdist(X, cs, ss).reshape(ah, aw)
     dgr = _cdist(X, cg, sg).reshape(ah, aw)
     # evidence: colour (sky-like vs ground-like) + depth (zero = sky, nearer = ground)
-    logit = 1.5 * (dgr - dsky) + np.interp(d, [0, 0.004, 0.06, 0.3, 0.4], [3, 3, 0, -0.5, -4]).astype(np.float32)
+    logit = 1.5 * (dgr - dsky) + np.interp(d, [0, 0.002, 0.006, 0.02, 0.3, 0.4], [3, 3, 0, -1.5, -2, -4]).astype(np.float32)
+    # leaf green (a < 0 and b > 0 in Lab) is never sky; a cyan horizon (b < 0) is untouched
+    green = np.clip((lab[..., 2] - 4) / 10, 0, 1) * np.clip((-lab[..., 1] - 3) / 8, 0, 1)
+    logit -= 4 * green
     # only near the sky the depth model saw: gaps in big tree crowns, not far-off white walls
     dist = cv2.distanceTransform((~seed).astype(np.uint8), cv2.DIST_L2, 5) / max(aw, ah)
     reach = np.clip(1 - (dist - 0.15) / 0.1, 0, 1)

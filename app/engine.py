@@ -738,8 +738,8 @@ def tone_params(r: dict) -> dict:
 
 
 # slider strengths (raw tone curve, local shadows): the same numbers in shader.js / recipe.js
-TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=1.7, sh_hi=1.2, sh_lo=-4.0, hl=1.1, hl_lo=-1.5, hl_hi=2.5,
-          sh_deep=0.15, sh_d0=-6.5, sh_d1=-2.5)
+TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=1.7, sh_hi=2.5, sh_lo=-4.0, hl=1.1, hl_lo=0.0, hl_hi=3.0,
+          sh_deep=0.15, sh_d0=-5.0, sh_d1=-1.5)
 
 
 def tone_params_v(contrast, whites, blacks) -> dict:

@@ -367,7 +367,8 @@ def _depth_path(asset: dict) -> Path:
 
 def _aimask_path(asset: dict, kind: str) -> Path:
     key = asset.get("checksum") or asset["id"]
-    name = hashlib.sha1(f"{key}:{kind}:{RT.AI_EDGE}:1".encode()).hexdigest()[:12]
+    ver = {"sky": 2}.get(kind, 1)  # sky 2: far trees and leaf green no longer sky
+    name = hashlib.sha1(f"{key}:{kind}:{RT.AI_EDGE}:{ver}".encode()).hexdigest()[:12]
     return DATA / "aimask" / f"{asset['id']}-{kind}-{name}.png"
 
 

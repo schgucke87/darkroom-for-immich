@@ -303,7 +303,9 @@ Synchronisieren übertragen sie nicht.
 
 **KI-Masken:** unter *Masken* „+ Himmel“ und „+ Motiv“. Der Himmel wird aus der Tiefenkarte (die
 auch die Objektivunschärfe nutzt: der Himmel liegt „unendlich weit“) und den Farben erkannt, mit
-Kanten, die Ästen und Bergrücken folgen; das Motiv (das Hauptobjekt im Bild) mit **ISNet**
+Kanten, die Ästen und Bergrücken folgen. Nur was praktisch unendlich weit liegt, zählt als Himmel –
+entfernte Baumreihen, Häuser und Wiesen nicht, auch wenn etwas sehr nah vor dem Objektiv steht;
+Blattgrün wird nie als Himmel genommen, Lücken im Laub schon. Das Motiv (das Hauptobjekt im Bild) mit **ISNet**
 (Apache-2.0). Beides dauert beim ersten Mal 1–4 s (währenddessen läuft der Scan über das Foto, danach
 leuchtet die gefundene Fläche kurz auf) und wird dann pro Foto gespeichert. Die Masken
 lassen sich wie alle anderen umkehren („alles außer dem Himmel“), mit dem Pinsel ergänzen und auf
@@ -789,7 +791,9 @@ ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `ap
 so weit an, wie er die Schatten absenkt.
 „Tiefen“ hellt vor allem die unteren Mitteltöne auf (etwa ein Gesicht im Schatten), die
 tiefsten Schatten nur wenig – so bleibt das Bild satt und Rauschen in den Schwarztönen kommt
-nicht hoch. Die Stärken sind an einem Beispielfoto abgeglichen, dessen XMP-Einstellungen und Export
+nicht hoch; es reicht bis knapp über das Mittelgrau. „Lichter“ greift erst ab dem Mittelgrau, so
+bleiben sonnige Mitteltöne (Haut, helles Holz) hell, während Himmel und Spitzlichter zurückkommen.
+Stärken und Bereiche sind an zwei Beispielfotos abgeglichen, deren XMP-Einstellungen und Export
 aus einem anderen RAW-Entwickler vorlagen.
 
 Lichter und Tiefen ohne Säume: Die Umgebungshelligkeit, nach der „Lichter“, „Tiefen“ und „Dunst

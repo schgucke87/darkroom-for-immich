@@ -290,7 +290,7 @@ void main(){
   // ---- local tone (shadows/highlights/clarity/texture/dehaze)
   float off = ev - log2(GREY);
   float bt = lt + off, bc = lc + off, bb = lb + off;
-  float bb2 = bb + sh*1.7*(1.0 - smoothstep(-4.0, 1.2, bb))*(0.15 + 0.85*smoothstep(-6.5, -2.5, bb)) + hl*1.1*smoothstep(-1.5, 2.5, bb);
+  float bb2 = bb + sh*1.7*(1.0 - smoothstep(-4.0, 2.5, bb))*(0.15 + 0.85*smoothstep(-5.0, -1.5, bb)) + hl*1.1*smoothstep(0.0, 3.0, bb);
   float v2 = bb2 + (v - bb);
   float mid = smoothstep(-8.0, -3.0, v) * (1.0 - smoothstep(1.5, 3.5, v));
   v2 += clar*0.7*(v - bc)*mid + tex*0.8*(v - bt) + dhz*0.5*(v - bb);
