@@ -646,7 +646,7 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `PROXY_SIZE` | größte erlaubte lange Kante der Live-Vorschau (Standard 2048; die Größe wählst du in ⚙ Einstellungen) |
 | `CACHE_MB` | Platz für zwischengespeicherte Originale in `/data` |
 | `PROXY_CACHE_MB` | Platz für fertige Vorschauen in `/data/proxies` (Standard 1500, je 3–12 MB) |
-| `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (je ca. 0,5–1 GB) |
+| `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (Standard 2; je etwa 13 Byte pro Pixel: 24 MP ≈ 0,3 GB, 32 MP ≈ 0,42 GB) |
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
@@ -794,6 +794,14 @@ wieder aus; die Mitteltöne liegen wie bei normaler Entwicklung, die Lichter ble
 dann etwa so hell wie im JPEG der Kamera (verglichen an Canon- und Nikon-RAWs). Der Weißabgleich „wie
 aufgenommen“ ist bei RAWs um 6 Punkte Temperatur kühler eingestellt (`RAW_TEMP`), passend zu einem
 Vergleich mit einem anderen RAW-Entwickler; der Kamera-Look wird vorher gemessen und hebt das nicht auf.
+
+Speicher und Tempo: Das Speichern entwickelt in Streifen zu 128 Zeilen (`STRIP_ROWS`), mehrere
+gleichzeitig – ein 32-MP-RAW braucht dabei etwa 1,2 GB zusätzlich statt vorher 3,4 GB, danach gibt
+der Server den Speicher wieder frei. Die glatten Hilfsebenen (Struktur, Klarheit, Lichter/Tiefen)
+bleiben in der Größe, in der sie berechnet werden (höchstens 2048 px bzw. halbe Größe), und
+werden beim Entwickeln direkt dort abgetastet. Die Vorschau wird in Stücken parallel komprimiert
+(ein gewöhnlicher gzip-Strom), der Median der Lichter/Tiefen-Ebene läuft über ein Sortiernetz,
+JPEGs werden ohne Huffman-Optimierung geschrieben (etwa 2 % größer, dreimal schneller).
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in

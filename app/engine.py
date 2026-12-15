@@ -49,6 +49,7 @@ BASE_DETAIL_MAX = 24
 BASE_COARSE = 3
 BASE_EPS = 0.35  # EV^2: steps of more than ~0.6 EV stay sharp
 BASE_EDGE = 2048
+STRIP_ROWS = 128  # render_parallel: rows per strip
 CLARITY_EPS = 0.8  # EV^2: guided filter of the Clarity base
 
 # lens blur: working size (long edge) and largest blur radius (fraction of the
@@ -188,7 +189,9 @@ def _decode_raw(data: bytes) -> Decoded:
         )
         gain = _blend_gain(raw)
     # baseline exposure (+1 EV): mid tones about as bright as the camera's JPEG
-    img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * gain / 65535.0)
+    img = rgb.astype(np.float32)
+    del rgb
+    img *= np.float32(RAW_BASELINE * gain / 65535.0)
     look = _fit_look(data, img)  # fitted on the as-shot colours (else the look would undo the shift)
     return Decoded(img=_raw_temp(img), mode="raw", look=look)
 
@@ -284,8 +287,9 @@ def resize_long(img: np.ndarray, long_edge: int) -> np.ndarray:
     return cv2.resize(img, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
 
 
-def gauss(img: np.ndarray, sigma: float) -> np.ndarray:
-    """Gaussian blur; large sigmas via down-sample / blur / up-sample."""
+def gauss(img: np.ndarray, sigma: float, small_ok: bool = False) -> np.ndarray:
+    """Gaussian blur; large sigmas via down-sample / blur / up-sample.
+    small_ok: return the down-sampled result (render() samples maps of any size)."""
     if sigma < 0.3:
         return img
     h, w = img.shape[:2]
@@ -294,7 +298,7 @@ def gauss(img: np.ndarray, sigma: float) -> np.ndarray:
         sw, sh = max(1, round(w / f)), max(1, round(h / f))
         small = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
         small = cv2.GaussianBlur(small, (0, 0), sigma / f, borderType=cv2.BORDER_REFLECT)
-        return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+        return small if small_ok else cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
     return cv2.GaussianBlur(img, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
 
 
@@ -305,11 +309,14 @@ def log_lum(img: np.ndarray) -> np.ndarray:
 
 def blur_maps(img: np.ndarray) -> dict[str, np.ndarray]:
     """Blurred log2 luminance at two scales (sigmas relative to long edge)
-    and the edge-aware base of Highlights / Shadows / Dehaze."""
+    and the edge-aware base of Highlights / Shadows / Dehaze.  The maps are
+    smooth, so they stay at the size they are computed at (the texture map at
+    about half, the others at most BASE_EDGE px): render() samples each at its
+    own size - about a third of the memory of full-size maps."""
     ll = log_lum(img)
     L = max(img.shape[:2])
     return {
-        "t": gauss(ll, SIGMA_TEXTURE * L),
+        "t": gauss(ll, SIGMA_TEXTURE * L, small_ok=True),
         "c": clarity_base(ll),
         "b": tone_base(ll),
     }
@@ -320,10 +327,32 @@ def median_hv(p: np.ndarray, r: int) -> np.ndarray:
     edges): keeps the steps between regions, removes features thinner than r"""
     if r < 1:
         return p
+    if r <= 3:  # the usual case (base maps at most 2048 px): exact, with a sorting network
+        p = np.ascontiguousarray(p, np.float32)
+        return _median_axis(_median_axis(p, r, 1), r, 0)
     from numpy.lib.stride_tricks import sliding_window_view as win
 
     rows = np.median(win(np.pad(p, ((0, 0), (r, r)), mode="edge"), 2 * r + 1, axis=1), axis=-1)
     return np.median(win(np.pad(rows, ((r, r), (0, 0)), mode="edge"), 2 * r + 1, axis=0), axis=-1).astype(np.float32)
+
+
+# min/max sorting networks: the middle of 3, 5 or 7 values (pairs to order, middle index)
+_MED_NET = {
+    3: ([(0, 1), (1, 2), (0, 1)], 1),
+    5: ([(0, 1), (3, 4), (0, 3), (1, 4), (1, 2), (2, 3), (1, 2)], 2),
+    7: ([(0, 5), (0, 3), (1, 6), (2, 4), (0, 1), (3, 5), (2, 6), (2, 3), (3, 6), (4, 5), (1, 4), (1, 3), (3, 4)], 3),
+}
+
+
+def _median_axis(p: np.ndarray, r: int, axis: int) -> np.ndarray:
+    """running median of 2r+1 values along one axis (edges clamped), r <= 3"""
+    n = p.shape[axis]
+    pad = np.pad(p, ((r, r), (0, 0)) if axis == 0 else ((0, 0), (r, r)), mode="edge")
+    v = [pad[k : k + n] if axis == 0 else pad[:, k : k + n] for k in range(2 * r + 1)]
+    net, mid = _MED_NET[2 * r + 1]
+    for i, j in net:
+        v[i], v[j] = np.minimum(v[i], v[j]), np.maximum(v[i], v[j])
+    return v[mid]
 
 
 def detail_free(ll: np.ndarray, r: int) -> np.ndarray:
@@ -354,14 +383,12 @@ def guided_self(p: np.ndarray, sigma: float, eps: float) -> np.ndarray:
 def clarity_base(ll: np.ndarray) -> np.ndarray:
     """Base of Clarity: edge-aware too (guided filter, steps of more than
     about 0.9 EV kept), so strong Clarity adds no bright or dark seams along
-    a beam against the sky.  At most BASE_EDGE px, enlarged."""
+    a beam against the sky.  At most BASE_EDGE px."""
     h, w = ll.shape
     s = min(1.0, BASE_EDGE / max(h, w))
     small = cv2.resize(ll, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA) if s < 1 else ll
     base = guided_self(small, max(1.0, SIGMA_CLARITY * max(small.shape)), CLARITY_EPS)
-    if s < 1:
-        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-    return base.astype(np.float32)
+    return base.astype(np.float32)  # at most BASE_EDGE px: render() samples it at its own size
 
 
 def tone_base(ll: np.ndarray) -> np.ndarray:
@@ -369,7 +396,7 @@ def tone_base(ll: np.ndarray) -> np.ndarray:
     log luminance without its fine detail.  Fine structure keeps its contrast
     and takes its surroundings' shift; region edges (tree against sky) stay
     sharp, so a lifted shadow does not spill over as a bright seam.
-    Computed at most at BASE_EDGE px (long edge) and enlarged.
+    Computed at most at BASE_EDGE px (long edge).
     After LightCraft's process V8 base (github.com/storytold/lightcraft,
     docs/process-versions.md; MIT OR Apache-2.0)."""
     h, w = ll.shape
@@ -378,9 +405,7 @@ def tone_base(ll: np.ndarray) -> np.ndarray:
     L = max(small.shape)
     r = min(BASE_DETAIL_MAX, max(1, round(BASE_DETAIL * L)))
     base = guided_self(detail_free(small, r), max(1.0, SIGMA_BASE * L), BASE_EPS)
-    if s < 1:
-        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-    return base.astype(np.float32)
+    return base.astype(np.float32)  # at most BASE_EDGE px: render() samples it at its own size
 
 
 
@@ -728,9 +753,18 @@ def sample(img, maps, uvs, gain):
                         rm(np.ascontiguousarray(img[..., 2]), px(uvs[2]))], axis=-1)
     if gain is not None:
         rgb = rgb * gain[..., None]
-    lt, lc, lb = rm(maps["t"], g), rm(maps["c"], g), rm(maps["b"], g)
-    inside = rm(np.ones((H, W), np.float32), g)
+    # each map at its own size (they are smooth and kept smaller than the photo)
+    lt, lc, lb = (rm(m, g) if m.shape == (H, W) else rm(m, map_px(uvs[1], m)) for m in (maps["t"], maps["c"], maps["b"]))
+    # bilinear coverage of the photo (1 inside, ramps to 0 over the outermost pixel)
+    inside = (np.clip(np.minimum(g[0] + 1, W - g[0]), 0, 1) * np.clip(np.minimum(g[1] + 1, H - g[1]), 0, 1)).astype(np.float32)
     return rgb, lt, lc, lb, inside
+
+
+def map_px(uv, m):
+    """pixel coordinates of normalised positions in a map of another size; outside the
+    photo the map is clamped (like the enlarged map was)"""
+    h, w = m.shape[:2]
+    return (np.clip(uv[0] * w - 0.5, 0, w - 1).astype(np.float32), np.clip(uv[1] * h - 0.5, 0, h - 1).astype(np.float32))
 
 
 # ---------------------------------------------------------------- params
@@ -1012,18 +1046,25 @@ def apply_look(L, a, b, look: dict):
     """camera look (look.fit) on Oklab: tone curve on lightness,
     colourfulness by the new lightness, then hue shift and colourfulness per
     hue.  Mirrored in shader.js."""
-    t = np.asarray(look["tone"], np.float32)
-    c = np.asarray(look["chroma"], np.float32)
-    L2 = np.interp(np.clip(L, 0, 1), np.linspace(0, 1, len(t)), t).astype(np.float32)
-    k = np.interp(L2, np.linspace(0, 1, len(c)), c).astype(np.float32)
+    # (table lookups in float32: the same as np.interp over evenly spaced nodes)
+    L2 = apply_lut(L, np.asarray(look["tone"], np.float32))
+    k = apply_lut(L2, np.asarray(look["chroma"], np.float32))
     if not look.get("hue"):
         return L2, a * k, b * k
-    from .look import hue_interp
-
-    h = np.degrees(np.arctan2(b, a)) % 360.0
-    C = np.hypot(a, b) * k * hue_interp(h, look["sat"])
-    hr = np.radians(h + hue_interp(h, look["hue"]))
-    return L2, (C * np.cos(hr)).astype(np.float32), (C * np.sin(hr)).astype(np.float32)
+    hv, sv = np.asarray(look["hue"], np.float32), np.asarray(look["sat"], np.float32)
+    n = len(hv)
+    # position on the hue circle, once for both tables
+    f = (np.arctan2(b, a) * np.float32(n / (2 * math.pi))) % np.float32(n)
+    i0 = np.minimum(f.astype(np.int32), n - 1)
+    t = f - i0
+    i1 = (i0 + 1) % n
+    sat = sv[i0] + (sv[i1] - sv[i0]) * t
+    dh = hv[i0] + (hv[i1] - hv[i0]) * t  # degrees
+    # turn (a, b) by the hue shift and scale it: the same as polar coordinates, without them
+    dr = dh * np.float32(math.pi / 180)
+    g = k * sat
+    ca, sa = np.cos(dr) * g, np.sin(dr) * g
+    return L2, (a * ca - b * sa).astype(np.float32), (a * sa + b * ca).astype(np.float32)
 
 
 def hsl_interp(h_deg: np.ndarray, values: list) -> np.ndarray:
@@ -1249,22 +1290,42 @@ def render_parallel(img, maps, mode, recipe, scale=1.0, region=None, workers=Non
     x0, y0, x1, y1 = region or (0, 0, ow, oh)
     workers = workers or min(8, os.cpu_count() or 2)
     rows = y1 - y0
-    n = max(1, min(workers * 2, rows // 64))
+    # strips of about STRIP_ROWS: a strip needs roughly 16x its output while it is developed, so
+    # small strips keep the memory low (18 MP: ~0.2 GB instead of ~3 GB) at the same speed
+    n = max(1, rows // STRIP_ROWS)
     bounds = [y0 + rows * i // n for i in range(n + 1)]
     jobs = [(x0, bounds[i], x1, bounds[i + 1]) for i in range(n)]
+    out = np.empty((y1 - y0, x1 - x0, 3), np.float32)
+
+    def one(reg):  # straight into the result (no second full-size copy)
+        out[reg[1] - y0 : reg[3] - y0] = render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur, ai, look)
+
     with cf.ThreadPoolExecutor(workers) as ex:
-        parts = list(ex.map(lambda reg: render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur, ai, look), jobs))
-    return np.concatenate(parts, axis=0)
+        list(ex.map(one, jobs))
+    _trim_heap()
+    return out
+
+
+def _trim_heap():
+    """hand freed memory back to the system (glibc keeps it per thread otherwise)"""
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- encoding
 def to_jpeg(y: np.ndarray, quality: int = 95, comment: str | None = None) -> bytes:
-    arr = (np.clip(y, 0, 1) * 255.0 + 0.5).astype(np.uint8)
+    # to 8 bit in one multi-threaded pass (rounded, saturated; render() output is already in [0, 1])
+    arr = cv2.convertScaleAbs(np.ascontiguousarray(y, np.float32), alpha=255.0)
     im = Image.fromarray(arr, "RGB")
     buf = io.BytesIO()
     icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     extra = {"comment": comment.encode()} if comment else {}
-    im.save(buf, "JPEG", quality=int(quality), subsampling=0 if quality >= 90 else 2, icc_profile=icc, optimize=True, **extra)
+    # (no Huffman optimisation: 3x faster for under 2 % more bytes)
+    im.save(buf, "JPEG", quality=int(quality), subsampling=0 if quality >= 90 else 2, icc_profile=icc, **extra)
     return buf.getvalue()
 
 

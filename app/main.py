@@ -343,9 +343,11 @@ def build_proxy(img: np.ndarray, mode: str, full_w: int, full_h: int, size: int,
     h, w = p.shape[:2]
     qw, qh = max(1, math.ceil(w / 4)), max(1, math.ceil(h / 4))
     c = cv2.resize(m["c"], (qw, qh), interpolation=cv2.INTER_AREA)
-    # the edge-aware base keeps its edges: at full preview size (bw, bh)
-    parts = [_pack_plane(p, 3), _pack_plane(m["t"], 1), _pack_plane(c, 1), _pack_plane(m["b"], 1)]
-    header = {"w": w, "h": h, "qw": qw, "qh": qh, "bw": w, "bh": h, "mode": mode, "fullW": full_w, "fullH": full_h,
+    t = m["t"] if m["t"].shape == (h, w) else cv2.resize(m["t"], (w, h), interpolation=cv2.INTER_LINEAR)
+    # the edge-aware base keeps its edges: at the size it was computed at (the preview size, at most 2048)
+    bh, bw = m["b"].shape
+    parts = [_pack_plane(p, 3), _pack_plane(t, 1), _pack_plane(c, 1), _pack_plane(m["b"], 1)]
+    header = {"w": w, "h": h, "qw": qw, "qh": qh, "bw": bw, "bh": bh, "mode": mode, "fullW": full_w, "fullH": full_h,
               "enc": "delta-split", "look": look}
     offs, pos = {}, 0
     for name, part in zip(("rgb", "t", "c", "b"), parts):
@@ -355,8 +357,26 @@ def build_proxy(img: np.ndarray, mode: str, full_w: int, full_h: int, size: int,
     hj = json.dumps(header).encode()
     hj += b" " * ((-len(hj) - 8) % 4)
     body = b"DRK2" + struct.pack("<I", len(hj)) + hj + b"".join(parts)
-    co = zlib.compressobj(3, zlib.DEFLATED, 31)  # gzip container -> browser decompresses
-    return co.compress(body) + co.flush()
+    return gzip_parallel(body)  # gzip container -> browser decompresses
+
+
+def gzip_parallel(data: bytes, level: int = 3, chunk: int = 2 << 20) -> bytes:
+    """gzip in pieces compressed side by side (like pigz): one ordinary gzip
+    stream - each piece ends on a byte boundary (sync flush), so the pieces of
+    raw deflate simply follow one another.  About 4x faster on 4 cores."""
+    import concurrent.futures as cf
+    import zlib
+
+    pieces = [data[i : i + chunk] for i in range(0, len(data), chunk)] or [b""]
+
+    def one(k):
+        co = zlib.compressobj(level, zlib.DEFLATED, -15)
+        return co.compress(pieces[k]) + co.flush(zlib.Z_FINISH if k == len(pieces) - 1 else zlib.Z_SYNC_FLUSH)
+
+    with cf.ThreadPoolExecutor(min(len(pieces), os.cpu_count() or 2)) as ex:
+        body = b"".join(ex.map(one, range(len(pieces))))
+    head = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
+    return head + body + struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data) & 0xFFFFFFFF)
 
 
 def _depth_path(asset: dict) -> Path:
