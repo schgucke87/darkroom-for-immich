@@ -221,6 +221,44 @@ $$('.mode-btn, .m-nav-btn').forEach((b) => b.addEventListener('click', () => {
 }));
 
 // ====================================================================== status
+/** small CPU / RAM meter of the server in the top bar (polled while the tab is visible) */
+const srvLoad = {
+  timer: null,
+  fmtGb: (mb) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`,
+  bar(el, pct) {
+    el.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+    el.className = pct >= 85 ? 'high' : pct >= 60 ? 'mid' : '';
+  },
+  async tick() {
+    const box = $('#srvload');
+    if (settings.serverLoad === false || document.visibilityState !== 'visible') return;
+    try {
+      const l = await api('/api/server/load');
+      const pc = (v) => `${Math.round(v)} %`;
+      $('#sl-cpu').textContent = pc(l.cpu);
+      this.bar($('#sl-cpu-bar'), l.cpu);
+      $('#sl-ram').textContent = l.rssMb != null ? this.fmtGb(l.rssMb) : '–';
+      this.bar($('#sl-ram-bar'), l.rssMb && l.memTotalMb ? l.rssMb / l.memTotalMb * 100 : 0);
+      box.title = [
+        `Darkroom: CPU ${pc(l.cpu)} von ${String(l.cores).replace('.', ',')} Kernen, Arbeitsspeicher ${l.rssMb != null ? this.fmtGb(l.rssMb) : '–'}${l.memTotalMb ? ` von ${this.fmtGb(l.memTotalMb)}` : ''}`,
+        l.hostCpu != null || l.hostMemUsedMb != null
+          ? `Server gesamt: CPU ${l.hostCpu != null ? pc(l.hostCpu) : '–'}, Arbeitsspeicher ${l.hostMemUsedMb != null ? `${this.fmtGb(l.hostMemUsedMb)} von ${this.fmtGb(l.hostMemTotalMb)} belegt` : '–'}`
+          : '',
+        'Ausblenden: Einstellungen → Bibliothek',
+      ].filter(Boolean).join('\n');
+      box.classList.remove('hidden');
+    } catch { box.classList.add('hidden'); }
+  },
+  start() {
+    clearInterval(this.timer);
+    $('#srvload').classList.toggle('hidden', settings.serverLoad === false);
+    if (settings.serverLoad === false) return;
+    this.tick();
+    this.timer = setInterval(() => this.tick(), 3000);
+  },
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') srvLoad.tick(); });
+
 async function checkStatus() {
   const c = $('#conn');
   try {
@@ -4439,19 +4477,21 @@ function openSettings() {
   lv.value = settings.libView === 'timeline' ? 'timeline' : 'grid';
   const asp = h('input', { type: 'checkbox', id: 'set-aspect', checked: settings.libAspect !== false });
   const mem = h('input', { type: 'checkbox', id: 'set-memories', checked: settings.memories !== false });
+  const sload = h('input', { type: 'checkbox', id: 'set-srvload', checked: settings.serverLoad !== false });
   const oi = h('select', { id: 'set-open' },
     h('option', { value: 'viewer' }, 'Ansicht – erst ansehen, dann „Bearbeiten“'),
     h('option', { value: 'editor' }, 'Editor – direkt bearbeiten'));
   oi.value = settings.openIn === 'editor' ? 'editor' : 'viewer';
   const apply = () => {
-    const before = [settings.libView, settings.memories, settings.libAspect];
+    const before = [settings.libView, settings.memories, settings.libAspect, settings.serverLoad];
     Object.assign(settings, { format: fmt.value, quality: +q.value, stack: st.checked, prefetch: pf.value, autosave: as.checked, preview: pv.value,
-      libView: lv.value, libAspect: asp.checked, memories: mem.checked, source: src.value, openIn: oi.value });
+      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value });
     ql.textContent = q.value; syncQ(); storeSettings();
     if (before[0] !== settings.libView || before[2] !== settings.libAspect) relayGrid();
     if (before[1] !== settings.memories) renderMemories();
+    if (before[3] !== settings.serverLoad) srvLoad.start();
   };
-  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, src, oi].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
+  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
   modal([
     h('h3', {}, 'Einstellungen'),
@@ -4463,6 +4503,8 @@ function openSettings() {
         h('span', { class: 'muted' }, 'Kacheln in Zeilen, nichts wird abgeschnitten. Aus: gleich große, quadratische Kacheln.'))),
       h('label', { class: 'check autosave' }, mem, h('span', {}, h('b', {}, 'Rückblick „Vor … Jahren“ anzeigen'), h('br'),
         h('span', { class: 'muted' }, 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'))),
+      h('label', { class: 'check autosave' }, sload, h('span', {}, h('b', {}, 'Server-Auslastung oben anzeigen'), h('br'),
+        h('span', { class: 'muted' }, 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren. Nicht auf dem Handy.'))),
       h('h4', {}, 'Speichern'),
       h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
       qrow,
@@ -4892,6 +4934,7 @@ function init() {
   angleCtl.refresh = () => { angleWatcher(); origRefresh(); if (S.tool === 'crop') drawCropOverlay(); };
   new ResizeObserver(() => { layout(); draw(); }).observe(stage);
   checkStatus();
+  srvLoad.start();
   api('/api/ai').then((a) => { S.aiInfo = a; local.renderMasks(); local.renderSpots(); }).catch(() => {});
   loadAlbums();
   loadPresets();

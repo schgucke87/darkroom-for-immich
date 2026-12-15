@@ -804,6 +804,9 @@ werden beim Entwickeln direkt dort abgetastet. Die Vorschau wird in Stücken par
 JPEGs werden ohne Huffman-Optimierung geschrieben (etwa 2 % größer, dreimal schneller).
 Wie viele entwickelte Fotos der Server bereithält, steht unter Einstellungen → „Arbeitsspeicher
 (Server)“; dort steht auch, was gerade geladen ist und wie viel Speicher Darkroom insgesamt belegt.
+Oben rechts zeigt eine kleine Anzeige CPU und RAM von Darkroom (CPU des Containers bezogen auf die
+nutzbaren Kerne; beim Darüberfahren auch die Auslastung des ganzen Servers). Ausblenden lässt sie sich
+unter Einstellungen → Bibliothek; auf dem Handy und bei schmalem Fenster im Editor ist sie aus.
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in

@@ -1711,6 +1711,100 @@ async def ai_info():
     return RT.info()
 
 
+_CG = Path("/sys/fs/cgroup")
+_load_prev: dict = {}
+
+
+def _read(p: Path) -> str | None:
+    try:
+        return p.read_text()
+    except Exception:
+        return None
+
+
+def _cpu_cores() -> float:
+    """cores Darkroom may use: a container CPU limit, else the CPUs it may run on"""
+    try:
+        n = float(len(os.sched_getaffinity(0)))
+    except Exception:
+        n = float(os.cpu_count() or 1)
+    q = (_read(_CG / "cpu.max") or "").split()
+    if len(q) == 2 and q[0] != "max":
+        try:
+            n = min(n, int(q[0]) / int(q[1]))
+        except Exception:
+            pass
+    return max(n, 0.1)
+
+
+def _cpu_usage() -> float:
+    """CPU seconds used so far: the whole container (cgroup) or this process and its children"""
+    st = _read(_CG / "cpu.stat")
+    if st:
+        for line in st.splitlines():
+            if line.startswith("usage_usec "):
+                return int(line.split()[1]) / 1e6
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
+def _host_cpu() -> tuple[int, int] | None:
+    """(busy, total) jiffies of the whole machine (in Docker: the host)"""
+    try:
+        with open("/proc/stat") as f:
+            v = [int(x) for x in f.readline().split()[1:]]
+        idle = v[3] + (v[4] if len(v) > 4 else 0)
+        return sum(v[:8]) - idle, sum(v[:8])
+    except Exception:
+        return None
+
+
+def _meminfo() -> dict:
+    out = {}
+    try:
+        for line in open("/proc/meminfo"):
+            k, v = line.split(":", 1)
+            out[k] = int(v.split()[0]) // 1024
+    except Exception:
+        pass
+    return out
+
+
+def _sample() -> dict:
+    return {"t": time.monotonic(), "cpu": _cpu_usage(), "host": _host_cpu()}
+
+
+def server_load(prev: dict, cur: dict) -> dict:
+    dt = max(cur["t"] - prev["t"], 1e-3)
+    cores = _cpu_cores()
+    cpu = max(0.0, min(100.0, (cur["cpu"] - prev["cpu"]) / dt / cores * 100))
+    host = None
+    if cur["host"] and prev["host"] and cur["host"][1] > prev["host"][1]:
+        host = (cur["host"][0] - prev["host"][0]) / (cur["host"][1] - prev["host"][1]) * 100
+    mi = _meminfo()
+    total = mi.get("MemTotal")
+    lim = (_read(_CG / "memory.max") or "").strip()
+    if lim.isdigit():
+        total = min(total or 1 << 40, int(lim) // 2**20)
+    return {"cpu": round(cpu, 1), "cores": round(cores, 1), "hostCpu": None if host is None else round(host, 1),
+            "rssMb": _rss_mb(), "memTotalMb": total,
+            "hostMemUsedMb": (mi["MemTotal"] - mi["MemAvailable"]) if "MemAvailable" in mi else None,
+            "hostMemTotalMb": mi.get("MemTotal")}
+
+
+@app.get("/api/server/load")
+async def server_load_now():
+    """CPU and memory use for the small meter in the top bar (CPU since the last call)"""
+    global _load_prev
+    prev = _load_prev
+    if not prev or time.monotonic() - prev["t"] > 30:
+        prev = _sample()
+        await asyncio.sleep(0.25)
+    cur = _sample()
+    _load_prev = cur
+    return server_load(prev, cur)
+
+
 def _server_public() -> dict:
     return {**server_cfg(), "memDefault": _mem_default(), "memMax": MEM_MAX, "memLoaded": len(_mem),
             "megapixels": [round(ld.img.shape[0] * ld.img.shape[1] / 1e6, 1) for ld in _mem.values()],

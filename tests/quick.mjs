@@ -109,6 +109,18 @@ await r.page.close();
   await sp.selectOption('#set-mem-images', '2');
   await sp.waitForTimeout(400);
   ok((await (await fetch(`${base}/api/server/settings`)).json()).memImages === 2, 'memory setting: back to 2');
+  // CPU / RAM meter in the top bar
+  await sp.click('.modal .actions button');
+  await sp.waitForFunction(() => /%/.test(document.querySelector('#sl-cpu')?.textContent || ''));
+  const ld = await (await fetch(`${base}/api/server/load`)).json();
+  ok(!await sp.$eval('#srvload', (x) => x.classList.contains('hidden')) && ld.cpu >= 0 && ld.cpu <= 100 && ld.cores > 0 && ld.rssMb > 50 && ld.memTotalMb > ld.rssMb,
+    `server meter shown (${await sp.textContent('#sl-cpu')} / ${await sp.textContent('#sl-ram')}; api ${JSON.stringify(ld)})`);
+  ok(/Darkroom: CPU/.test(await sp.$eval('#srvload', (x) => x.title)), 'server meter: details on hover');
+  await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.click('#set-srvload');
+  ok(await sp.$eval('#srvload', (x) => x.classList.contains('hidden')), 'server meter can be switched off');
+  await sp.click('#set-srvload');
+  await sp.waitForFunction(() => !document.querySelector('#srvload').classList.contains('hidden'));
   await sp.close();
 }
 
