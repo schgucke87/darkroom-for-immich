@@ -82,13 +82,20 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   mit selbst gewähltem Namen. Auch die mitgelieferten Profile lassen sich mit ✎ bearbeiten und
   umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
+  Brillanz (0–100: Lichter/Tiefen als Grundwert),
   die Stärke von Lichter retten, Tiefen aufhellen, Weißpunkt, Schwarzpunkt, Dunst entfernen und
   Dynamik (0–200 %, 0 = Regler bleibt unberührt), ob Nacht-/Low-Key-Fotos erkannt werden, und
   unter „Farbe“: Sättigung (−100 = Schwarzweiß … +50), Weißabgleich (0–100 %) und Wärme
   (−40 kühler … +40 wärmer), unter „Details“: Schärfen & Rauschen (0–200 %), unter „KI-Masken“:
   Himmel zurückholen, Motiv aufhellen und Hintergrund abdunkeln (je 0–200 %) und Hintergrund
   unscharf (0–100, der Wert der Objektivunschärfe); 0 = keine KI.
-  Im Profil *Standard* sind die KI-Masken aus, damit „Auto“ ohne KI schnell bleibt.
+  *Standard* ist an einem von Hand entwickelten Foto abgestimmt: **Brillanz** 50 (Lichter etwa −68,
+  Tiefen +48 als Grundwert, Weiß- und Schwarzpunkt holen den vollen Umfang zurück – mehr Zeichnung und
+  Leuchten), Dynamik mindestens +20, Sättigung +5, dazu die KI-Masken Himmel (klar: Dunst entfernen,
+  Klarheit, etwas kühler; ein sehr heller Himmel wird abgedunkelt), Motiv (etwas heller und wärmer) und
+  Hintergrund (etwa −0,6 EV, ruhiger; bei Gegenlicht deutlich weniger). Die übrigen Profile bauen
+  darauf auf: *Natürlich* mit wenig Brillanz und ohne KI, *Kräftig*/*Pop* mit mehr, die Portraits weicher.
+  Ohne KI-Modelle arbeitet „Auto“ wie gewohnt ohne Masken.
   Beim Anlegen und Bearbeiten siehst du die Wirkung sofort am offenen Foto; „Abbrechen“ stellt
   die Regler wieder her. Das gewählte Profil gilt auch für „Auto“ im Handy-Menü und für
   HDR/Panorama und wird auf dem Server gespeichert (`/data/auto-presets.json`), also auf allen Geräten.
@@ -784,7 +791,9 @@ Bereichen). Dabei skaliert LibRaw die Weißabgleich-Faktoren am größten statt 
 ganze Foto um max/min der Faktoren abdunkelt (bei Tageslicht etwa 1 EV). Darkroom gleicht das pro Foto
 wieder aus; die Mitteltöne liegen wie bei normaler Entwicklung, die Lichter bleiben über Weiß erhalten
 („Lichter“ holt sie zurück). Dazu kommt eine feste Grundbelichtung von +1 EV: Die Mitteltöne liegen
-dann etwa so hell wie im JPEG der Kamera (verglichen an Canon- und Nikon-RAWs).
+dann etwa so hell wie im JPEG der Kamera (verglichen an Canon- und Nikon-RAWs). Der Weißabgleich „wie
+aufgenommen“ ist bei RAWs um 6 Punkte Temperatur kühler eingestellt (`RAW_TEMP`), passend zu einem
+Vergleich mit einem anderen RAW-Entwickler; der Kamera-Look wird vorher gemessen und hebt das nicht auf.
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in

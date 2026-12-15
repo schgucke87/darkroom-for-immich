@@ -3469,7 +3469,8 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const ratio = base.q(0.98) / (base.q(0.5) + 0.01);
   const night = p.scene && base.key < 0.06 && ratio > 4;
   const lowKey = p.scene && !night && ratio > 3.5;
-  const target = night ? 0.13 : lowKey ? 0.22 : 0.38;
+  // (brilliance and the background mask take some brightness back: aim a little higher)
+  const target = (night ? 0.13 : lowKey ? 0.22 : 0.38) * (1 + clamp(+p.tone || 0, 0, 100) * 0.003);
   const maxShadows = night ? 15 : lowKey ? 25 : 70;
   // a JPEG / HEIC was already exposed by the camera: change it only part of the way
   // (dark, contrasty photos are often meant to be so); RAW needs the full way
@@ -3498,9 +3499,16 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   };
 
   // 2. highlights: recover until hardly anything is clipped
-  if (p.highlights) rec.highlights = st('highlights', findValue(rec, 'highlights', -90, (m) => m.clipHi < 0.003 && m.q(0.995) < 0.97));
+  //    brilliance (profile "tone"): highlights down and shadows up as a base anyway, the white
+  //    and black point below pull the picture back to full range: more local contrast, the look
+  //    of a carefully developed RAW (50 = about -68 / +48)
+  const tone = clamp(+p.tone || 0, 0, 100);
+  const hlBase = -Math.round(tone * 1.35), shBase = Math.round(Math.min(tone * 0.95, maxShadows));
+  if (p.highlights) rec.highlights = Math.min(hlBase, st('highlights', findValue(rec, 'highlights', -90, (m) => m.clipHi < 0.003 && m.q(0.995) < 0.97)));
+  else rec.highlights = hlBase;
   // 3. shadows: open up blocked shadows (max +70)
-  if (p.shadows) rec.shadows = st('shadows', findValue(rec, 'shadows', maxShadows, (m) => m.q(0.08) >= (night ? 0.03 : 0.085)));
+  if (p.shadows) rec.shadows = Math.max(shBase, st('shadows', findValue(rec, 'shadows', maxShadows, (m) => m.q(0.08) >= (night ? 0.03 : 0.085))));
+  else rec.shadows = shBase;
   // brightness again after highlights/shadows
   const tmp = rec.exposure;
   rec.exposure = round(clamp(lift(expoFor(target)) + evUp, tmp - 1, tmp + 1), 2);
@@ -3510,12 +3518,13 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   // 4. white point: bright end near white without new clipping
   let m = measure(rec);
   if (!p.whites) { /* off in this profile */ }
-  else if (m.q(0.998) < 0.9) rec.whites = st('whites', findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 || x.clipHi > 0.003));
+  else if (m.q(0.998) < 0.9 + tone * 0.0008) rec.whites = st('whites', findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 + tone * 0.0006 || x.clipHi > 0.003));
   else if (m.clipHi > 0.004) rec.whites = st('whites', findValue(rec, 'whites', -60, (x) => x.clipHi <= 0.003));
   // 5. black point: true blacks, but don't crush
   m = measure(rec);
   if (!p.blacks) { /* off */ }
-  else if (!night && m.q(0.003) > 0.05) rec.blacks = st('blacks', findValue(rec, 'blacks', -40, (x) => x.q(0.003) <= 0.035 || x.clipLo > 0.004));
+  // (with brilliance the lifted shadows are wanted: the deepest tones stay a little open)
+  else if (!night && m.q(0.003) > 0.05 + tone * 0.0003) rec.blacks = st('blacks', findValue(rec, 'blacks', -40, (x) => x.q(0.003) <= 0.035 + tone * 0.0003 || x.clipLo > 0.004));
   else if (m.clipLo > 0.01) rec.blacks = st('blacks', findValue(rec, 'blacks', 50, (x) => x.clipLo <= 0.006));
 
   // 6. contrast from the spread of mid tones (+ the profile's shift); 7. haze; 8. colourfulness
@@ -3526,7 +3535,7 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   m = measure(rec);
   if (p.dehaze && m.q(0.02) > 0.1 && m.chroma < 0.16) rec.dehaze = st('dehaze', clamp((m.q(0.02) - 0.08) * 160, 0, 25));
   m = measure(rec);
-  rec.vibrance = st('vibrance', night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3);
+  rec.vibrance = st('vibrance', Math.max(night ? 0 : tone * 0.4, night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3));
   guard(); // contrast / white point may have pushed the bright parts out again
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
@@ -3659,14 +3668,17 @@ async function autoAi(p, run, opts) {
       const s = p.sky / 100, stops = clamp(st.stops, 0, 4), pale = 1 - clamp(st.sat / 0.35, 0, 1);
       const m = newMask('sky', 1);
       Object.assign(m, { name: 'Himmel (Auto)', auto: 'sky' });
+      // 100 %: clear and deep, a little cooler (dehaze and clarity); a sky much brighter than the
+      // rest comes down; above 100 % ("Himmel zurückholen") it is darkened on top
+      const over = Math.max(0, s - 1), bright = Math.max(0, stops - 1.6);
       Object.assign(m.adj, {
-        exposure: -r2(clamp((0.15 + stops * 0.22) * s, 0, 1.5)),
-        highlights: -Math.round(clamp((20 + stops * 12) * s, 0, 100)),
-        whites: -Math.round(clamp((stops * 6) * s, 0, 40)),
-        contrast: Math.round(clamp(8 * s, 0, 30)),
-        dehaze: Math.round(clamp((6 + pale * 10) * s, 0, 40)),
-        saturation: Math.round(clamp((8 + pale * 16) * s, 0, 50)),
-        temp: -Math.round(clamp(4 * s, 0, 15)),
+        exposure: r2(clamp((0.4 - 0.25 * bright) * Math.min(s, 1) - 0.9 * over, -1.5, 0.6)),
+        highlights: -Math.round(clamp(bright * 15 * s + 30 * over, 0, 100)),
+        whites: -Math.round(clamp(bright * 6 * s, 0, 40)),
+        dehaze: Math.round(clamp(54 * s, 0, 100)),
+        clarity: Math.round(clamp(100 * s, 0, 100)),
+        saturation: Math.round(clamp(pale * 12 * s + 10 * over, 0, 50)),
+        temp: -Math.round(clamp(20 * s, 0, 35)),
       });
       add.push(m);
     }
@@ -3691,25 +3703,29 @@ async function autoAi(p, run, opts) {
           exposure: r2(clamp(e * s, -0.8, 2)),
           highlights: -Math.round(clamp((subjHi > 0.85 ? 25 : 8) * s, 0, 60)),
           shadows: Math.round(clamp(15 * s, 0, 40)),
+          temp: Math.round(clamp(13 * s, 0, 25)), // skin a little warmer
           texture: -Math.round(clamp(12 * s, 0, 30)),
           clarity: -Math.round(clamp(5 * s, 0, 20)),
         });
         add.push(m);
       }
       if (p.background) {
-        const s = p.background / 100;
-        // the background should end up clearly darker than the subject (about a third):
-        // at least −0.7 EV, more the brighter it is now
+        // a backlit subject (clearly darker than its surroundings): the bright light around it is
+        // part of the picture, so the background comes down much less
+        const s = (p.background / 100) * clamp(1 - Math.max(0, -st.stops - 0.5) * 1.1, 0.3, 1);
+        // the background should end up darker than the subject: 0.7 EV at 100 %, a little
+        // more the brighter it is now (compared with a third of the subject's brightness)
         const need = Math.log2(Math.max(bgMed, 0.01) / Math.max(subjMed * 0.33, 0.02));
         const m = newMask('subject', 1);
         Object.assign(m, { name: 'Hintergrund (Auto)', auto: 'background', invert: true });
         Object.assign(m.adj, {
-          exposure: -r2(clamp(Math.max(0.7, need) * s, 0, 4)),
-          highlights: -Math.round(clamp(35 * s, 0, 100)),
+          exposure: -r2(clamp((0.7 + 0.15 * Math.max(0, need - 0.7)) * s, 0, 4)),
+          highlights: -Math.round(clamp(10 * s, 0, 100)),
           whites: -Math.round(clamp(20 * s, 0, 60)),
-          blacks: -Math.round(clamp(12 * s, 0, 40)),
-          saturation: -Math.round(clamp(18 * s, 0, 60)),
-          clarity: -Math.round(clamp(10 * s, 0, 40)),
+          blacks: -Math.round(clamp(5 * s, 0, 40)),
+          saturation: -Math.round(clamp(11 * s, 0, 60)),
+          clarity: -Math.round(clamp(20 * s, 0, 40)),
+          texture: -Math.round(clamp(17 * s, 0, 40)),
         });
         add.push(m);
       }
@@ -3750,12 +3766,15 @@ function updateAutoButtons() {
  * added to the contrast found, the other values scale what each step finds
  * (100 % = standard, 0 = leave the slider alone), scene = detect night / low-key shots.
  */
-const AUTO_DEF = { ev: 0, contrast: 0, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
-  saturation: 0, wb: 60, warmth: 0, detail: 100, sky: 0, subject: 0, background: 0, bokeh: 0 };
+// Standard: tuned on a photo developed by hand (brilliance, slightly more colour, clear sky,
+// subject a little lifted and warmer, background a little darker and calmer)
+const AUTO_DEF = { ev: 0, contrast: 0, tone: 50, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
+  saturation: 5, wb: 60, warmth: 0, detail: 100, sky: 100, subject: 60, background: 80, bokeh: 0 };
 const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
 const AUTO_PARAMS = [
   { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
   { k: 'contrast', label: 'Kontrast', min: -30, max: 30, step: 1, fmt: (v) => `${v > 0 ? '+' : ''}${v}`, title: 'Wird zum gefundenen Kontrast addiert' },
+  { k: 'tone', label: 'Brillanz', min: 0, max: 100, step: 5, fmt: (v) => (v ? String(v) : 'aus'), title: 'Lichter dunkler und Tiefen heller als Grundwert, Weiß- und Schwarzpunkt holen den vollen Umfang zurück: mehr Zeichnung und Leuchten' },
   { k: 'highlights', label: 'Lichter retten', min: 0, max: 200, step: 5, pct: true, title: 'Wie stark ausgefressene Lichter zurückgeholt werden' },
   { k: 'shadows', label: 'Tiefen aufhellen', min: 0, max: 200, step: 5, pct: true, title: 'Wie stark abgesoffene Schatten geöffnet werden' },
   { k: 'whites', label: 'Weißpunkt', min: 0, max: 200, step: 5, pct: true, title: 'Wie weit die hellsten Stellen an Weiß herangeführt werden' },
@@ -3773,19 +3792,21 @@ const AUTO_PARAMS = [
 ];
 const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
-  { id: 'natural', name: 'Natürlich', builtin: true, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, wb: 50, detail: 80 },
-  { id: 'punchy', name: 'Kräftig', builtin: true, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, detail: 120, sky: 70 },
-  { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 130 },
-  { id: 'bright', name: 'Hell & luftig', builtin: true, ev: 0.3, contrast: -8, shadows: 140, blacks: 50, vibrance: 110 },
-  { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70, wb: 30, sky: 60 },
+  // gentle: little brilliance, no AI masks
+  { id: 'natural', name: 'Natürlich', builtin: true, tone: 25, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, saturation: 0, wb: 50, detail: 80, sky: 0, subject: 0, background: 0 },
+  { id: 'punchy', name: 'Kräftig', builtin: true, tone: 65, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, saturation: 8, detail: 120, sky: 120, background: 100 },
+  { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 160 },
+  { id: 'bright', name: 'Hell & luftig', builtin: true, tone: 35, ev: 0.3, contrast: -8, shadows: 140, blacks: 50, vibrance: 110, sky: 70, subject: 80, background: 0 },
+  { id: 'moody', name: 'Dunkel & stimmungsvoll', builtin: true, tone: 40, ev: -0.35, contrast: 10, shadows: 40, blacks: 150, vibrance: 70, saturation: 0, wb: 30, sky: 120, subject: 40, background: 140 },
   { id: 'warm', name: 'Warm', builtin: true, wb: 70, warmth: 20, vibrance: 110 },
   { id: 'cool', name: 'Kühl', builtin: true, wb: 70, warmth: -18, contrast: 4 },
-  { id: 'pop', name: 'Pop', builtin: true, saturation: 22, vibrance: 150, contrast: 12, dehaze: 130, blacks: 120, detail: 120 },
-  { id: 'portrait', name: 'Portrait Studio', builtin: true, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, subject: 100 },
-  { id: 'portrait-bokeh', name: 'Portrait Studio Bokeh', builtin: true, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, subject: 100, bokeh: 25 },
-  { id: 'portrait-dark', name: 'Portrait dunkler Hintergrund', builtin: true, contrast: 8, blacks: 120, vibrance: 80, wb: 70, warmth: 4, detail: 60, subject: 60, background: 120 },
-  { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, contrast: 8, blacks: 120, vibrance: 80, wb: 70, warmth: 4, detail: 60, subject: 60, background: 120, bokeh: 25 },
-  { id: 'bw', name: 'Schwarz-Weiß', builtin: true, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
+  { id: 'pop', name: 'Pop', builtin: true, tone: 65, saturation: 22, vibrance: 150, contrast: 12, dehaze: 130, blacks: 120, detail: 120, sky: 120 },
+  // portraits: soft (less brilliance), the person lifted; "dunkler Hintergrund" darkens around it
+  { id: 'portrait', name: 'Portrait Studio', builtin: true, tone: 25, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, sky: 60, subject: 100, background: 0 },
+  { id: 'portrait-bokeh', name: 'Portrait Studio Bokeh', builtin: true, tone: 25, contrast: -5, shadows: 120, vibrance: 80, saturation: -4, wb: 70, warmth: 6, detail: 60, sky: 60, subject: 100, background: 0, bokeh: 25 },
+  { id: 'portrait-dark', name: 'Portrait dunkler Hintergrund', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140 },
+  { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140, bokeh: 25 },
+  { id: 'bw', name: 'Schwarz-Weiß', builtin: true, tone: 60, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
 S.autoPresets = { active: null, presets: [] };
 // a built-in profile can be edited: the changed version is stored under the same id

@@ -37,6 +37,7 @@ M_709_TO_2020 = np.array(
 )
 GREY = 0.18
 RAW_BASELINE = 2.0**1.0  # +1 EV: midtones like the camera's own JPEG
+RAW_TEMP = -6.0  # as-shot white balance a little cooler (temperature slider units); compared with another raw developer
 YG = 0.4614  # sRGB encoding of 0.18
 
 # blur radii for local adjustments, as a fraction of the image's long edge
@@ -188,7 +189,13 @@ def _decode_raw(data: bytes) -> Decoded:
         gain = _blend_gain(raw)
     # baseline exposure (+1 EV): mid tones about as bright as the camera's JPEG
     img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * gain / 65535.0)
-    return Decoded(img=img, mode="raw", look=_fit_look(data, img))
+    look = _fit_look(data, img)  # fitted on the as-shot colours (else the look would undo the shift)
+    return Decoded(img=_raw_temp(img), mode="raw", look=look)
+
+
+def _raw_temp(img: np.ndarray) -> np.ndarray:
+    img *= wb_mult(RAW_TEMP, 0.0)
+    return img
 
 
 def _fit_look(data: bytes, img: np.ndarray) -> dict | None:
@@ -219,7 +226,8 @@ def decode_preview(data: bytes, filename: str, long_edge: int) -> tuple[Decoded,
                         highlight_mode=rawpy.HighlightMode.Blend, user_flip=None, half_size=True,
                     )
                     img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * _blend_gain(raw) / 65535.0)
-                    return Decoded(img=img, mode="raw", look=_fit_look(data, img)), full_w, full_h
+                    look = _fit_look(data, img)
+                    return Decoded(img=_raw_temp(img), mode="raw", look=look), full_w, full_h
         except rawpy.LibRawError:
             pass
     dec = decode_bytes(data, filename)

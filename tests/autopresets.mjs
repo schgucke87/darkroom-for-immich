@@ -162,7 +162,7 @@ await pick('pop');
 ok(await S(() => window.__darkroom.recipe.saturation) === 22, 'Pop: saturation +22');
 await pick('std');
 const tStd = await S(() => window.__darkroom.recipe.temp);
-ok(await S(() => window.__darkroom.recipe.saturation) === 0, 'Standard resets the saturation');
+ok(await S(() => window.__darkroom.recipe.saturation) === 5, 'Standard sets the saturation back to +5');
 await pick('warm');
 const tWarm = await S(() => window.__darkroom.recipe.temp);
 await pick('cool');
