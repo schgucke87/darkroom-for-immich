@@ -71,7 +71,10 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 .sl-bar i.high { background: var(--danger); }
 .sl-val { min-width: 2.6em; }
 #sl-ram { min-width: 3.2em; }
-body.mobile .srvload { display: none; }
+
+body.mobile .srvload { flex-direction: column; align-items: flex-end; gap: 2px; font-size: 10px; line-height: 1.15; }
+body.mobile .sl-bar { width: 22px; height: 4px; }
+body.mobile .sl-val, body.mobile #sl-ram { min-width: 3.3em; text-align: right; }
 @media (max-width: 1599px) { body[data-view=develop] .srvload, body[data-view=vedit] .srvload { display: none; } }
 @media (max-width: 1099px) { body[data-view=viewer] .srvload { display: none; } }
 .conn.err { background: var(--danger); }

@@ -258,6 +258,7 @@ const srvLoad = {
   },
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') srvLoad.tick(); });
+$('#srvload').addEventListener('click', () => { const t = $('#srvload').title; if (t) toast(t.split('\n').slice(0, 2).join(' · '), { ms: 5000 }); });
 
 async function checkStatus() {
   const c = $('#conn');
@@ -4504,7 +4505,7 @@ function openSettings() {
       h('label', { class: 'check autosave' }, mem, h('span', {}, h('b', {}, 'Rückblick „Vor … Jahren“ anzeigen'), h('br'),
         h('span', { class: 'muted' }, 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'))),
       h('label', { class: 'check autosave' }, sload, h('span', {}, h('b', {}, 'Server-Auslastung oben anzeigen'), h('br'),
-        h('span', { class: 'muted' }, 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren. Nicht auf dem Handy.'))),
+        h('span', { class: 'muted' }, 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.'))),
       h('h4', {}, 'Speichern'),
       h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
       qrow,
