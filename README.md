@@ -18,7 +18,8 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **Gradationskurve** (RGB + einzelne Kanäle)
 - **HSL / Farbe** (8 Farbbereiche: Farbton, Sättigung, Luminanz)
 - **Color Grading** (Schatten / Mitteltöne / Lichter / Global, Überblendung, Abgleich)
-- **Details:** Schärfen (Betrag, Radius, Maskieren), Rauschreduzierung Luminanz/Farbe, sichtbar in der 1:1-Ansicht (vom Server in voller Auflösung berechnet)
+- **Details:** Schärfen (Betrag, Radius, Maskieren), Rauschreduzierung Luminanz/Farbe, exakt in der 1:1-Ansicht (vom Server in voller Auflösung berechnet);
+  die Vorschau zeigt das Schärfen angenähert (3×3-Filter in Vorschaugröße, so scharf wie das verkleinerte Export-Bild)
 - **Effekte:** Vignette, Körnung
 - **Objektivkorrekturen:** Profile aus der lensfun-Datenbank (Verzeichnung, chromatische Aberration,
   Vignettierung; Objektiv wird aus den EXIF-Daten erkannt oder von Hand gewählt) und manuelle

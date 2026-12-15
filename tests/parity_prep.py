@@ -67,8 +67,17 @@ r['spots'] = [{'x': 0.3 * ax, 'y': 0.3 * ay, 'sx': 0.4 * ax, 'sy': 0.3 * ay, 'r'
               {'x': 0.7 * ax, 'y': 0.6 * ay, 'sx': 0.75 * ax, 'sy': 0.7 * ay, 'r': 0.05, 'feather': 30, 'opacity': 80, 'mode': 'clone'}]
 r['lens'].update(profile=True)
 recipes.append(r)
+# editor display sharpening (shader, opts.sharpen): a 3x3 Gaussian with sigma 0.6 texels at 80 %
+# of the strength = the engine's sharpening with radius 0.6 px and amount x 0.8 (no noise reduction)
+r = E.default_recipe(dec.mode); r['nr'] = dict(r['nr'], luma=0, color=0)
+r['sharpen'] = {'amount': 60, 'radius': 1.0, 'masking': 0}; r['_gl'] = {'sharpen': True}
+recipes.append(r)
 (outdir / 'recipes.json').write_text(json.dumps({'mode': dec.mode, 'recipes': recipes, 'lens': LZ.public(prof)}))
 for i, rr in enumerate(recipes):
-    y = E.render(p16, maps, dec.mode, rr, spatial=False, lens=prof, look=dec.look)
+    if rr.get('_gl', {}).get('sharpen'):
+        sp = dict(rr['sharpen'], amount=rr['sharpen']['amount'] * 0.8, radius=0.6)
+        y = E.render(p16, maps, dec.mode, dict(rr, sharpen=sp), spatial=True, lens=prof, look=dec.look)
+    else:
+        y = E.render(p16, maps, dec.mode, rr, spatial=False, lens=prof, look=dec.look)
     np.save(outdir / f'expected{i}.npy', y)
     print('expected', i, y.shape)

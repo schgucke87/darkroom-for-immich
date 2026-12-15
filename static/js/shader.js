@@ -1,5 +1,5 @@
 // WebGL2 live preview renderer.  The maths mirrors app/engine.py render()
-// (minus sharpening / noise reduction, which only the server does).
+// (minus noise reduction, which only the server does; sharpening only approximated at preview size).
 import { curveLut, wbMult, toneParams, gradingUniforms, HSL_CENTERS } from './recipe.js';
 import { geoMatrix, lensManualK, lensManualScale } from './geo.js';
 
@@ -30,6 +30,7 @@ uniform vec2 uHD;        // (W, H) / half diagonal
 uniform int uMode;       // 0 raw, 1 display
 uniform vec3 uWB;
 uniform float uEV, uSH, uHL, uClar, uTex, uDehaze;
+uniform float uSharp, uSharpT; // display sharpening (editor only, 0 = off) and edge masking threshold
 uniform float uLo, uHi, uAl, uAr;
 uniform float uContrast, uBlacks, uWhites;
 uniform float uVib, uSat;
@@ -294,6 +295,22 @@ void main(){
   float v2 = bb2 + (v - bb);
   float mid = smoothstep(-8.0, -3.0, v) * (1.0 - smoothstep(1.5, 3.5, v));
   v2 += clar*0.7*(v - bc)*mid + tex*0.8*(v - bt) + dhz*0.5*(v - bb);
+  // ---- display sharpening: the server sharpens at full size; at preview size the same
+  // look comes from a 3x3 Gaussian (sigma 0.6 texels) on log luminance
+  if (uSharp > 0.0) {
+    vec2 tx = 1.0 / vec2(textureSize(uSrc, 0));
+    float c0 = log2(max(dot(texture(uSrc, ug).rgb * uWB, YC), 1e-7));
+    float sumE = 0.0, sumC = 0.0, lo = c0, hi = c0;
+    for (int k = 0; k < 8; k++) {
+      vec2 o = vec2(k < 3 ? -1.0 : (k < 5 ? 0.0 : 1.0), k < 3 ? float(k - 1) : (k < 5 ? float(k * 2 - 7) : float(k - 6)));
+      float n = log2(max(dot(texture(uSrc, ug + o * tx).rgb * uWB, YC), 1e-7));
+      if (o.x == 0.0 || o.y == 0.0) sumE += n; else sumC += n;
+      lo = min(lo, n); hi = max(hi, n);
+    }
+    float hp = c0 - (c0 + 0.249 * sumE + 0.062 * sumC) / 2.244;
+    float msk = uSharpT > 0.0 ? smoothstep(uSharpT * 0.5, uSharpT + 1e-4, (hi - lo) * 0.5) : 1.0;
+    v2 += uSharp * hp * msk;
+  }
   rgb *= exp2(clamp(v2 - v, -12.0, 12.0));
 
   // ---- tone mapping
@@ -802,6 +819,10 @@ export class Renderer {
     gl.uniform1f(U.uClar, r.clarity / 100);
     gl.uniform1f(U.uTex, r.texture / 100);
     gl.uniform1f(U.uDehaze, r.dehaze / 100);
+    const sp = r.sharpen || {};
+    // editor display only (opts.sharpen): about 80 % of the server's strength matches the export at preview size
+    gl.uniform1f(U.uSharp, opts.sharpen && sp.amount > 0 ? sp.amount / 100 * 1.5 * 0.8 : 0);
+    gl.uniform1f(U.uSharpT, (sp.masking || 0) / 100 * 0.4);
     const tp = toneParams(r);
     gl.uniform1f(U.uLo, tp.lo); gl.uniform1f(U.uHi, tp.hi); gl.uniform1f(U.uAl, tp.al); gl.uniform1f(U.uAr, tp.ar);
     gl.uniform1f(U.uContrast, r.contrast / 100);

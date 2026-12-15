@@ -32,10 +32,11 @@ window.run = async () => {
     const [ow, oh] = R.outputSize(r.geometry);
     cv.width = Math.round(ow); cv.height = Math.round(oh);
     const bt = brushTextures(r, px.w, px.h); R.setBrush(bt.a, bt.b, bt.bw, bt.bh);
-    R.render(r, mode);
+    R.render(r, mode, rr._gl || {});
     const gl = R.gl; const d = new Uint8Array(cv.width * cv.height * 4);
     gl.readPixels(0, 0, cv.width, cv.height, gl.RGBA, gl.UNSIGNED_BYTE, d);
-    out.push({ w: cv.width, h: cv.height, data: Array.from(d) });
+    let bin = ''; for (let i = 0; i < d.length; i += 0x8000) bin += String.fromCharCode(...d.subarray(i, i + 0x8000));
+    out.push({ w: cv.width, h: cv.height, data: btoa(bin) }); // base64: a plain array of every byte runs out of memory
   }
   return out;
 };
@@ -48,7 +49,7 @@ await page.goto(`http://localhost:${port}/data/t.html`);
 await page.waitForFunction(() => window.run);
 const res = await page.evaluate(() => window.run());
 res.forEach((r, i) => {
-  fs.writeFileSync(path.join(dir, `gl${i}.bin`), Buffer.from(r.data));
+  fs.writeFileSync(path.join(dir, `gl${i}.bin`), Buffer.from(r.data, 'base64'));
   fs.writeFileSync(path.join(dir, `gl${i}.json`), JSON.stringify({ w: r.w, h: r.h }));
   console.log('rendered', i, r.w, r.h);
 });

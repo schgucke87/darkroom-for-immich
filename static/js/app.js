@@ -2122,7 +2122,7 @@ function draw() {
     const want = (!S.before && S.pxErase) || S.pxBase; // before/after: the photo without removals
     if (want && R.px !== want) { S.px = want; R.setProxy(want); }
     if (!S.before && (S.recipe.lensBlur?.amount > 0 || S.showDepth)) loadDepth();
-    R.render(rec, S.mode, { view: viewRect, geometry: displayGeo(), bg: S.tool === 'crop' ? [0.06, 0.06, 0.06] : [0, 0, 0], clip: S.clip, showMask: S.before ? -1 : local.showMask(), showDepth: S.showDepth && !S.before });
+    R.render(rec, S.mode, { sharpen: true, view: viewRect, geometry: displayGeo(), bg: S.tool === 'crop' ? [0.06, 0.06, 0.06] : [0, 0, 0], clip: S.clip, showMask: S.before ? -1 : local.showMask(), showDepth: S.showDepth && !S.before });
     if (S.tool === 'mask' || S.tool === 'heal' || S.eraseBusy) local.drawOverlay();
     histogramSoon();
     positionTile();
@@ -2863,7 +2863,7 @@ function buildPanels() {
 
   // ------------------------------------------------ detail
   panelsEl.append(M(panel('detail', 'Details', [
-    h('div', { class: 'hint' }, 'Schärfen und Rauschreduzierung werden auf dem Server in voller Auflösung berechnet: sichtbar in der 1:1-Ansicht und im Export.'),
+    h('div', { class: 'hint' }, 'Die Vorschau zeigt das Schärfen angenähert; exakt (und mit Rauschreduzierung) wird es auf dem Server in voller Auflösung berechnet: in der 1:1-Ansicht und im Export.'),
     h('div', { class: 'sub' }, 'Schärfen', h('button', { class: 'small', onclick: () => setZoom(1 / (window.devicePixelRatio || 1)) }, '1:1 ansehen')),
     slider('sharpen.amount', 'Betrag', 0, 150, 1, { signed: false }),
     slider('sharpen.radius', 'Radius', 0.5, 3, 0.1, { signed: false }),
