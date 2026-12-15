@@ -237,6 +237,90 @@ def to_recipe(t: dict, raw_orientation: int | None = 1, as_shot_kelvin: float | 
     return r, notes
 
 
+_RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+_CRS = "{http://ns.adobe.com/camera-raw-settings/1.0/}"
+# AI mask kinds of the converter (MaskSubType of a "Mask/Image"): Darkroom's own models redo them
+_AI_SUBTYPE = {"1": ("subject", False), "0": ("subject", True), "2": ("sky", False)}  # 0: background
+
+
+def _curve_adj(pts: list[tuple[float, float]]) -> dict:
+    """a mask's tone curve, approximated: exposure from its middle, whites from its top"""
+    import numpy as np
+
+    xs, ys = zip(*sorted(pts))
+    dec = lambda v: ((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92  # noqa: E731
+    out = {}
+    ym = float(np.interp(128, xs, ys))
+    if abs(ym - 128) > 1:
+        out["exposure"] = math.log2(max(dec(ym / 255), 1e-4) / dec(128 / 255))
+    yt = float(np.interp(255, xs, ys))
+    if yt < 254:
+        out["whites"] = (yt - 255) / 255 * 200
+    return out
+
+
+def mask_corrections(xmp: bytes) -> tuple[list[dict], list[str]]:
+    """The converter's masks that Darkroom can redo (subject, background,
+    sky - its AI masks, here Darkroom's own) with their adjustments, as
+    Darkroom masks.  Returns (masks, notes)."""
+    import xml.etree.ElementTree as ET
+
+    if len(xmp) > 4 << 20:
+        return [], []
+    try:
+        root = ET.fromstring(xmp)
+    except ET.ParseError:
+        return [], []
+    masks, skipped = [], 0
+    for grp in root.iter(_CRS + "MaskGroupBasedCorrections"):
+        for li in grp.iter(_RDF + "li"):
+            d = li.find(_RDF + "Description")
+            if d is None or d.get(_CRS + "What") != "Correction":
+                continue
+            if d.get(_CRS + "CorrectionActive", "true").lower() == "false":
+                continue
+            parts = [x for x in d.iter() if x is not d and x.get(_CRS + "What", "").startswith("Mask/")]
+            kind = None
+            if len(parts) == 1 and parts[0].get(_CRS + "What") == "Mask/Image":
+                kind = _AI_SUBTYPE.get(parts[0].get(_CRS + "MaskSubType", ""))
+            if kind is None:
+                skipped += 1
+                continue
+            typ, inv = kind
+            if parts[0].get(_CRS + "MaskInverted", "false").lower() == "true":
+                inv = not inv
+            f = lambda k: float(d.get(_CRS + k) or 0)  # noqa: E731
+            amt = float(d.get(_CRS + "CorrectionAmount") or 1)
+            adj = {"exposure": f("LocalExposure2012"), "contrast": f("LocalContrast2012") * 100,
+                   "highlights": f("LocalHighlights2012") * 100, "shadows": f("LocalShadows2012") * 100,
+                   "whites": f("LocalWhites2012") * 100, "blacks": f("LocalBlacks2012") * 100,
+                   "clarity": f("LocalClarity2012") * 100, "dehaze": f("LocalDehaze") * 100, "texture": f("LocalTexture") * 100,
+                   "saturation": f("LocalSaturation") * 100, "temp": f("LocalTemperature") * 100, "tint": f("LocalTint") * 100}
+            cv = d.find(_CRS + "MainCurve")
+            if cv is not None:
+                pts = []
+                for p in cv.iter(_RDF + "li"):
+                    try:
+                        x, y = (float(v) for v in (p.text or "").split(","))
+                        pts.append((x, y))
+                    except ValueError:
+                        pass
+                if len(pts) >= 2:
+                    for k, v in _curve_adj(pts).items():
+                        adj[k] += v
+            adj = {k: round(max(-100.0, min(100.0, v * amt)), 2) if k != "exposure" else round(max(-4.0, min(4.0, v * amt)), 3)
+                   for k, v in adj.items()}
+            if not any(abs(v) > 1e-3 for v in adj.values()):
+                continue
+            name = d.get(_CRS + "CorrectionName") or {"sky": "Himmel", "subject": "Hintergrund" if inv else "Motiv"}[typ]
+            masks.append({"id": f"xmp{len(masks) + 1}", "name": name, "type": typ, "on": True, "invert": inv, "geo": {},
+                          "strokes": [], "range": {"on": False, "lo": 0, "hi": 100, "smooth": 20}, "adj": adj})
+    notes = ["Masken (Motiv/Himmel)"] if masks else []
+    if skipped:
+        notes.append(f"{skipped} Maske{'n' if skipped > 1 else ''} nicht übernommen")
+    return masks[:8], notes
+
+
 def summary(t: dict, raw_orientation: int | None = 1) -> dict:
     """short info for the list: what the sidecar would bring"""
     m = meta(t)

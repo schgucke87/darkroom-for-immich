@@ -3058,6 +3058,10 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
                 wb_custom = str(tags.get("WhiteBalance") or "As Shot") != "As Shot"
                 kelvin = await run_in_threadpool(_as_shot_kelvin, path) if wb_custom else None
                 rec, notes = XI.to_recipe(tags, cached.get("orient") or 1, kelvin)
+                masks, mnotes = await run_in_threadpool(XI.mask_corrections, xp.read_bytes())
+                if masks:
+                    rec["masks"] = masks
+                notes += mnotes
                 if notes:
                     value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name}
         up = await immich.upload(path, name, IM.mime_of(name), file_created_at=a.get("fileCreatedAt") or now,

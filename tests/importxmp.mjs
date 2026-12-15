@@ -62,6 +62,20 @@ writeFileSync(join(dir, 'Urlaub/IMG_6000.xmp'), `<x:xmpmeta xmlns:x="adobe:ns:me
    <dc:subject><rdf:Bag><rdf:li>Familie</rdf:li><rdf:li>Italien</rdf:li></rdf:Bag></dc:subject>
    <lr:hierarchicalSubject><rdf:Bag><rdf:li>Familie</rdf:li><rdf:li>Orte|Italien</rdf:li></rdf:Bag></lr:hierarchicalSubject>
    <dc:description><rdf:Alt><rdf:li xml:lang="x-default">Am See</rdf:li></rdf:Alt></dc:description>
+   <crs:MaskGroupBasedCorrections><rdf:Seq>
+    <rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="0.5" crs:CorrectionActive="true" crs:CorrectionName="Background"
+      crs:LocalExposure2012="0" crs:LocalSaturation="-0.2" crs:LocalClarity2012="-0.4">
+     <crs:MainCurve><rdf:Seq><rdf:li>0,0</rdf:li><rdf:li>129,104</rdf:li><rdf:li>255,231</rdf:li></rdf:Seq></crs:MainCurve>
+     <crs:CorrectionMasks><rdf:Seq><rdf:li crs:What="Mask/Image" crs:MaskSubType="0" crs:MaskInverted="false"/></rdf:Seq></crs:CorrectionMasks>
+    </rdf:Description></rdf:li>
+    <rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="1" crs:CorrectionActive="true" crs:CorrectionName="Sky"
+      crs:LocalDehaze="0.3" crs:LocalTemperature="-0.1">
+     <crs:CorrectionMasks><rdf:Seq><rdf:li crs:What="Mask/Image" crs:MaskSubType="2"/></rdf:Seq></crs:CorrectionMasks>
+    </rdf:Description></rdf:li>
+    <rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="1" crs:CorrectionActive="true" crs:LocalExposure2012="1">
+     <crs:CorrectionMasks><rdf:Seq><rdf:li crs:What="Mask/Gradient"/></rdf:Seq></crs:CorrectionMasks>
+    </rdf:Description></rdf:li>
+   </rdf:Seq></crs:MaskGroupBasedCorrections>
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
@@ -99,7 +113,10 @@ const meta = st.meta[`${nA.id}:darkroom`] || {};
 const pr = meta.presetRecipe || {};
 ok(Math.abs(pr.exposure - 0.5) < 1e-6 && pr.contrast === 20 && pr.highlights === -30 && pr.hsl?.hue[0] === 10, 'sliders + colour mixer: ' + JSON.stringify(pr).slice(0, 120));
 ok(JSON.stringify(pr.geometry?.crop) === JSON.stringify([0.25, 0.1, 0.5, 0.8]), 'crop: ' + JSON.stringify(pr.geometry));
-ok((meta.presetNotes || []).join() === 'Zuschnitt,Regler,Farbmischer' && meta.presetFrom === 'IMG_6000.xmp', 'notes: ' + meta.presetNotes);
+ok((meta.presetNotes || []).join() === 'Zuschnitt,Regler,Farbmischer,Masken (Motiv/Himmel),1 Maske nicht übernommen' && meta.presetFrom === 'IMG_6000.xmp', 'notes: ' + meta.presetNotes);
+const [mBg, mSky] = pr.masks || [];
+ok(pr.masks?.length === 2 && mBg.type === 'subject' && mBg.invert && mBg.adj.exposure < -0.2 && mBg.adj.saturation === -10 && mBg.adj.clarity === -20
+  && mSky.type === 'sky' && !mSky.invert && mSky.adj.dehaze === 30 && mSky.adj.temp === -10, 'AI masks: background = inverted subject (curve as exposure), sky: ' + JSON.stringify(pr.masks?.map((m) => [m.type, m.invert, m.adj])));
 ok(!st.meta[`${nB.id}:darkroom`]?.presetRecipe, 'no sidecar, no start settings');
 
 // ---------------------------------------------------------------- library badge
@@ -116,7 +133,7 @@ await page.goto(`${base}/#/edit/${nA.id}`);
 await page.waitForFunction((id) => document.body.dataset.view === 'develop' && window.__darkroom.px && window.__darkroom.id === id, nA.id, { timeout: 30000 });
 const ed = await page.evaluate(() => ({ exp: window.__darkroom.recipe.exposure, crop: window.__darkroom.recipe.geometry.crop, badge: document.querySelector('#exif .preset-badge')?.textContent }));
 ok(Math.abs(ed.exp - 0.5) < 1e-6 && JSON.stringify(ed.crop) === '[0.25,0.1,0.5,0.8]' && ed.badge === 'XMP-Voreinstellungen', 'editor uses the start settings ' + JSON.stringify(ed));
-ok(/Voreinstellungen aus IMG_6000\.xmp übernommen: Zuschnitt, Regler, Farbmischer/.test(await page.textContent('body')), 'toast names them');
+ok(/Voreinstellungen aus IMG_6000\.xmp übernommen: Zuschnitt, Regler, Farbmischer, Masken/.test(await page.textContent('body')), 'toast names them');
 await page.waitForTimeout(2000);
 await page.goto(base + '/#/');
 await page.waitForSelector('#grid .cell img');

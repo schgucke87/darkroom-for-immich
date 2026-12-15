@@ -569,8 +569,12 @@ Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gele
   Weiß/Schwarz, Textur, Klarheit, Dunst, Dynamik, Sättigung, Farbmischer (HSL, gleiche 8 Farben),
   Color Grading, Gradationskurve, Schärfen, Rauschreduzierung, Vignette, Körnung und
   Objektivkorrektur entsprechen sich, sehen wegen anderer Rechenwege aber nicht pixelgleich aus. Ein
-  eigener Weißabgleich wird über die Aufnahme-Farbtemperatur der Kamera umgerechnet. Lokale
-  Masken und Bereichsreparaturen werden nicht übernommen.
+  eigener Weißabgleich wird über die Aufnahme-Farbtemperatur der Kamera umgerechnet. KI-Masken
+  für **Motiv, Hintergrund und Himmel** werden mit Darkrooms eigenen KI-Masken nachgebaut
+  (Hintergrund = umgekehrtes Motiv), mit ihren Reglern und ihrer Stärke; eine Gradationskurve der
+  Maske wird als Belichtung und Weiß angenähert. Die Maskenbilder selbst (in der `.acr`-Datei neben
+  der XMP) werden nicht gelesen. Andere Masken (Verlauf, Pinsel, Farbbereich …) und
+  Bereichsreparaturen werden nicht übernommen; der Hinweis nennt, wie viele es sind.
 
 Tipp: Falsche RAWs aus iCloud (siehe oben) vorher korrigieren – sonst heißen Foto und Original beide
 `IMG_8853.CR3`.
