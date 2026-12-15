@@ -241,7 +241,7 @@ def thumbnail(aid: str, size: str = "thumbnail"):
         dec = E.decode_bytes(a["data"], a["originalFileName"])
         # like Immich: thumbnail 250 px (here 400), preview 1440 px
         p = E.resize_long(dec.img, 1440 if size == "preview" else 400)
-        THUMBS[key] = E.to_jpeg(E.render(p, E.blur_maps(p), dec.mode, E.default_recipe(dec.mode), spatial=False), 90 if size == "preview" else 80)
+        THUMBS[key] = E.to_jpeg(E.render(p, E.blur_maps(p), dec.mode, E.default_recipe(dec.mode), spatial=False, look=dec.look), 90 if size == "preview" else 80)
     return Response(THUMBS[key], media_type="image/jpeg")
 
 @app.get("/api/assets/{aid}/video/playback")

@@ -13,7 +13,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 
 - **RAW-Entwicklung** (LibRaw: CR2/CR3, NEF, ARW, RAF, ORF, RW2, DNG …) sowie JPEG, PNG, TIFF, HEIC/HEIF
 - **Live-Vorschau per WebGL2** mit derselben Mathematik wie der Export (getestet: Abweichung < 1/255)
-- **Grundeinstellungen:** Weißabgleich (Temperatur/Tönung, Pipette, Auto), Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz
+- **Grundeinstellungen:** Profil für RAWs (*Kamera*: Look aus dem JPEG der Kamera, *Neutral*), Weißabgleich (Temperatur/Tönung, Pipette, Auto), Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz
 - **Präsenz:** Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung
 - **Gradationskurve** (RGB + einzelne Kanäle)
 - **HSL / Farbe** (8 Farbbereiche: Farbton, Sättigung, Luminanz)
@@ -785,7 +785,25 @@ ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `ap
 so weit an, wie er die Schatten absenkt.
 „Tiefen“ hellt vor allem die unteren Mitteltöne auf (etwa ein Gesicht im Schatten), die
 tiefsten Schatten nur wenig – so bleibt das Bild satt und Rauschen in den Schwarztönen kommt
-nicht hoch. Abgeglichen an einem Foto mit Lightroom-Einstellungen in der XMP.
+nicht hoch. Die Stärken sind an einem Beispielfoto abgeglichen, dessen XMP-Einstellungen und Export
+aus einem anderen RAW-Entwickler vorlagen.
+
+Lichter und Tiefen ohne Säume: Die Umgebungshelligkeit, nach der „Lichter“, „Tiefen“ und „Dunst
+entf.“ wirken, ist kein einfacher Weichzeichner mehr, sondern kantenerhaltend (`tone_base` in
+`app/engine.py`): Zuerst entfernt ein kleiner Median feine Strukturen (Äste, Linien, Schrift),
+dann glättet ein geführter Filter innerhalb von Flächen, lässt aber Kanten ab etwa 0,6 EV stehen.
+Ein Arm vor hellem Himmel wird so mit aufgehellt statt dunkel umrandet, und Äste behalten ihren
+Kontrast. Der Browser bekommt diese Ebene in voller Vorschaugröße.
+
+Kamera-Look (RAW): Beim Öffnen eines RAWs wird aus dem eingebetteten JPEG der Kamera ein
+Ausgangs-Look für genau dieses Foto berechnet (`app/look.py`): eine Tonkurve auf der Helligkeit
+(je 1/32 der sortierten Helligkeiten von RAW und JPEG aufeinander abgebildet, daher ohne
+pixelgenaue Deckung), eine Farbigkeitskurve über die Helligkeit sowie Farbton und Sättigung je
+Farbbereich (aus deckungsgleichen Pixeln abseits von Kanten). Ausgebrannte Pixel bleiben außen vor;
+ein Drittel der Pixel wird zurückgehalten, und der Look wird nur genommen, wenn er die Entwicklung
+dort deutlich näher an das Kamera-JPEG bringt. Er wirkt nach der Tonwertkurve, alle Regler arbeiten
+darauf. Umschaltbar unter Grundeinstellungen → Profil (Kamera / Neutral); neue DNGs aus „Entrauschen“
+übernehmen ihn.
 
 ## Tests
 

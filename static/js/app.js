@@ -1318,6 +1318,7 @@ function swapProxy(px) {
   S.px = px;
   R.setProxy(px);
   if (S.lens) { S.lensKey = null; loadLens(); }
+  refreshControls();
   layout(); draw();
 }
 function quickBadge(on) {
@@ -2773,6 +2774,22 @@ async function runUpright(mode) {
   } catch (e) { toast('Upright: ' + e.message, { error: true }); }
 }
 
+/** RAW profile: the camera look (fitted to the camera's own JPEG) or neutral */
+function lookRow() {
+  const opts = [['camera', 'Kamera', 'Wie das JPEG der Kamera: Helligkeit, Kontrast und Farbigkeit aus dem eingebetteten Kamerabild abgeleitet'],
+    ['neutral', 'Neutral', 'Neutrale Entwicklung ohne Kamera-Look']];
+  const btns = opts.map(([v, label, title]) => h('button', { class: 'small', title, onclick: () => {
+    if ((S.recipe.look || 'camera') === v) return;
+    S.recipe.look = v; refreshControls(); draw(); commit('Profil: ' + label);
+  } }, label));
+  const row = h('div', { class: 'sub look-row', 'data-m': 'color' }, 'Profil', h('span', { class: 'row gap' }, ...btns));
+  controls.push({ row, refresh() {
+    row.hidden = !(S.mode === 'raw' && S.px && S.px.look);
+    btns.forEach((b, i) => b.classList.toggle('on', (S.recipe.look || 'camera') === opts[i][0]));
+  } });
+  return row;
+}
+
 function buildPanels() {
   // ------------------------------------------------ basic
   const wbRow = h('div', { class: 'sub', 'data-m': 'color' }, 'Weißabgleich', h('span', { class: 'row gap' },
@@ -2780,6 +2797,7 @@ function buildPanels() {
     h('button', { class: 'small', title: 'Automatischer Weißabgleich', onclick: autoWB }, 'Auto'),
     h('button', { class: 'small', title: 'Wie Aufnahme', onclick: () => { S.recipe.temp = 0; S.recipe.tint = 0; refreshControls(); draw(); commit('Weißabgleich: wie Aufnahme'); } }, 'Wie Aufn.')));
   const basic = [
+    lookRow(),
     wbRow,
     M(slider('temp', 'Temperatur', -100, 100, 1, { track: 'linear-gradient(90deg,#3d6fe0,#bbb,#e6b63a)', hardMin: -200, hardMax: 200 }), 'color'),
     M(slider('tint', 'Tönung', -100, 100, 1, { track: 'linear-gradient(90deg,#3fbf50,#bbb,#d64fb0)', hardMin: -200, hardMax: 200 }), 'color'),

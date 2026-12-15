@@ -812,6 +812,7 @@ body.mobile #discard-split .caret.solo .undo-ico { width: 20px; height: 20px; }
 /* ---- clipping toggle next to "Auto" in the tone section */
 .sub-acts { display: inline-flex; gap: 6px; }
 .sub-acts button { text-transform: none; letter-spacing: 0; }
+.look-row button.on { background: var(--sel); color: #fff; }
 button.clip-btn.on { background: var(--sel); color: #fff; border-color: #ff5050; }
 
 /* ---- videos and live photos */
@@ -957,3 +958,4 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .imp-xmp { color: #aab0ff; }
 .imp-xmp-box { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .imp-xmp-box label { align-items: flex-start; }
+.look-row[hidden] { display: none; }

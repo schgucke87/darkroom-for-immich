@@ -33,6 +33,8 @@ uniform float uEV, uSH, uHL, uClar, uTex, uDehaze;
 uniform float uLo, uHi, uAl, uAr;
 uniform float uContrast, uBlacks, uWhites;
 uniform float uVib, uSat;
+uniform int uLookOn;     // camera look (app/look.py)
+uniform float uLookT[33], uLookC[8], uLookH[12], uLookS[12];
 uniform float uHslHue[8], uHslSat[8], uHslLum[8], uHslC[8];
 uniform vec3 uGrad[4];
 uniform float uGradP, uGradK;
@@ -65,6 +67,9 @@ float srgbDec(float y){ return y <= 0.04045 ? y/12.92 : pow((max(y,0.04045)+0.05
 float srgbEnc(float x){ x = max(x, 0.0); return x <= 0.0031308 ? x*12.92 : 1.055*pow(max(x,0.0031308), 1.0/2.4) - 0.055; }
 vec3 srgbDec3(vec3 y){ return vec3(srgbDec(y.r), srgbDec(y.g), srgbDec(y.b)); }
 vec3 srgbEnc3(vec3 x){ return vec3(srgbEnc(x.r), srgbEnc(x.g), srgbEnc(x.b)); }
+float lookTone(float L){ float p = clamp(L, 0.0, 1.0)*32.0; int i = min(int(p), 31); return mix(uLookT[i], uLookT[i+1], p - float(i)); }
+float lookChroma(float L){ float p = clamp(L, 0.0, 1.0)*7.0; int i = min(int(p), 6); return mix(uLookC[i], uLookC[i+1], p - float(i)); }
+float lookHue(float h, float v[12]){ float p = mod(h, 360.0)/30.0; int i = min(int(p), 11); return mix(v[i], v[i == 11 ? 0 : i+1], p - float(i)); }
 float cbrt(float x){ return sign(x)*pow(abs(x), 1.0/3.0); }
 
 vec3 toOklab(vec3 c){
@@ -285,7 +290,7 @@ void main(){
   // ---- local tone (shadows/highlights/clarity/texture/dehaze)
   float off = ev - log2(GREY);
   float bt = lt + off, bc = lc + off, bb = lb + off;
-  float bb2 = bb + sh*2.4*(1.0 - smoothstep(-4.0, 1.2, bb))*(0.15 + 0.85*smoothstep(-6.5, -2.5, bb)) + hl*1.6*smoothstep(-1.5, 2.5, bb);
+  float bb2 = bb + sh*1.7*(1.0 - smoothstep(-4.0, 1.2, bb))*(0.15 + 0.85*smoothstep(-6.5, -2.5, bb)) + hl*1.1*smoothstep(-1.5, 2.5, bb);
   float v2 = bb2 + (v - bb);
   float mid = smoothstep(-8.0, -3.0, v) * (1.0 - smoothstep(1.5, 3.5, v));
   v2 += clar*0.7*(v - bc)*mid + tex*0.8*(v - bt) + dhz*0.5*(v - bb);
@@ -301,6 +306,13 @@ void main(){
   // ---- colour (Oklab)
   vec3 lin = m2020to709(srgbDec3(clamp(y, 0.0, 1.0)));
   vec3 lab = toOklab(lin);
+  if (uLookOn == 1) {
+    float Lk = lookTone(lab.x);
+    float hk = mod(degrees(atan(lab.z, lab.y)), 360.0);
+    float Ck = length(lab.yz)*lookChroma(Lk)*lookHue(hk, uLookS);
+    float hn = radians(hk + lookHue(hk, uLookH));
+    lab = vec3(Lk, Ck*cos(hn), Ck*sin(hn));
+  }
   float L = lab.x;
   float C = length(lab.yz);
   float h = mod(degrees(atan(lab.z, lab.y)), 360.0);
@@ -458,7 +470,7 @@ export function parseProxy(buf) {
       rgb: unpackPlane(buf, base + o.rgb, h, w * 3, 3),
       t: unpackPlane(buf, base + o.t, h, w, 1),
       c: unpackPlane(buf, base + o.c, qh, qw, 1),
-      b: unpackPlane(buf, base + o.b, qh, qw, 1),
+      b: unpackPlane(buf, base + o.b, header.bh || qh, header.bw || qw, 1),
     };
   }
   return {
@@ -466,7 +478,7 @@ export function parseProxy(buf) {
     rgb: new Uint16Array(buf, base + o.rgb, w * h * 3),
     t: new Uint16Array(buf, base + o.t, w * h),
     c: new Uint16Array(buf, base + o.c, qw * qh),
-    b: new Uint16Array(buf, base + o.b, qw * qh),
+    b: new Uint16Array(buf, base + o.b, (header.bw || qw) * (header.bh || qh)),
   };
 }
 
@@ -697,7 +709,7 @@ export class Renderer {
     this._tex('src', 0, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, px.w, px.h, px.rgb, gl.LINEAR);
     this._tex('t', 1, gl.R16F, gl.RED, gl.HALF_FLOAT, px.w, px.h, px.t, gl.LINEAR);
     this._tex('c', 2, gl.R16F, gl.RED, gl.HALF_FLOAT, px.qw, px.qh, px.c, gl.LINEAR);
-    this._tex('b', 3, gl.R16F, gl.RED, gl.HALF_FLOAT, px.qw, px.qh, px.b, gl.LINEAR);
+    this._tex('b', 3, gl.R16F, gl.RED, gl.HALF_FLOAT, px.bw || px.qw, px.bh || px.qh, px.b, gl.LINEAR);
     this.lutKey = '';
     this.pxSeq = (this.pxSeq || 0) + 1;
   }
@@ -797,6 +809,13 @@ export class Renderer {
     gl.uniform1f(U.uWhites, r.whites / 100);
     gl.uniform1f(U.uVib, r.vibrance / 100);
     gl.uniform1f(U.uSat, r.saturation / 100);
+    const lk = px.look;
+    const lookOn = mode === 'raw' && lk && r.look !== 'neutral';
+    gl.uniform1i(U.uLookOn, lookOn ? 1 : 0);
+    if (lookOn) {
+      gl.uniform1fv(U.uLookT, lk.tone); gl.uniform1fv(U.uLookC, lk.chroma);
+      gl.uniform1fv(U.uLookH, lk.hue || Array(12).fill(0)); gl.uniform1fv(U.uLookS, lk.sat || Array(12).fill(1));
+    }
     gl.uniform1fv(U.uHslHue, r.hsl.hue.map((x) => x / 100));
     gl.uniform1fv(U.uHslSat, r.hsl.sat.map((x) => x / 100));
     gl.uniform1fv(U.uHslLum, r.hsl.lum.map((x) => x / 100));

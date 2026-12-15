@@ -13,7 +13,7 @@ import { defaultRecipe, toneParams } from './recipe.js';
 
 const YC = [0.2627, 0.678, 0.0593];
 const GREY = 0.18, YG = 0.4614;
-const SIGMA_TEXTURE = 0.0015, SIGMA_CLARITY = 0.012, SIGMA_BASE = 0.04;
+const SIGMA_TEXTURE = 0.0015, SIGMA_CLARITY = 0.012, SIGMA_BASE = 0.015, BASE_DETAIL = 0.0015, BASE_EPS = 0.35;
 const M709_2020 = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.088, 0.8956]];
 
 const srgbDec = (y) => (y <= 0.04045 ? y / 12.92 : ((y + 0.055) / 1.055) ** 2.4);
@@ -93,6 +93,42 @@ function gauss(src, w, h, sigma) {
   return out;
 }
 
+/** separable median (rows, then columns), edges clamped - engine.median_hv */
+function medianHV(src, w, h, r) {
+  if (r < 1) return src;
+  const n = 2 * r + 1, win = new Float32Array(n);
+  const pass = (a, len, count, at) => {
+    const out = new Float32Array(a.length);
+    for (let j = 0; j < count; j++) {
+      for (let i = 0; i < len; i++) {
+        for (let k = -r; k <= r; k++) win[k + r] = a[at(j, Math.min(len - 1, Math.max(0, i + k)))];
+        win.sort();
+        out[at(j, i)] = win[r];
+      }
+    }
+    return out;
+  };
+  const rows = pass(src, w, h, (y, x) => y * w + x);
+  return pass(rows, h, w, (x, y) => y * w + x);
+}
+
+/** guided filter of p by itself - engine.guided_self */
+function guidedSelf(p, w, h, sigma, eps) {
+  const mean = gauss(p, w, h, sigma);
+  const sq = new Float32Array(p.length);
+  for (let i = 0; i < p.length; i++) sq[i] = p[i] * p[i];
+  const corr = gauss(sq, w, h, sigma);
+  const a = new Float32Array(p.length), b = new Float32Array(p.length);
+  for (let i = 0; i < p.length; i++) {
+    const v = Math.max(corr[i] - mean[i] * mean[i], 0);
+    a[i] = v / (v + eps);
+    b[i] = mean[i] - a[i] * mean[i];
+  }
+  const ma = gauss(a, w, h, sigma), mb = gauss(b, w, h, sigma);
+  for (let i = 0; i < p.length; i++) ma[i] = ma[i] * p[i] + mb[i];
+  return ma;
+}
+
 /** box-average down by an integer factor (like cv2.INTER_AREA) */
 function shrink(src, w, h, f) {
   const qw = Math.max(1, Math.ceil(w / f)), qh = Math.max(1, Math.ceil(h / f));
@@ -159,7 +195,9 @@ export function buildQuickProxy(img, raw, full) {
   // clarity / base maps: quarter size, blurred there (sigma / 4)
   const q = shrink(ll, w, h, 4);
   const c = gauss(q.a, q.qw, q.qh, (SIGMA_CLARITY * Lmax) / 4);
-  const bb = gauss(q.a, q.qw, q.qh, (SIGMA_BASE * Lmax) / 4);
+  // edge-aware base (engine.tone_base, without the coarse median: a stand-in until the real preview)
+  const qL = Math.max(q.qw, q.qh);
+  const bb = guidedSelf(medianHV(q.a, q.qw, q.qh, Math.max(1, Math.round(BASE_DETAIL * qL))), q.qw, q.qh, Math.max(1, SIGMA_BASE * qL), BASE_EPS);
   // Immich's preview is never larger than the photo: a smaller stored size is wrong
   let [fw, fh] = full && full[0] && full[1] && Math.max(full[0], full[1]) >= Math.max(w, h) ? full : [w, h];
   if ((fw >= fh) !== (w >= h)) [fw, fh] = [fh, fw]; // the stored size may ignore the orientation

@@ -42,7 +42,12 @@ YG = 0.4614  # sRGB encoding of 0.18
 # blur radii for local adjustments, as a fraction of the image's long edge
 SIGMA_TEXTURE = 0.0015
 SIGMA_CLARITY = 0.012
-SIGMA_BASE = 0.04
+SIGMA_BASE = 0.015  # edge-aware base of Highlights / Shadows (tone_base)
+BASE_DETAIL = 0.0015  # its detail radius (median)
+BASE_DETAIL_MAX = 24
+BASE_COARSE = 3
+BASE_EPS = 0.35  # EV^2: steps of more than ~0.6 EV stay sharp
+BASE_EDGE = 2048
 
 # lens blur: working size (long edge) and largest blur radius (fraction of the
 # long edge at amount 100)
@@ -88,6 +93,7 @@ def default_recipe(mode: str = "raw") -> dict:
         "masks": [],
         "spots": [],
         "erase": [],
+        "look": "camera",  # RAW: "camera" (fitted to the camera's JPEG) | "neutral"
     }
 
 
@@ -112,6 +118,7 @@ class Decoded:
     img: np.ndarray  # HxWx3 float32 linear Rec.2020
     mode: str  # "raw" | "display"
     exif_source: bytes = field(default=b"", repr=False)
+    look: dict | None = None  # camera look (look.fit), RAWs only
 
 
 def is_raw_name(name: str) -> bool:
@@ -122,10 +129,10 @@ def _darkroom_dng(data: bytes, filename: str) -> Decoded | None:
     """Linear DNGs written by Darkroom (HDR, panorama, denoise)."""
     if not filename.lower().endswith(".dng"):
         return None
-    from .merge import read_dng
+    from .merge import dng_look, read_dng
 
     img = read_dng(data)
-    return Decoded(img=img, mode="raw") if img is not None else None
+    return Decoded(img=img, mode="raw", look=dng_look(data)) if img is not None else None
 
 
 def decode_bytes(data: bytes, filename: str) -> Decoded:
@@ -180,7 +187,16 @@ def _decode_raw(data: bytes) -> Decoded:
         gain = _blend_gain(raw)
     # baseline exposure (+1 EV): mid tones about as bright as the camera's JPEG
     img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * gain / 65535.0)
-    return Decoded(img=img, mode="raw")
+    return Decoded(img=img, mode="raw", look=_fit_look(data, img))
+
+
+def _fit_look(data: bytes, img: np.ndarray) -> dict | None:
+    from . import look
+
+    try:
+        return look.fit(data, img)
+    except Exception:
+        return None
 
 
 def decode_preview(data: bytes, filename: str, long_edge: int) -> tuple[Decoded, int, int]:
@@ -202,7 +218,7 @@ def decode_preview(data: bytes, filename: str, long_edge: int) -> tuple[Decoded,
                         highlight_mode=rawpy.HighlightMode.Blend, user_flip=None, half_size=True,
                     )
                     img = rgb.astype(np.float32) * np.float32(RAW_BASELINE * _blend_gain(raw) / 65535.0)
-                    return Decoded(img=img, mode="raw"), full_w, full_h
+                    return Decoded(img=img, mode="raw", look=_fit_look(data, img)), full_w, full_h
         except rawpy.LibRawError:
             pass
     dec = decode_bytes(data, filename)
@@ -279,14 +295,70 @@ def log_lum(img: np.ndarray) -> np.ndarray:
 
 
 def blur_maps(img: np.ndarray) -> dict[str, np.ndarray]:
-    """Blurred log2 luminance at three scales (sigmas relative to long edge)."""
+    """Blurred log2 luminance at two scales (sigmas relative to long edge)
+    and the edge-aware base of Highlights / Shadows / Dehaze."""
     ll = log_lum(img)
     L = max(img.shape[:2])
     return {
         "t": gauss(ll, SIGMA_TEXTURE * L),
         "c": gauss(ll, SIGMA_CLARITY * L),
-        "b": gauss(ll, SIGMA_BASE * L),
+        "b": tone_base(ll),
     }
+
+
+def median_hv(p: np.ndarray, r: int) -> np.ndarray:
+    """separable median (2r+1 along each row, then each column, clamped
+    edges): keeps the steps between regions, removes features thinner than r"""
+    if r < 1:
+        return p
+    from numpy.lib.stride_tricks import sliding_window_view as win
+
+    rows = np.median(win(np.pad(p, ((0, 0), (r, r)), mode="edge"), 2 * r + 1, axis=1), axis=-1)
+    return np.median(win(np.pad(rows, ((r, r), (0, 0)), mode="edge"), 2 * r + 1, axis=0), axis=-1).astype(np.float32)
+
+
+def detail_free(ll: np.ndarray, r: int) -> np.ndarray:
+    """log luminance without detail finer than r px: each value clamped
+    between its median at r and the median of a 3x wider neighbourhood.  A
+    twig on a wall takes the wall's tone; the gap between two letter strokes
+    keeps its own."""
+    h, w = ll.shape
+    fine = median_hv(ll, r)
+    lw, lh = max(1, -(-w // BASE_COARSE)), max(1, -(-h // BASE_COARSE))
+    if (lw, lh) == (w, h):
+        return fine
+    coarse = cv2.resize(median_hv(cv2.resize(ll, (lw, lh), interpolation=cv2.INTER_AREA), r), (w, h),
+                        interpolation=cv2.INTER_LINEAR)
+    return np.clip(ll, np.minimum(fine, coarse), np.maximum(fine, coarse)).astype(np.float32)
+
+
+def guided_self(p: np.ndarray, sigma: float, eps: float) -> np.ndarray:
+    """guided filter of p by itself (Gaussian windows): smooth inside
+    regions, steps of more than about sqrt(eps) kept where they are"""
+    mean = gauss(p, sigma)
+    var = np.maximum(gauss(p * p, sigma) - mean * mean, 0.0)
+    a = var / (var + eps)
+    b = mean - a * mean
+    return (gauss(a, sigma) * p + gauss(b, sigma)).astype(np.float32)
+
+
+def tone_base(ll: np.ndarray) -> np.ndarray:
+    """Base layer of Highlights / Shadows: the edge-aware (guided) filter of
+    log luminance without its fine detail.  Fine structure keeps its contrast
+    and takes its surroundings' shift; region edges (tree against sky) stay
+    sharp, so a lifted shadow does not spill over as a bright seam.
+    Computed at most at BASE_EDGE px (long edge) and enlarged.
+    After LightCraft's process V8 base (github.com/storytold/lightcraft,
+    docs/process-versions.md; MIT OR Apache-2.0)."""
+    h, w = ll.shape
+    s = min(1.0, BASE_EDGE / max(h, w))
+    small = cv2.resize(ll, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA) if s < 1 else ll
+    L = max(small.shape)
+    r = min(BASE_DETAIL_MAX, max(1, round(BASE_DETAIL * L)))
+    base = guided_self(detail_free(small, r), max(1.0, SIGMA_BASE * L), BASE_EPS)
+    if s < 1:
+        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
+    return base.astype(np.float32)
 
 
 
@@ -652,7 +724,7 @@ def tone_params(r: dict) -> dict:
 
 
 # slider strengths (raw tone curve, local shadows): the same numbers in shader.js / recipe.js
-TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=2.4, sh_hi=1.2, sh_lo=-4.0, hl=1.6, hl_lo=-1.5, hl_hi=2.5,
+TC = dict(c_m=0.5, c_hi=0.3, w_pos=1.0, w_neg=2.4, b_pos=4.5, b_neg=3.5, sh=1.7, sh_hi=1.2, sh_lo=-4.0, hl=1.1, hl_lo=-1.5, hl_hi=2.5,
           sh_deep=0.15, sh_d0=-6.5, sh_d1=-2.5)
 
 
@@ -914,6 +986,24 @@ def apply_spots(img, maps, spots, cu, cv, lctx, rgb, lt, lc, lb, W, H):
     return rgb, lt, lc, lb
 
 
+def apply_look(L, a, b, look: dict):
+    """camera look (look.fit) on Oklab: tone curve on lightness,
+    colourfulness by the new lightness, then hue shift and colourfulness per
+    hue.  Mirrored in shader.js."""
+    t = np.asarray(look["tone"], np.float32)
+    c = np.asarray(look["chroma"], np.float32)
+    L2 = np.interp(np.clip(L, 0, 1), np.linspace(0, 1, len(t)), t).astype(np.float32)
+    k = np.interp(L2, np.linspace(0, 1, len(c)), c).astype(np.float32)
+    if not look.get("hue"):
+        return L2, a * k, b * k
+    from .look import hue_interp
+
+    h = np.degrees(np.arctan2(b, a)) % 360.0
+    C = np.hypot(a, b) * k * hue_interp(h, look["sat"])
+    hr = np.radians(h + hue_interp(h, look["hue"]))
+    return L2, (C * np.cos(hr)).astype(np.float32), (C * np.sin(hr)).astype(np.float32)
+
+
 def hsl_interp(h_deg: np.ndarray, values: list) -> np.ndarray:
     """Interpolate the 8 band values by hue (smoothstep between centres).
     Large arrays go through a 0.05 degree lookup table."""
@@ -954,6 +1044,7 @@ def render(
     lens: dict | None = None,
     lblur: np.ndarray | None = None,
     ai: dict | None = None,
+    look: dict | None = None,
 ) -> np.ndarray:
     """Develop `img` (linear Rec.2020, already at the resolution to sample
     from) with `recipe`.  `scale` = output pixels per source pixel.  Returns
@@ -1039,6 +1130,8 @@ def render(
     # --- colour, in Oklab (display-linear sRGB primaries)
     lin = srgb_decode(np.clip(y, 0, 1)) @ M_2020_TO_709.T
     L, a, b = to_oklab(lin)
+    if look and mode == "raw" and r.get("look") != "neutral":
+        L, a, b = apply_look(L, a, b, look)
     C = np.hypot(a, b)
     h = np.degrees(np.arctan2(b, a)) % 360.0
 
@@ -1119,7 +1212,7 @@ def render(
 
 
 def render_parallel(img, maps, mode, recipe, scale=1.0, region=None, workers=None, ref_long_edge=None, lens=None,
-                    lblur=None, ai=None):
+                    lblur=None, ai=None, look=None):
     """render() split into horizontal strips rendered in threads (numpy and
     OpenCV release the GIL).  Spatial ops get padding per strip, so the result
     matches a single render()."""
@@ -1136,7 +1229,7 @@ def render_parallel(img, maps, mode, recipe, scale=1.0, region=None, workers=Non
     bounds = [y0 + rows * i // n for i in range(n + 1)]
     jobs = [(x0, bounds[i], x1, bounds[i + 1]) for i in range(n)]
     with cf.ThreadPoolExecutor(workers) as ex:
-        parts = list(ex.map(lambda reg: render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur, ai), jobs))
+        parts = list(ex.map(lambda reg: render(img, maps, mode, r, scale, reg, True, ref_long_edge, lens, lblur, ai, look), jobs))
     return np.concatenate(parts, axis=0)
 
 

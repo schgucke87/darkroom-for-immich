@@ -176,6 +176,7 @@ class Loaded:
         self.asset = asset
         self.img = dec.img
         self.mode = dec.mode
+        self.look = dec.look
         self._maps = None
         self._proxy: dict[int, bytes] = {}
         self.lock = asyncio.Lock()
@@ -259,7 +260,7 @@ class Loaded:
         with self._elock:
             if size not in s[3]:
                 H, W = self.img.shape[:2]
-                s[3][size] = build_proxy(s[1], self.mode, W, H, size)
+                s[3][size] = build_proxy(s[1], self.mode, W, H, size, self.look)
             return s[3][size]
 
     def ai_map(self, kind: str) -> np.ndarray:
@@ -297,7 +298,7 @@ class Loaded:
         """keyword arguments for E.render_parallel"""
         img, maps = self.source(recipe)
         return {"img": img, "maps": maps, "mode": self.mode, "recipe": recipe, "lens": self.lens_profile(recipe),
-                "lblur": self.lens_blur(recipe), "ai": self.ai_maps(recipe)}
+                "lblur": self.lens_blur(recipe), "ai": self.ai_maps(recipe), "look": self.look}
 
     def lens_blur(self, recipe: dict) -> np.ndarray | None:
         """blur layer for the recipe's lens blur (None when off / no model)"""
@@ -317,7 +318,7 @@ class Loaded:
     def proxy_payload(self, size: int = PROXY_SIZE) -> bytes:
         if size not in self._proxy:
             H, W = self.img.shape[:2]
-            self._proxy[size] = build_proxy(self.img, self.mode, W, H, size)
+            self._proxy[size] = build_proxy(self.img, self.mode, W, H, size, self.look)
         return self._proxy[size]
 
 
@@ -331,7 +332,7 @@ def _pack_plane(a: np.ndarray, ch: int) -> bytes:
     return by[:, 1].tobytes() + by[:, 0].tobytes()
 
 
-def build_proxy(img: np.ndarray, mode: str, full_w: int, full_h: int, size: int) -> bytes:
+def build_proxy(img: np.ndarray, mode: str, full_w: int, full_h: int, size: int, look: dict | None = None) -> bytes:
     """Preview payload for the browser (format DRK2, gzip-compressed):
     linear RGB + blur maps as float16, delta + byte-split encoded."""
     import cv2
@@ -342,9 +343,10 @@ def build_proxy(img: np.ndarray, mode: str, full_w: int, full_h: int, size: int)
     h, w = p.shape[:2]
     qw, qh = max(1, math.ceil(w / 4)), max(1, math.ceil(h / 4))
     c = cv2.resize(m["c"], (qw, qh), interpolation=cv2.INTER_AREA)
-    b = cv2.resize(m["b"], (qw, qh), interpolation=cv2.INTER_AREA)
-    parts = [_pack_plane(p, 3), _pack_plane(m["t"], 1), _pack_plane(c, 1), _pack_plane(b, 1)]
-    header = {"w": w, "h": h, "qw": qw, "qh": qh, "mode": mode, "fullW": full_w, "fullH": full_h, "enc": "delta-split"}
+    # the edge-aware base keeps its edges: at full preview size (bw, bh)
+    parts = [_pack_plane(p, 3), _pack_plane(m["t"], 1), _pack_plane(c, 1), _pack_plane(m["b"], 1)]
+    header = {"w": w, "h": h, "qw": qw, "qh": qh, "bw": w, "bh": h, "mode": mode, "fullW": full_w, "fullH": full_h,
+              "enc": "delta-split", "look": look}
     offs, pos = {}, 0
     for name, part in zip(("rgb", "t", "c", "b"), parts):
         offs[name] = pos
@@ -371,7 +373,7 @@ def _aimask_path(asset: dict, kind: str) -> Path:
 
 def _proxy_cache_path(asset: dict, size: int) -> Path:
     key = asset.get("checksum") or asset["id"]
-    name = hashlib.sha1(f"{key}:{size}:4".encode()).hexdigest()[:16]
+    name = hashlib.sha1(f"{key}:{size}:5".encode()).hexdigest()[:16]
     return DATA / "proxies" / f"{asset['id']}-{name}.drk"
 
 
@@ -402,7 +404,7 @@ async def proxy_bytes(asset_id: str, size: int) -> bytes:
 
         def work():
             dec, fw, fh = E.decode_preview(raw, asset.get("originalFileName", ""), size)
-            return build_proxy(dec.img, dec.mode, fw, fh, size), dec.mode
+            return build_proxy(dec.img, dec.mode, fw, fh, size, dec.look), dec.mode
 
         data, mode = await run_in_threadpool(work)
         log.info("preview %s (%s) in %.1fs, %d KB", asset_id, mode, time.time() - t, len(data) // 1024)
@@ -2528,10 +2530,11 @@ class Merges:
             dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
             out = await run_in_threadpool(DN.denoise, dec.img, float(opts.get("strength", 50)), prog)
             j["device"] = DN.info().get("device")
+            look = dec.look
             del dec
             h, w = out.shape[:2]
             prog(1, "DNG wird geschrieben…")
-            dng = await run_in_threadpool(MG.write_dng, out)
+            dng = await run_in_threadpool(MG.write_dng, out, look=look)
             del out
             src = _orig_path(a)
             if not src.exists():

@@ -28,7 +28,14 @@ CAMERA_MODELS = (CAMERA_MODEL, "Immich Darkroom Linear")  # (older files)
 
 
 # ---------------------------------------------------------------- DNG
-def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_model: str = CAMERA_MODEL) -> bytes:
+LOOK_TAG = "darkroom-look "
+
+
+def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_model: str = CAMERA_MODEL,
+              look: dict | None = None) -> bytes:
+    """`look`: the source photo's camera look (look.fit), kept in the
+    ImageDescription so the new DNG develops like the photo it came from"""
+    import json
     import tifffile
 
     lin = np.nan_to_num(lin, nan=0.0, posinf=0.0, neginf=0.0)
@@ -50,7 +57,8 @@ def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_mod
     ]
     buf = io.BytesIO()
     tifffile.imwrite(buf, data, photometric=34892, planarconfig="contig", compression=None,
-                     subfiletype=0, extratags=extratags, software=software, metadata=None, rowsperstrip=64)
+                     subfiletype=0, extratags=extratags, software=software, metadata=None, rowsperstrip=64,
+                     description=LOOK_TAG + json.dumps(look) if look else None)
     return buf.getvalue()
 
 
@@ -74,6 +82,28 @@ def read_dng(data: bytes) -> np.ndarray | None:
     if arr.ndim != 3 or arr.shape[2] != 3:
         return None
     return arr.astype(np.float32) * np.float32(2.0**be / white)
+
+
+def dng_look(data: bytes) -> dict | None:
+    """the camera look stored by write_dng, if any"""
+    import json
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(io.BytesIO(data)) as tf:
+            d = tf.pages[0].tags.get(270)
+            v = d.value if d else ""
+        if isinstance(v, str) and v.startswith(LOOK_TAG):
+            lk = json.loads(v[len(LOOK_TAG):])
+            if isinstance(lk, dict) and len(lk.get("tone") or []) == 33 and len(lk.get("chroma") or []) == 8:
+                out = {"v": lk.get("v", 1), "tone": [float(x) for x in lk["tone"]], "chroma": [float(x) for x in lk["chroma"]]}
+                if len(lk.get("hue") or []) == 12 and len(lk.get("sat") or []) == 12:
+                    out["hue"] = [float(x) for x in lk["hue"]]
+                    out["sat"] = [float(x) for x in lk["sat"]]
+                return out
+    except Exception:
+        pass
+    return None
 
 
 # ---------------------------------------------------------------- helpers

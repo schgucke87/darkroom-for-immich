@@ -12,14 +12,14 @@ m = E.blur_maps(p)
 h, w = p.shape[:2]
 qw, qh = math.ceil(w / 4), math.ceil(h / 4)
 c = cv2.resize(m['c'], (qw, qh), interpolation=cv2.INTER_AREA)
-b = cv2.resize(m['b'], (qw, qh), interpolation=cv2.INTER_AREA)
 # what the GPU effectively sees (half floats, quarter-res maps upsampled)
 p16 = p.astype(np.float16).astype(np.float32)
 maps = {'t': m['t'].astype(np.float16).astype(np.float32),
         'c': cv2.resize(c.astype(np.float16).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR),
-        'b': cv2.resize(b.astype(np.float16).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)}
-parts = [np.ascontiguousarray(a, np.float16).tobytes() for a in (p, m['t'], c, b)]
-hdr = {"w": w, "h": h, "qw": qw, "qh": qh, "mode": dec.mode, "fullW": w, "fullH": h}
+        'b': m['b'].astype(np.float16).astype(np.float32)}  # edge-aware base: full size
+parts = [np.ascontiguousarray(a, np.float16).tobytes() for a in (p, m['t'], c, m['b'])]
+hdr = {"w": w, "h": h, "qw": qw, "qh": qh, "bw": w, "bh": h, "mode": dec.mode, "fullW": w, "fullH": h, "look": dec.look}
+print('look', dec.look is not None)
 offs, pos = {}, 0
 for n, part in zip(("rgb", "t", "c", "b"), parts):
     offs[n] = pos; pos += len(part)
@@ -69,6 +69,6 @@ r['lens'].update(profile=True)
 recipes.append(r)
 (outdir / 'recipes.json').write_text(json.dumps({'mode': dec.mode, 'recipes': recipes, 'lens': LZ.public(prof)}))
 for i, rr in enumerate(recipes):
-    y = E.render(p16, maps, dec.mode, rr, spatial=False, lens=prof)
+    y = E.render(p16, maps, dec.mode, rr, spatial=False, lens=prof, look=dec.look)
     np.save(outdir / f'expected{i}.npy', y)
     print('expected', i, y.shape)

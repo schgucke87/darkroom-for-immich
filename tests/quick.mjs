@@ -74,6 +74,15 @@ await r.page.waitForTimeout(400);
 ok(await r.page.evaluate(() => document.querySelector('#quick-badge').classList.contains('hidden')), 'RAW development swapped in, badge gone');
 const rr = await r.pixels();
 ok(diff(rq, rr) < 3, `RAW: preview matches the development (${diff(rq, rr).toFixed(2)} / 255)`);
+// camera look: the RAW gets the profile switch; Neutral renders differently, Kamera brings it back
+ok(await r.page.evaluate(() => !!window.__darkroom.px.look && !document.querySelector('.look-row').hidden), 'RAW: camera look fitted, profile switch shown');
+await r.page.locator('.look-row button', { hasText: 'Neutral' }).click();
+await r.page.waitForTimeout(300);
+const rn = await r.pixels();
+ok(diff(rr, rn) > 1 && await r.page.evaluate(() => window.__darkroom.recipe.look === 'neutral'), `profile Neutral changes the picture (${diff(rr, rn).toFixed(2)} / 255)`);
+await r.page.locator('.look-row button', { hasText: 'Kamera' }).click();
+await r.page.waitForTimeout(300);
+ok(diff(rr, await r.pixels()) < 0.5, 'profile Kamera: back to the camera look');
 // leaving before the development is done must not swap anything into the next photo
 await r.page.close();
 

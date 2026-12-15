@@ -34,6 +34,7 @@ export function defaultRecipe(mode = 'raw') {
     masks: [],
     spots: [],
     erase: [],
+    look: 'camera', // RAW: 'camera' (fitted to the camera's JPEG) | 'neutral'
   };
 }
 
