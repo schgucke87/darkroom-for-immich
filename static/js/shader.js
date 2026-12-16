@@ -380,8 +380,12 @@ void main(){
     float c = uLbP.z * clamp((abs(dv - uLbP.x) - uLbP.y) / 0.35, 0.0, 1.0);
     y = mix(vec3(0.08 + 0.84 * dv), vec3(0.3, 0.9, 0.45), 0.55 * (1.0 - smoothstep(0.25, 1.5, c)));
   }
-  if ((uClip & 1) != 0 && max(y.r, max(y.g, y.b)) >= 0.998) y = vec3(1.0, 0.1, 0.1);
-  else if ((uClip & 2) != 0 && max(y.r, max(y.g, y.b)) <= 0.004) y = vec3(0.15, 0.4, 1.0);
+  // highlights: red where all channels are white (blown out), orange where only one or two colour
+  // channels are at the limit (a saturated colour losing gradation, not white); shadows: blue
+  float cmx = max(y.r, max(y.g, y.b)), cmn = min(y.r, min(y.g, y.b));
+  if ((uClip & 1) != 0 && cmn >= 0.996) y = vec3(1.0, 0.1, 0.1);
+  else if ((uClip & 1) != 0 && cmx >= 0.998) y = mix(y, vec3(1.0, 0.62, 0.05), 0.75);
+  else if ((uClip & 2) != 0 && cmx <= 0.004) y = vec3(0.15, 0.4, 1.0);
   outColor = vec4(y, 1.0);
 }`;
 

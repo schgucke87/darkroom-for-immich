@@ -31,7 +31,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **Reparieren:** standardmäßig KI-Entfernen; außerdem Heilen oder Stempeln (bis zu 32 Stellen, Quelle wird
   automatisch gesucht und lässt sich verschieben)
 - **Bewerten:** Sterne 1–5, Favorit (♥), Ablehnen (✕) – in Immich gespeichert, auch für die Versionen
-- **Clipping-Warnung:** ausgefressene Lichter rot, abgesoffene Tiefen blau im Foto – Taste `J`, die Dreiecke
+- **Clipping-Warnung:** ausgefressene Lichter (alle Farbkanäle weiß) rot, nur einzelne Farbkanäle am Anschlag (kräftige Farben verlieren Abstufung) orange, abgesoffene Tiefen blau im Foto; das Dreieck im Histogramm leuchtet entsprechend rot oder orange – Taste `J`, die Dreiecke
   im Histogramm oder „◭ Clipping“ im Abschnitt Tonwert (auch auf dem Handy, wo es kein Histogramm gibt)
 - **Vergleichen:** 2–4 Fotos nebeneinander, Zoom und Verschieben gekoppelt, bewerten per Taste
 - **Stichwörter & Beschreibung** (Immich-Tags, mit Hierarchie „Urlaub/Italien“) für einzelne Fotos
@@ -104,13 +104,19 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Beim Komplett-Image von imagegenius (Immich und ML in einem Container) lauscht ML nur intern – dort
   die Variable `MACHINE_LEARNING_HOST=0.0.0.0` setzen und die IP des Immich-Containers nehmen. Der
   Dienst hat keine Anmeldung: wer ihn erreicht, kann ihn rechnen lassen (aber keine Fotos abrufen).
+- **Filmstreifen:** Unten im Viewer und im Editor klappt ein Streifen mit den Fotos davor und
+  danach auf (Reiter „Filmstreifen“ oder Taste `F`); ein Klick öffnet das Foto, das aktuelle ist
+  markiert und steht in der Mitte. Am Ende der geladenen Liste wird weitergeladen. Ob er offen
+  ist, merkt sich das Gerät.
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
   (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile
   mit selbst gewähltem Namen. Auch die mitgelieferten Profile lassen sich mit ✎ bearbeiten und
-  umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Ein Profil legt fest:
+  umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Mit welchem Profil „Auto“ jedes
+  Mal startet, wenn du den Editor öffnest, steht unter Einstellungen → Bearbeiten → „Auto-Profil
+  beim Öffnen“ (Standard: *KI-Automatik*; „Zuletzt gewähltes behalten“ merkt sich die letzte Wahl). Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
   Brillanz (0–100: Lichter/Tiefen als Grundwert),
   die Stärke von Lichter retten, Tiefen aufhellen, Weißpunkt, Schwarzpunkt, Dunst entfernen und
@@ -754,6 +760,7 @@ zum Schließen des Browsers (höchstens 12 Stunden). „Abmelden“ steht oben r
 | `[` / `]` | Pinsel- bzw. Reparaturgröße |
 | `Entf` | Ausgewählte Maske / Stelle löschen |
 | `J` | Clipping-Warnung |
+| `F` | Filmstreifen ein/aus (Viewer und Editor) |
 | `1`–`5`, `0`, `P`, `X`, `U` | Sterne, keine Sterne, Favorit, Ablehnen, zurücksetzen (auch in der Bibliothek) |
 | `C` | Vergleichen (Bibliothek, 2–4 Fotos ausgewählt) |
 | `Strg+Umschalt+E` | Exportieren / Herunterladen |
@@ -924,7 +931,7 @@ Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
 GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall), `tests/gpu_memory.py` das
 Freigeben des Grafikspeichers (mit nachgeahmten CUDA-Sitzungen) und `tests/gpumeter.mjs` die
-GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/filmstrip.mjs` für den Filmstreifen (Mock mit `MOCK_BULK=300` starten), `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

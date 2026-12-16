@@ -181,6 +181,7 @@ window.addEventListener('hashchange', route);
 
 function showView(v) {
   if (S.view === 'develop' && v !== 'develop') leaveAsset();
+  if (v === 'develop' && S.view !== 'develop') autoDefault(); // coming into the editor: the chosen start profile
   if (S.view === 'vedit' && v !== 'vedit') vedit?.leave();
   if (S.view === 'viewer' && v !== 'viewer') vMediaStop();
   S.view = v;
@@ -1469,6 +1470,7 @@ async function openAsset(id) {
     layout(); draw();
     if (!recipe && info.merged?.options?.autoTone) autoTone(); // the merge option "automatic tones"
     prefetchScene(id);
+    filmstrip.render();
     endPeek();
     if (note) toast(note);
     setTimeout(() => { if (S.id === id) { prefetchNext(); preloadPeeks(); } }, 500);
@@ -1660,6 +1662,7 @@ function renderViewerBar() {
   $('#v-prev').disabled = i <= 0;
   $('#v-next').disabled = i < 0 || i >= vItems().length - 1;
   renderViewerVersions();
+  filmstrip.render();
   const dr = S.vInfo?.darkroom;
   const badge = $('#v-badge');
   badge.textContent = dr?.edit ? `✎ Bearbeitung${dr.version ? ` · Version ${dr.version}` : ''}` : dr?.versions ? `${dr.versions} ${dr.versions === 1 ? 'Version' : 'Versionen'} gespeichert` : '';
@@ -2314,8 +2317,10 @@ function drawHistogram() {
   const { data } = R.readSmall(rec, S.mode, 220);
   const N = 128;
   const hr = new Uint32Array(N), hg = new Uint32Array(N), hb = new Uint32Array(N);
+  let full = 0; // all three channels at white: really blown out
   for (let i = 0; i < data.length; i += 4) {
     hr[data[i] >> 1]++; hg[data[i + 1] >> 1]++; hb[data[i + 2] >> 1]++;
+    if (data[i] >= 254 && data[i + 1] >= 254 && data[i + 2] >= 254) full++;
   }
   const cv = $('#histogram'), g = cv.getContext('2d');
   const W = cv.width, Hh = cv.height;
@@ -2340,7 +2345,9 @@ function drawHistogram() {
     if (on) { g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); }
   };
   tri(4, 1, clipLo > 0.003, S.clip & 2, '#4aa3ff');
-  tri(W - 4, -1, clipHi > 0.003, S.clip & 1, '#ff5050');
+  // red: blown out (white); orange: only single colour channels at the limit
+  tri(W - 4, -1, clipHi > 0.003 || full / tot > 0.0005, S.clip & 1, full / tot > 0.0005 ? '#ff5050' : '#ffa030');
+  S.clipStat = { full: full / tot, channel: clipHi };
   S.histLum = { r: hr, g: hg, b: hb, max };
   if (curveUI) curveUI.draw();
 }
@@ -2618,6 +2625,70 @@ stage.addEventListener('dblclick', (e) => {
   toggleZoom(e);
 });
 stage.addEventListener('contextmenu', (e) => { if (S.lastTouch && performance.now() - S.lastTouch < 1500) e.preventDefault(); });
+// ---------------------------------------------------------------- filmstrip
+/**
+ * A strip of the photos before and after the current one at the bottom of the viewer and the
+ * editor (folds away; the choice is kept). A click opens that photo in the same view; near the end
+ * of the list the next page is loaded.
+ */
+const filmstrip = (() => {
+  const WIN = 40; // photos shown on each side
+  const box = h('div', { id: 'filmstrip', class: 'filmstrip' });
+  const head = h('button', { class: 'fs-head', type: 'button', 'aria-expanded': 'false', title: 'Filmstreifen ein-/ausklappen (F)' });
+  head.innerHTML = '<svg viewBox="0 0 24 24" class="fs-chev"><path d="M6 15l6-6 6 6"/></svg><span class="fs-title">Filmstreifen</span>';
+  const strip = h('div', { class: 'fs-strip', role: 'listbox', 'aria-label': 'Fotos' });
+  box.append(head, strip);
+  // the stage's own gestures (swipe, pan, zoom) stay out of the strip
+  for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'wheel', 'dblclick', 'mousedown', 'contextmenu']) {
+    box.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  head.addEventListener('click', () => { settings.filmstrip = !settings.filmstrip; storeSettings(); render(true); });
+  let key = '';
+  const where = () => (S.view === 'viewer' ? 'viewer' : S.view === 'develop' ? 'develop' : null);
+  const list = (v) => (v === 'develop' ? S.lib.items.filter((a) => !a.video) : vItems());
+  const current = (v) => (v === 'viewer' ? [S.vid, S.vAnchor] : [S.id, S.openedVia]);
+  function open(v, items, j) {
+    const a = items[j];
+    if (v === 'viewer') replaceHash(`#/view/${a.id}`);
+    else {
+      const i = items.findIndex((x) => current(v).includes(x.id));
+      S.navDir = j < i ? -1 : 1; S.openedVia = null;
+      location.hash = `#/edit/${a.id}`;
+    }
+  }
+  function render(force) {
+    const v = where();
+    if (!v) return;
+    const stage = v === 'viewer' ? $('#v-stage') : $('#stage');
+    if (box.parentNode !== stage) stage.append(box);
+    const on = !!settings.filmstrip;
+    const items = list(v);
+    box.classList.toggle('open', on);
+    box.classList.toggle('hidden', items.length < 2);
+    stage.classList.toggle('fs-open', on && items.length >= 2);
+    stage.classList.toggle('fs-has', items.length >= 2);
+    head.setAttribute('aria-expanded', String(on));
+    head.title = on ? 'Filmstreifen einklappen (F)' : 'Filmstreifen: vorherige und nächste Fotos zeigen (F)';
+    const cur = current(v);
+    const i = items.findIndex((a) => cur.includes(a.id));
+    const k = JSON.stringify([v, on, cur, i, items.length, items[Math.max(0, i - WIN)]?.id]);
+    if (k === key && !force) return;
+    const first = !strip.childElementCount;
+    key = k;
+    strip.replaceChildren();
+    if (!on || i < 0) return;
+    for (let j = Math.max(0, i - WIN); j < Math.min(items.length, i + WIN + 1); j++) {
+      const a = items[j], here = j === i;
+      strip.append(h('button', { class: 'fs-item' + (here ? ' current' : '') + (a.video ? ' video' : ''), type: 'button', role: 'option', 'data-id': a.id,
+        'aria-selected': here ? 'true' : 'false', title: a.name || a.originalFileName || '', onclick: () => { if (!here) open(v, items, j); } },
+      h('img', { src: `/api/thumb/${a.id}`, alt: '', loading: 'lazy', draggable: 'false' })));
+    }
+    requestAnimationFrame(() => strip.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: first || force ? 'auto' : 'smooth' }));
+    // near the end of what is loaded: the next page
+    if (items.length - i < 12 && S.lib.next && !S.lib.loading) loadGrid(false).then(() => render()).catch(() => {});
+  }
+  return { render, toggle: () => head.click() };
+})();
 function neighbourItem(dir) {
   const items = S.lib.items.filter((a) => !a.video);
   const i = items.findIndex((a) => a.id === S.id || a.id === S.openedVia);
@@ -2970,7 +3041,7 @@ function buildPanels() {
     M(slider('tint', 'Tönung', -100, 100, 1, { track: 'linear-gradient(90deg,#3fbf50,#bbb,#d64fb0)', hardMin: -200, hardMax: 200 }), 'color'),
     h('div', { class: 'sub', 'data-m': 'light' }, 'Tonwert', h('span', { class: 'sub-acts' },
       // clipping in the photo: also on the phone, where there is no histogram
-      h('button', { class: 'small clip-btn' + (S.clip ? ' on' : ''), onclick: () => toggleClip(3), title: 'Ausgefressene Lichter rot, abgesoffene Tiefen blau im Foto zeigen (J)' }, '◭ Clipping'),
+      h('button', { class: 'small clip-btn' + (S.clip ? ' on' : ''), onclick: () => toggleClip(3), title: 'Im Foto zeigen: ausgefressene Lichter rot, nur einzelne Farbkanäle am Anschlag orange, abgesoffene Tiefen blau (J)' }, '◭ Clipping'),
       h('span', { class: 'auto-split' },
         h('button', { class: 'small auto-btn', onclick: () => { if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 }); }, title: 'Automatische Korrektur' }, 'Auto'),
         h('button', { class: 'small auto-more', title: 'Auto-Profil wählen oder anlegen', 'aria-label': 'Auto-Profile', onclick: (e) => ($('#auto-menu') ? closeAutoMenu() : openAutoMenu(e.currentTarget)) }, '▾')))),
@@ -3514,7 +3585,7 @@ function measure(rec) {
   const { data } = R.readSmall(rec, S.mode, 192);
   const n = data.length / 4;
   const L = new Float32Array(n);
-  let logSum = 0, chroma = 0, hi = 0, lo = 0;
+  let logSum = 0, chroma = 0, hi = 0, lo = 0, ch = 0, ch2 = 0;
   for (let k = 0, i = 0; k < n; k++, i += 4) {
     const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
     const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -3524,10 +3595,12 @@ function measure(rec) {
     chroma += mx - mn;
     if (y >= 0.985) hi++; // luminance: saturated colours are not "blown out"
     if (mx <= 0.006) lo++;
+    // a colour channel at the limit (gradation lost in that colour; two channels: bright skin, sky)
+    if (mx >= 0.996) { ch++; if ((r >= 0.996) + (g >= 0.996) + (b >= 0.996) >= 2) ch2++; }
   }
   L.sort();
   const q = (p) => L[Math.min(n - 1, Math.max(0, Math.floor(p * n)))];
-  return { q, key: Math.exp(logSum / n) - 0.02, chroma: chroma / n, clipHi: hi / n, clipLo: lo / n };
+  return { q, key: Math.exp(logSum / n) - 0.02, chroma: chroma / n, clipHi: hi / n, clipLo: lo / n, chClip: ch / n, ch2: ch2 / n };
 }
 /** smallest |value| in [0, end] (end may be negative) for which ok() holds; bisection */
 function findValue(rec, key, end, ok, steps = 7) {
@@ -3675,7 +3748,7 @@ function autoToneCore(p, opts = {}) {
   rec.exposure = round(clamp(lift(expoFor(target)) + evUp, -5, 5), 2);
   // never brighter than the bright parts allow: faces, skin and lit areas must not burn out.
   // (Only takes back brightening: an already bright photo is not made darker for it.)
-  const clipOk = (x) => x.clipHi <= 0.002 + evUp * 0.02 && x.q(0.99) <= 0.93 + evUp * 0.05;
+  const clipOk = (x) => x.clipHi <= 0.002 + evUp * 0.02 && x.ch2 <= 0.004 + evUp * 0.02 && x.q(0.99) <= 0.93 + evUp * 0.05;
   const guard = () => {
     if (rec.exposure <= 0 || clipOk(measure(rec))) return;
     let lo = 0, hi = rec.exposure;
@@ -3704,8 +3777,10 @@ function autoToneCore(p, opts = {}) {
 
   // 4. white point: bright end near white without new clipping
   let m = measure(rec);
+  // (also stops when colour channels start hitting the limit: bright saturated colours, e.g. a blue sky)
+  const chW = Math.max(m.chClip * 1.3 + 0.002, 0.006);
   if (!p.whites) { /* off in this profile */ }
-  else if (m.q(0.998) < 0.9 + tone * 0.0008) rec.whites = st('whites', findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 + tone * 0.0006 || x.clipHi > 0.003));
+  else if (m.q(0.998) < 0.9 + tone * 0.0008) rec.whites = st('whites', findValue(rec, 'whites', 60, (x) => x.q(0.998) >= 0.93 + tone * 0.0006 || x.clipHi > 0.003 || x.chClip > chW));
   else if (m.clipHi > 0.004) rec.whites = st('whites', findValue(rec, 'whites', -60, (x) => x.clipHi <= 0.003));
   // 5. black point: true blacks, but don't crush
   m = measure(rec);
@@ -3723,6 +3798,21 @@ function autoToneCore(p, opts = {}) {
   if (p.dehaze && m.q(0.02) > 0.1 && m.chroma < 0.16) rec.dehaze = st('dehaze', clamp((m.q(0.02) - 0.08) * 160, 0, 25));
   m = measure(rec);
   rec.vibrance = st('vibrance', Math.max(night ? 0 : tone * 0.4, night ? 8 : m.chroma < 0.07 ? 25 : m.chroma < 0.13 ? 18 : m.chroma < 0.2 ? 10 : 3));
+  // colourfulness must not push many colours against the edge (a flat, posterised sky or skin):
+  // at most a little more of that than the photo has without it
+  // (only the vibrance found here: a saturation set in the profile is a chosen look)
+  if (rec.vibrance > 0) {
+    const v0 = rec.vibrance;
+    rec.vibrance = 0;
+    const limit = Math.max(measure(rec).chClip * 1.3, 0.008);
+    rec.vibrance = v0;
+    if (measure(rec).chClip > limit) {
+      const fits = (f) => { rec.vibrance = Math.round(v0 * f); return measure(rec).chClip <= limit; };
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 6; i++) { const f = (lo + hi) / 2; if (fits(f)) lo = f; else hi = f; }
+      fits(lo);
+    }
+  }
   guard(); // contrast / white point may have pushed the bright parts out again
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
@@ -3829,7 +3919,7 @@ function renderedMaskMedians(rec, mask) {
   if (JSON.stringify(rec.geometry) !== JSON.stringify(defaultRecipe(S.mode).geometry)) return null;
   const { data, w, h } = R.readSmall(rec, S.mode, 160);
   const mw = R.ai.w, mh = R.ai.h;
-  const inn = [], out = [];
+  const inn = [], out = [], innMax = [];
   let sr = 0, sg = 0, sb = 0, sn = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = ((h - 1 - y) * w + x) * 4; // (read back bottom-up)
@@ -3837,7 +3927,7 @@ function renderedMaskMedians(rec, mask) {
     const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const mv = mask[Math.min(mh - 1, Math.floor(((y + 0.5) * mh) / h)) * mw + Math.min(mw - 1, Math.floor(((x + 0.5) * mw) / w))];
     if (mv > 160) {
-      inn.push(Y);
+      inn.push(Y); innMax.push(Math.max(r, g, b));
       // skin-like pixels of the subject (red > green > blue, not grey, not clipped)
       if (r > g && g > b && r - b > 0.06 && r - b < 0.6 * r + 0.05 && Y > 0.15 && r < 0.98) { sr += r; sg += g; sb += b; sn++; }
     } else if (mv < 60) out.push(Y);
@@ -3850,7 +3940,8 @@ function renderedMaskMedians(rec, mask) {
     const r = sr / sn, g = sg / sn, b = sb / sn;
     skin = { hue: (60 * (g - b)) / Math.max(r - b, 1e-3), sat: (r - b) / Math.max(r, 1e-3), n: sn };
   }
-  return { inMed: q(inn, 0.5), inHi: q(inn, 0.97), outMed: q(out, 0.5), skin };
+  // (inHi: the brightest colour channel – bright skin clips in red first)
+  return { inMed: q(inn, 0.5), inHi: Math.max(q(inn, 0.97), q(innMax, 0.97) * 0.95), outMed: q(out, 0.5), skin };
 }
 /**
  * The AI part of the automatic, as masks you can edit afterwards:
@@ -3915,8 +4006,9 @@ async function autoAi(p, run, opts) {
           highlights: -Math.round(clamp((subjHi > 0.85 ? 25 : 8) * s, 0, 60)),
           shadows: Math.round(clamp(8 * s, 0, 30)),
           // shape: a little more local contrast on the subject, skin only lightly smoothed
-          contrast: Math.round(clamp(5 * s, 0, 15)),
-          clarity: Math.round(clamp(8 * s, 0, 20)),
+          // (no extra contrast on a subject that is already bright: it would burn out)
+          contrast: Math.round(clamp((subjHi > 0.88 ? 0 : 5) * s, 0, 15)),
+          clarity: Math.round(clamp((subjHi > 0.88 ? 4 : 8) * s, 0, 20)),
           texture: -Math.round(clamp(5 * s, 0, 20)),
           temp: Math.round(clamp(temp * Math.min(s, 1), -15, 8)),
           tint: Math.round(clamp(tint * Math.min(s, 1), -25, 12)),
@@ -3956,13 +4048,35 @@ async function autoAi(p, run, opts) {
   if ((!add.length && !lb) || S.autoRun !== run || !S.recipe) return; // nothing found / another run, undo or photo since
   const masks = (S.recipe.masks || []).filter((q) => !q.auto);
   const room = MAX_MASKS - masks.length;
-  S.recipe.masks = [...masks, ...add.slice(0, Math.max(0, room))];
+  const fit = add.slice(0, Math.max(0, room));
+  clipGuardMasks(masks, fit);
+  S.recipe.masks = [...masks, ...fit];
   if (lb) S.recipe.lensBlur = lb;
   refreshControls(); draw(); local.renderMasks();
   const what = [...add.map((m) => ({ sky: 'Himmel', subject: 'Motiv', background: 'Hintergrund' })[m.auto]), ...(lb ? ['Unschärfe'] : [])].join(', ');
   if (!opts.silent) commit(`Auto: ${what} (${p.name || 'Standard'})`);
   if (S.autoUndo && S.autoUndo.id === S.id) S.autoUndo.after = autoSnap(S.recipe);
   updateAutoButtons();
+}
+/**
+ * The AI masks must not burn anything out that the global automatic kept: if they push (many)
+ * more colour channels or bright parts to the limit, what brightens and adds colour in them is
+ * scaled back until it fits.
+ */
+function clipGuardMasks(keep, add) {
+  if (!add.length || !S.recipe) return;
+  const PUSH = ['exposure', 'saturation', 'clarity', 'dehaze', 'contrast', 'whites'];
+  const orig = add.map((m) => ({ ...m.adj }));
+  const at = (f) => {
+    add.forEach((m, i) => { for (const k of PUSH) if (orig[i][k] > 0) m.adj[k] = k === 'exposure' ? Math.round(orig[i][k] * f * 100) / 100 : Math.round(orig[i][k] * f); });
+    return measure({ ...S.recipe, masks: [...keep, ...add] });
+  };
+  const b = measure({ ...S.recipe, masks: keep });
+  const ok = (x) => x.chClip <= Math.max(b.chClip * 1.3 + 0.003, 0.006) && x.ch2 <= b.ch2 + 0.002 && x.clipHi <= b.clipHi + 0.002;
+  if (ok(at(1))) return;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 6; i++) { const f = (lo + hi) / 2; if (ok(at(f))) lo = f; else hi = f; }
+  at(lo);
 }
 /** "Auto" looks pressed while the automatic result is active (click again = undo) */
 /** Auto is working (recognition, AI masks): the button shows it at once */
@@ -4048,6 +4162,18 @@ function activeAutoProfile() {
 }
 async function loadAutoPresets() {
   try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [] }; }
+  autoDefault();
+  updateAutoButtons();
+}
+/**
+ * The auto profile each time the editor is opened (settings: "Auto-Profil beim Öffnen"; default
+ * KI-Automatik). "last" keeps whatever was chosen last. Only for this visit: not stored.
+ */
+function autoDefault() {
+  const want = settings.autoDefault || 'smart';
+  if (want === 'last') return;
+  const p = allAutoProfiles().find((x) => x.id === want) || BUILTIN_AUTO.find((x) => x.id === 'smart');
+  S.autoPresets.active = p.id === 'std' ? null : p.id;
   updateAutoButtons();
 }
 async function storeAutoPresets() {
@@ -4745,16 +4871,20 @@ function openSettings() {
     h('option', { value: 'viewer' }, 'Ansicht – erst ansehen, dann „Bearbeiten“'),
     h('option', { value: 'editor' }, 'Editor – direkt bearbeiten'));
   oi.value = settings.openIn === 'editor' ? 'editor' : 'viewer';
+  const ad = h('select', { id: 'set-auto-default' }, h('option', { value: 'last' }, 'Zuletzt gewähltes behalten'),
+    ...allAutoProfiles().map((p) => h('option', { value: p.id }, p.name)));
+  ad.value = settings.autoDefault || 'smart';
+  if (!ad.value) ad.value = 'smart';
   const apply = () => {
     const before = [settings.libView, settings.memories, settings.libAspect, settings.serverLoad];
     Object.assign(settings, { format: fmt.value, quality: +q.value, stack: st.checked, prefetch: pf.value, autosave: as.checked, preview: pv.value,
-      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value });
+      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value });
     ql.textContent = q.value; syncQ(); storeSettings();
     if (before[0] !== settings.libView || before[2] !== settings.libAspect) relayGrid();
     if (before[1] !== settings.memories) renderMemories();
     if (before[3] !== settings.serverLoad) srvLoad.start();
   };
-  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
+  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
   modal([
     h('h3', {}, 'Einstellungen'),
@@ -4768,6 +4898,9 @@ function openSettings() {
         h('span', { class: 'muted' }, 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'))),
       h('label', { class: 'check autosave' }, sload, h('span', {}, h('b', {}, 'Server-Auslastung oben anzeigen'), h('br'),
         h('span', { class: 'muted' }, 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.'))),
+      h('h4', {}, 'Bearbeiten'),
+      h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
+      h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
       h('h4', {}, 'Speichern'),
       h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
       qrow,
@@ -5075,6 +5208,7 @@ document.addEventListener('keydown', (e) => {
     else if (k === 'I') showExif(S.vid);
     else if (k === 'i') togglePhotoInfo();
     else if ((k === 'z' || k === 'Z') && !vIsVideo()) vToggleZoom();
+    else if (k === 'f' || k === 'F') filmstrip.toggle();
     else if (k === 'Escape' || k === 'g' || k === 'G') backToLibrary();
     return;
   }
@@ -5101,6 +5235,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'g' || e.key === 'G') location.hash = libHash();
   else if (e.key === 'I') showExif(S.id);
   else if (e.key === 'i') togglePhotoInfo();
+  else if (e.key === 'f' || e.key === 'F') filmstrip.toggle();
   else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && tag !== 'INPUT') neighbour(e.key === 'ArrowRight' ? 1 : -1);
 });
 

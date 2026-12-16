@@ -18,7 +18,7 @@ const KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (e) => errs.push(e.message));
 page.on('dialog', (d) => d.accept());
-await page.addInitScript(() => localStorage.setItem('darkroom-settings', JSON.stringify({ prefetch: 'off', v: 2 })));
+await page.addInitScript(() => localStorage.setItem('darkroom-settings', JSON.stringify({ prefetch: 'off', autoDefault: 'last', v: 2 })));
 const S = (fn, arg) => page.evaluate(fn, arg);
 const vals = () => S((k) => Object.fromEntries(k.map((x) => [x, window.__darkroom.recipe[x]])), KEYS);
 const open = async () => {
@@ -217,6 +217,56 @@ await mp.locator('#m-bar [data-act=auto]').tap();
 await mp.waitForTimeout(300);
 ok(await mvals() === m0, 'short tap again takes it back');
 await ctx.close();
+
+// ---- the profile Auto starts with each time the editor opens (default: KI-Automatik)
+{
+  const p2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  p2.on('pageerror', (e) => errs.push(e.message));
+  await p2.goto(`${base}/`);
+  await p2.waitForSelector('.cell img');
+  await p2.evaluate(() => localStorage.setItem('darkroom-settings', JSON.stringify({ prefetch: 'off', v: 2 })));
+  const act = () => p2.evaluate(() => window.__darkroom.autoPresets.active);
+  const enter = async () => {
+    await p2.evaluate((id) => { location.hash = `#/edit/${id}`; }, jpg.id);
+    await p2.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe);
+    await p2.waitForTimeout(300);
+  };
+  await p2.reload(); await p2.waitForSelector('.cell img');
+  await enter();
+  ok(await act() === 'smart', `opening the editor: KI-Automatik chosen (${await act()})`);
+  await p2.locator('.auto-more').click();
+  await p2.locator('#auto-menu .ap-pick[data-id=warm]').click();
+  await p2.waitForTimeout(400);
+  ok(await act() === 'warm', 'another profile in the editor applies');
+  await p2.evaluate(() => { location.hash = '#/'; });
+  await p2.waitForTimeout(400);
+  await enter();
+  ok(await act() === 'smart', 'left and opened again: back to the KI-Automatik');
+  // the settings: another start profile, or "keep the last one"
+  await p2.evaluate(() => { location.hash = '#/'; });
+  await p2.waitForSelector('.cell img');
+  await p2.click('#btn-settings');
+  await p2.waitForSelector('#set-auto-default');
+  ok(await p2.inputValue('#set-auto-default') === 'smart', 'settings: KI-Automatik preselected');
+  await p2.selectOption('#set-auto-default', 'natural');
+  await p2.click('.modal .actions button');
+  await enter();
+  ok(await act() === 'natural', 'start profile from the settings');
+  await p2.evaluate(() => { location.hash = '#/'; });
+  await p2.waitForSelector('.cell img');
+  await p2.click('#btn-settings');
+  await p2.selectOption('#set-auto-default', 'last');
+  await p2.click('.modal .actions button');
+  await enter();
+  await p2.locator('.auto-more').click();
+  await p2.locator('#auto-menu .ap-pick[data-id=cool]').click();
+  await p2.waitForTimeout(400);
+  await p2.evaluate(() => { location.hash = '#/'; });
+  await p2.waitForTimeout(400);
+  await enter();
+  ok(await act() === 'cool', '"Zuletzt gewähltes": the last one stays');
+  await p2.close();
+}
 
 ok(!errs.length, `no page errors ${errs.join(' | ')}`);
 await browser.close();

@@ -23,6 +23,10 @@ const R = () => page.evaluate(() => { const r = window.__darkroom.recipe; return
 // 1. settings: the address, tested
 await page.goto(base + '/');
 await page.waitForSelector('.cell img');
+// (each step picks its profile; the editor starts with Standard so nothing is recognised ahead)
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-settings') || '{}'); s.autoDefault = 'last'; localStorage.setItem('darkroom-settings', JSON.stringify(s)); });
+await page.reload();
+await page.waitForSelector('.cell img');
 await page.evaluate(() => document.querySelector('#btn-settings').click());
 await page.waitForSelector('#set-ml-url');
 await page.fill('#set-ml-url', 'http://localhost:3003');

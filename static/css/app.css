@@ -1004,3 +1004,27 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .bauto .spinner { width: 14px; height: 14px; }
 body.mobile .bauto { top: calc(58px + env(safe-area-inset-top)); max-width: calc(100vw - 20px); }
 #bauto-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* filmstrip (viewer and editor): the photos before and after, folds away */
+.filmstrip { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; pointer-events: none; touch-action: pan-x; }
+.filmstrip.hidden { display: none; }
+.fs-head { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; margin-bottom: 4px; padding: 3px 12px; border-radius: 14px; border: 1px solid rgba(255,255,255,.1); background: rgba(10,14,21,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #cfd3da; font-size: 12px; cursor: pointer; }
+.fs-head:hover { color: #fff; }
+.fs-chev { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+.filmstrip.open .fs-chev { transform: rotate(180deg); }
+.filmstrip.open .fs-head { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: 0; }
+.fs-strip { display: none; pointer-events: auto; width: 100%; box-sizing: border-box; gap: 6px; padding: 6px 10px 8px; overflow-x: auto; overflow-y: hidden; background: rgba(8,11,17,.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-top: 1px solid rgba(255,255,255,.08); scrollbar-width: thin; overscroll-behavior: contain; }
+.filmstrip.open .fs-strip { display: flex; }
+.fs-item { flex: 0 0 auto; padding: 0; border: 2px solid transparent; border-radius: 6px; background: #1a1d24; cursor: pointer; opacity: .72; transition: opacity .15s, border-color .15s; position: relative; }
+.fs-item:hover { opacity: 1; border-color: rgba(255,255,255,.35); }
+.fs-item.current { opacity: 1; border-color: var(--accent); }
+.fs-item img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 4px; }
+.fs-item.video::after { content: '▶'; position: absolute; right: 3px; bottom: 2px; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; }
+/* things at the bottom of the stage move up above the open strip */
+.v-stage.fs-open .v-vers, .v-stage.fs-open .v-vbar { bottom: 104px; }
+.v-stage .v-vers, .v-stage .v-vbar { transition: bottom .15s; }
+.v-stage.fs-has:not(.fs-open) .v-vers, .v-stage.fs-has:not(.fs-open) .v-vbar { bottom: 40px; }
+.stage.fs-open .stage-panels-btn { bottom: 98px; }
+body.mobile .fs-item img { width: 52px; height: 52px; }
+body.mobile .v-stage.fs-open .v-vers, body.mobile .v-stage.fs-open .v-vbar { bottom: 92px; }
+body.mobile .stage.fs-open .stage-panels-btn { bottom: 86px; }
