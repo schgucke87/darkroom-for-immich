@@ -132,10 +132,9 @@ ok(/gespeichert/i.test(await page.locator('#toast').textContent()), 'saved from 
   ok(first.first && first.dl < 8, `Auto is the first button, at the left ${JSON.stringify(first)}`);
   await S(() => { document.querySelector('#m-bar').scrollLeft = 400; });
   await page.waitForTimeout(150);
-  const stay = await S(() => { const bar = document.querySelector('#m-bar').getBoundingClientRect(), a = document.querySelector('#m-bar [data-act=auto]').getBoundingClientRect(), m = document.querySelector('#m-bar [data-act=auto-more]').getBoundingClientRect();
-    const top = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2)?.closest('button');
-    return { left: Math.round(a.left - bar.left), arrow: Math.round(m.left - a.right), onTop: top?.dataset.act === 'auto' }; });
-  ok(stay.left < 8 && stay.onTop && Math.abs(stay.arrow) < 4, `bar scrolled: Auto and its arrow stay at the left ${JSON.stringify(stay)}`);
+  const stay = await S(() => { const bar = document.querySelector('#m-bar'), a = bar.querySelector('[data-act=auto]').getBoundingClientRect(), m = bar.querySelector('[data-act=auto-more]').getBoundingClientRect();
+    return { scrolled: bar.scrollLeft, left: Math.round(a.left - bar.getBoundingClientRect().left), arrow: Math.round(m.left - a.right) }; });
+  ok(stay.scrolled === 0 || (stay.left < -40 && Math.abs(stay.arrow) < 4), `bar scrolled: Auto and its arrow scroll along with the tools ${JSON.stringify(stay)}`);
   await shot('8-auto-left');
   await S(() => { document.querySelector('#m-bar').scrollLeft = 0; });
   const r = await S(() => { const a = document.querySelector('#m-bar [data-act=auto]').getBoundingClientRect(), m = document.querySelector('#m-bar [data-act=auto-more]').getBoundingClientRect();

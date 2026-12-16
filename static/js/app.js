@@ -1748,6 +1748,13 @@ function renderViewerBar() {
     h('button', { class: 'flag fav' + (a.favorite ? ' on' : ''), title: 'Favorit (P)', onclick: () => setFlags([S.vid], { favorite: !a.favorite }) }, '♥'),
     h('button', { class: 'flag rej' + (a.rating === -1 ? ' on' : ''), title: 'Ablehnen (X)', onclick: () => setFlags([S.vid], { rating: a.rating === -1 ? null : -1 }) }, '✕'));
 }
+// centre an item in a horizontal strip: scrolls only the strip (scrollIntoView would also
+// scroll the stages around it, shifting the whole viewer on a phone)
+function centerIn(strip, el, behavior = 'auto') {
+  if (!strip || !el) return;
+  const sr = strip.getBoundingClientRect(), er = el.getBoundingClientRect();
+  strip.scrollTo({ left: strip.scrollLeft + (er.left - sr.left) - (sr.width - er.width) / 2, behavior });
+}
 // ---- version picker: the original and its saved versions as thumbnails (collapsible)
 function renderViewerVersions() {
   const box = $('#v-vers');
@@ -1772,24 +1779,25 @@ function renderViewerVersions() {
   strip.dataset.key = key;
   strip.replaceChildren();
   if (!open) return;
-  const item = (id, label, sub, v) => {
+  const item = (id, label, sub, v, del) => {
     const b = h('button', { class: 'vv-item' + (id === S.vid ? ' current' : ''), 'data-id': id, title: `${label} ansehen`, 'aria-current': id === S.vid ? 'true' : null,
       onclick: () => { if (id !== S.vid) replaceHash(`#/view/${id}`); } },
     h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy', draggable: 'false' }),
     h('span', { class: 'vv-label' }, label, sub ? h('small', {}, sub) : null));
     const wrap = h('div', { class: 'vv-cell' }, b);
-    if (v) wrap.append(h('button', { class: 'vv-del', title: `${v.name} löschen`, 'aria-label': `${v.name} löschen`, onclick: (e) => { e.stopPropagation(); viewerDeleteVersion(fam, v); } }, '🗑'));
+    const name = v ? v.name : label;
+    if (v || del) wrap.append(h('button', { class: 'vv-del', title: `${name} löschen`, 'aria-label': `${name} löschen`, onclick: (e) => { e.stopPropagation(); if (v) viewerDeleteVersion(fam, v); else viewerDeleteMember(fam, id, label); } }, '🗑'));
     return wrap;
   };
   const topMark = (id) => (fam.top === id ? ' · oben' : '');
-  strip.append(item(fam.original, origLabel, !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null));
+  strip.append(item(fam.original, origLabel, !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null, others.length > 0 && !n));
   for (const v of fam.versions) strip.append(item(v.editId, v.name, (v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '') + (others.length ? topMark(v.editId) : ''), v));
   for (const o of others) {
-    const el = item(o.id, o.label, o.top ? 'oben im Stapel' : '', null);
+    const el = item(o.id, o.label, o.top ? 'oben im Stapel' : '', null, true);
     el.querySelector('.vv-item').title = `${o.name || o.label} ansehen`;
     strip.append(el);
   }
-  requestAnimationFrame(() => strip.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+  requestAnimationFrame(() => centerIn(strip, strip.querySelector('.current')));
 }
 $('#v-vers-head').addEventListener('click', () => {
   settings.viewerVersions = settings.viewerVersions === false;
@@ -1821,6 +1829,26 @@ async function viewerDeleteVersion(fam, v) {
       if (S.vInfo.darkroom && !S.vInfo.darkroom.edit && !fam.versions.length) S.vInfo.darkroom = null;
       renderViewerBar(); renderViewerInfo();
     }
+  } catch (e) {
+    toast('Löschen fehlgeschlagen: ' + e.message, { error: true });
+  }
+}
+// a photo of the stack that is no saved version (the phone's JPEG, the camera original, a denoised DNG)
+async function viewerDeleteMember(fam, id, label) {
+  if (jobs.pendingFor(fam.original) || jobs.pendingFor(id)) { toast('Bitte warten, bis das Speichern fertig ist.'); return; }
+  if (!confirm(`${label} aus dem Stapel löschen?\n\nDie Datei kommt in den Papierkorb von Immich und lässt sich dort wiederherstellen. Die anderen Fotos im Stapel bleiben.`)) return;
+  try {
+    const res = await api(`/api/stack-member/${id}`, { method: 'DELETE' });
+    S.lib.stale = true;
+    pre.delete(id); pre.delete(fam.original);
+    const rest = [fam.original, ...fam.versions.map((v) => v.editId), ...(fam.others || []).map((o) => o.id)].filter((x) => x !== id);
+    const next = res.top && res.top !== id ? res.top : rest[0];
+    if (S.vAnchor === id) S.vAnchor = next;
+    toast(`${label} gelöscht – in Immichs Papierkorb wiederherstellbar.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 6000 });
+    if (S.vid === id) { if (next) replaceHash(`#/view/${next}`); return; }
+    const vid = S.vid; // the family changed: read it again
+    const r = await api(`/api/exif/${vid}`);
+    if (S.vid === vid) { S.vInfo = r; renderViewerBar(); renderViewerInfo(); }
   } catch (e) {
     toast('Löschen fehlgeschlagen: ' + e.message, { error: true });
   }
@@ -2768,7 +2796,7 @@ const filmstrip = (() => {
         'aria-selected': here ? 'true' : 'false', title: a.name || a.originalFileName || '', onclick: () => { if (!here) open(v, items, j); } },
       h('img', { src: `/api/thumb/${a.id}`, alt: '', loading: 'lazy', draggable: 'false' })));
     }
-    requestAnimationFrame(() => strip.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: first || force ? 'auto' : 'smooth' }));
+    requestAnimationFrame(() => centerIn(strip, strip.querySelector('.current'), first || force ? 'auto' : 'smooth'));
     // near the end of what is loaded: the next page
     if (items.length - i < 12 && S.lib.next && !S.lib.loading) loadGrid(false).then(() => render()).catch(() => {});
   }

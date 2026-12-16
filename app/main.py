@@ -1265,6 +1265,48 @@ async def delete_version(asset_id: str, edit_id: str):
         return {"ok": True, "editId": new_meta["editId"], "versions": [{**x, "name": _vname(x)} for x in rest], "warnings": warnings}
 
 
+@app.delete("/api/stack-member/{asset_id}")
+async def delete_stack_member(asset_id: str):
+    """Delete a photo of a stack that is no Darkroom version (the phone's JPEG, the camera
+    original put next to it, an AI denoise result …): into Immich's trash, the stack goes on
+    without it. Not a photo that saved versions build on - those go first."""
+    _draft_path(asset_id)  # validates the id
+    async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+        a = await immich.asset(asset_id)
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+        if meta.get("sourceId"):
+            raise HTTPException(400, "Das ist eine gespeicherte Version")
+        if _versions(meta) and await _live_versions(meta):
+            raise HTTPException(409, "Auf diesem Foto bauen gespeicherte Versionen auf – erst die Versionen löschen.")
+        warnings, top = [], None
+        stack = a.get("stack")
+        if stack and stack.get("id"):
+            try:
+                st = await immich.stack(stack["id"])
+                mem = [m for m in st.get("assets", []) if not m.get("isTrashed")]
+                live = [m["id"] for m in mem if m["id"] != asset_id]
+                top = st.get("primaryAssetId")
+                if len(live) < 2:
+                    await immich.delete_stack(stack["id"])
+                    if top == asset_id and live:
+                        await _move_albums([asset_id], live[0])
+                    top = live[0] if live else None
+                elif top == asset_id:
+                    # the newest saved version goes on top, else the next photo of the stack
+                    metas = await asyncio.gather(*(immich.get_metadata(i, META_KEY) for i in live), return_exceptions=True)
+                    eds = [(m.get("savedAt") or "", i) for i, m in zip(live, metas) if isinstance(m, dict) and m.get("sourceId")]
+                    top = max(eds)[1] if eds else live[0]
+                    await _stack([top] + [i for i in live if i != top], also=[asset_id])
+                _stacks_changed()
+            except ImmichError as e:
+                log.warning("stack without %s: %s", asset_id, e)
+                warnings.append(f"Stapel: {e}")
+        await immich.trash([asset_id])
+        _draft_path(asset_id).unlink(missing_ok=True)
+        log.info("deleted stack member %s (%s)", asset_id, a.get("originalFileName"))
+        return {"ok": True, "top": top, "warnings": warnings}
+
+
 @app.delete("/api/versions/{asset_id}")
 async def delete_all_versions(asset_id: str):
     """Delete every saved version at once: only the original stays.  The files go
