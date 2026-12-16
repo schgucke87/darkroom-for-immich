@@ -1,6 +1,7 @@
 import { Renderer, parseProxy } from './shader.js';
 import { buildQuickProxy, loadImage } from './quickproxy.js';
 import { initTools } from './tools.js';
+import { initUpload } from './upload.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
@@ -5557,6 +5558,8 @@ if (isIOS) showInstall(true);
 // image), the app reloads itself – right away when nothing is being edited,
 // otherwise when the app goes to the background, the user leaves the editor,
 // or taps "Jetzt aktualisieren". The current edit is kept as a draft.
+let upload = null; // the import (library → Import)
+const importing = () => upload?.state.phase === 'run';
 const updates = {
   version: document.querySelector('meta[name=app-version]')?.content,
   ready: false,
@@ -5571,11 +5574,11 @@ const updates = {
     if (updates.ready) return;
     updates.ready = true;
     navigator.serviceWorker?.getRegistration().then((reg) => reg?.update()).catch(() => {});
-    const busy = (S.view === 'develop' && document.visibilityState === 'visible') || S.saving || !$('#modal').classList.contains('hidden');
+    const busy = (S.view === 'develop' && document.visibilityState === 'visible') || S.saving || importing() || !$('#modal').classList.contains('hidden');
     if (busy) $('#update-bar').classList.remove('hidden'); else updates.apply();
   },
   async apply() {
-    if (S.saving) { setTimeout(updates.apply, 2000); return; }
+    if (S.saving || importing()) { setTimeout(updates.apply, 2000); return; } // an import is not interrupted
     $('#update-bar').classList.add('hidden');
     toast('Neue Version wird geladen…');
     await saveDraftNow();
@@ -5585,7 +5588,7 @@ const updates = {
 $('#btn-update').addEventListener('click', () => updates.apply());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') updates.check();
-  else if (updates.ready && !S.saving) updates.apply();
+  else if (updates.ready && !S.saving && !importing()) updates.apply();
 });
 setInterval(() => updates.check(), 5 * 60 * 1000);
 if ('serviceWorker' in navigator) {
@@ -5611,6 +5614,13 @@ function init() {
   applyMobile();
   mobileQuery.addEventListener('change', applyMobile);
   tools = initTools({ $, h, api, toast, modal });
+  upload = initUpload({
+    $, h, api, toast, modal, albums: () => S.albums || [],
+    reload: () => { S.lib.stale = true; loadAlbums(); if (S.view === 'library') loadGrid(true); },
+    openEdit: (id) => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${id}`; },
+    openAlbum: (id) => { location.hash = `#/album/${id}`; },
+  });
+  $('#btn-import').addEventListener('click', upload.open);
   vedit = initVideoEditor({ $, h, api, toast, fmtDur, onSaved: () => { S.lib.stale = true; } });
   // keep crop valid when the angle slider moves
   const angleCtl = controlsByPath['geometry.angle'];

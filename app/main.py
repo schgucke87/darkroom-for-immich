@@ -45,6 +45,7 @@ from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
 from . import xmpimport as XI
+from . import upload as UP
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -3543,6 +3544,144 @@ async def import_thumb(f: str):
 
 # ------------------------------------------------------------------ geotagging (Dawarich)
 geotag = Geotagger(lambda: immich, DATA, os.environ.get("DAWARICH_URL", ""), os.environ.get("DAWARICH_API_KEY", ""))
+
+
+# ------------------------------------------------------------ import from the browser (memory card, folder)
+uploads = UP.Uploads(DATA)
+_upload_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _alive(asset_id: str) -> bool:
+    try:
+        return not (await immich.asset(asset_id)).get("isTrashed")
+    except ImmichError:
+        return False
+
+
+@app.post("/api/upload/start")
+async def upload_start(body: dict = Body(...)):
+    """The chosen files: for each its key, how much arrived already and whether it is in Immich."""
+    files = body.get("files")
+    if not isinstance(files, list) or not files or len(files) > 20000:
+        raise HTTPException(400, "Keine Dateien")
+    pairs = []
+    for f in files:
+        f = f if isinstance(f, dict) else {}
+        try:
+            pairs.append((f, await run_in_threadpool(uploads.begin, f)))
+        except (ValueError, TypeError) as e:
+            pairs.append((f, {"name": str(f.get("name") or "")[:200], "skip": str(e)}))
+    # uploaded before: still in Immich? (else it goes again)
+    sem = asyncio.Semaphore(8)
+
+    async def check(f, it):
+        async with sem:
+            if not await _alive(it["done"]["id"]):
+                uploads.forget(it["key"])
+                it.clear()
+                it.update(await run_in_threadpool(uploads.begin, f))
+    await asyncio.gather(*(check(f, it) for f, it in pairs if it.get("done")))
+    out = [it for _, it in pairs]
+    return {"files": out, "chunk": 8 * 1024 * 1024}
+
+
+@app.put("/api/upload/{key}")
+async def upload_piece(key: str, request: Request, offset: int = 0):
+    data = bytearray()
+    async for c in request.stream():
+        data += c
+        if len(data) > UP.MAX_CHUNK:
+            raise HTTPException(413, "Stück zu groß")
+    try:
+        n = await run_in_threadpool(uploads.append, key, offset, bytes(data))
+    except UP.OffsetError as e:  # a piece twice or one missing: the client goes on from here
+        return JSONResponse({"error": "offset", "offset": e.have}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"offset": n}
+
+
+@app.post("/api/upload/{key}/finish")
+async def upload_finish(key: str, body: dict | None = Body(None)):
+    """The file is complete: into Immich. A RAW with its JPEG (pair: the JPEG's key) goes
+    into the JPEG's stack, below it - as with "Originale zuordnen" the RAW is the original."""
+    body = body or {}
+    async with _upload_locks.setdefault(key, asyncio.Lock()):
+        if d := uploads.done.get(key):
+            return d
+        try:
+            path, m = await run_in_threadpool(uploads.complete, key)
+        except UP.OffsetError as e:
+            return JSONResponse({"error": "offset", "offset": e.have}, status_code=409)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        name = m["name"]
+        when = datetime.fromtimestamp(m["mtime"] / 1000 if m["mtime"] else time.time(), timezone.utc).isoformat().replace("+00:00", "Z")
+        partner = None
+        pk = body.get("pair")
+        if isinstance(pk, str) and (pd := uploads.done.get(pk)) and pd.get("id"):
+            partner = pd["id"]
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        meta = [{"key": META_KEY, "value": {"importedFor": partner, "importedAt": now}}] if partner else None
+        try:
+            up = await immich.upload(path, name, IM.mime_of(name), file_created_at=when, file_modified_at=when, metadata=meta)
+        except ImmichError as e:  # e.g. a file type Immich does not take: no retry
+            raise HTTPException(422, f"Immich: {e}")
+        new_id = up["id"]
+        dup = up.get("status") == "duplicate"
+        info = {"id": new_id, "duplicate": dup, "top": new_id}
+        if dup and not await _alive(new_id):
+            info["trashed"] = True
+        warnings = []
+        if E.is_raw_name(name):
+            KINDS.put(new_id, "raw")
+        if partner and partner != new_id and not info.get("trashed"):
+            try:
+                a = await immich.asset(partner)
+                ids = [partner, new_id]
+                stack = a.get("stack")
+                if stack and stack.get("id"):
+                    st = await immich.stack(stack["id"])
+                    members = [x["id"] for x in st.get("assets", []) if not x.get("isTrashed")]
+                    primary = st.get("primaryAssetId") or partner
+                    ids = list(dict.fromkeys([primary, *members, new_id]))
+                    if new_id in members:
+                        ids = None  # stacked already
+                    else:
+                        await immich.delete_stack(stack["id"])
+                if ids:
+                    if dup:  # in Immich before: mark it as the original of the JPEG
+                        old = await immich.get_metadata(new_id, META_KEY) or {}
+                        if not old.get("importedFor") and not _versions(old):
+                            await immich.put_metadata(new_id, META_KEY, {**old, "importedFor": partner, "importedAt": now})
+                    await _stack(ids)
+                    _stacks_changed()
+                    info["top"] = ids[0]
+                else:
+                    info["top"] = (st.get("primaryAssetId") or partner)
+            except Exception as e:
+                log.warning("upload %s: stack with %s failed: %s", name, partner, e)
+                warnings.append(f"Stapel: {e}")
+        if warnings:
+            info["warnings"] = warnings
+        if info.get("trashed"):  # do not remember: after restoring / emptying, again
+            for q in (path, path.with_suffix(".json")):
+                q.unlink(missing_ok=True)
+        else:
+            await run_in_threadpool(uploads.finished, key, info)
+        log.info("upload %s -> %s%s", name, new_id, " (duplicate)" if dup else "")
+        return info
+
+
+@app.post("/api/upload/album")
+async def upload_album(body: dict = Body(...)):
+    name = body.get("album")
+    ids = [str(i) for i in body.get("ids") or [] if isinstance(i, str)]
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200 or not ids:
+        raise HTTPException(400, "Kein Album oder keine Fotos")
+    for i in ids:
+        _draft_path(i)  # validates the id
+    return await _album_for(name, list(dict.fromkeys(ids)))
 
 
 @app.get("/api/geotag")

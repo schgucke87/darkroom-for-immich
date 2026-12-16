@@ -12,6 +12,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 ## Funktionen
 
 - **RAW-Entwicklung** (LibRaw: CR2/CR3, NEF, ARW, RAF, ORF, RW2, DNG …) sowie JPEG, PNG, TIFF, HEIC/HEIF
+- **Import** von der Speicherkarte, aus einem Ordner oder vom Handy direkt nach Immich – fortsetzbar, RAW+JPEG als Stapel, mit Album (siehe *Importieren*)
 - **Live-Vorschau per WebGL2** mit derselben Mathematik wie der Export (getestet: Abweichung < 1/255)
 - **Grundeinstellungen:** Profil für RAWs (*Kamera*: Look aus dem JPEG der Kamera, *Neutral*), Weißabgleich (Temperatur/Tönung, Pipette, Auto), Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz
 - **Präsenz:** Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung
@@ -580,6 +581,37 @@ gespeicherte Version in Immich existiert, die nicht im Papierkorb liegt und in i
 genau dieses Original verweist. Fotos ohne solche Version werden übersprungen, der Dialog nennt
 jeweils den Grund. Externe Bibliotheken bleiben ebenfalls unangetastet.
 
+## Importieren: Speicherkarte, Ordner, Handy
+
+**Bibliothek → Import** lädt Fotos und Videos aus dem Browser nach Immich, ohne weiteres Programm:
+
+- **Am Handy (Android):** Speicherkarte per USB-C-Kartenleser anstecken, „Dateien wählen“, links
+  im Menü die Karte öffnen (z. B. „EOS_DIGITAL“), in `DCIM` den Kameraordner, ein Foto lange
+  drücken und im ⋮-Menü „Alle auswählen“. Die Auswahl fragt nach Dateiendungen, nicht nach
+  „Bildern“ – sonst würde Android CR3-Dateien ausblenden.
+- **Am Rechner:** zusätzlich „Ordner wählen“ (z. B. `DCIM` der Karte, mit Unterordnern) oder
+  Dateien und Ordner einfach auf das Fenster ziehen.
+- Nur Fotos und Videos werden genommen; Kameradateien (`CTG`, `THM`, `._…`) bleiben liegen.
+- **RAW+JPEG** derselben Aufnahme: stapeln (JPEG oben, das RAW als Original darunter – wie bei
+  *Originale zuordnen*, Bearbeiten nimmt also das RAW), nur die RAWs importieren oder beide einzeln.
+- **Album:** ein neuer Name legt es an, ein vorhandener ergänzt es (mit Vorschlägen beim Tippen);
+  ins Album kommen die Fotos oben im Stapel.
+- **Fortsetzbar:** Die Dateien gehen in Stücken von 8 MB an Darkroom (Ordner `uploads` im
+  Datenverzeichnis) und von dort nach Immich. Bricht die Verbindung ab, wartet der Import und macht
+  weiter; wurde die Seite geschlossen, dieselben Dateien wieder wählen – es geht an der Stelle
+  weiter, schon Importiertes wird übersprungen (Immich legt ohnehin nichts doppelt an). Liegt ein
+  Reverse-Proxy davor, der kleinere Anfragen verlangt (nginx: 1 MB), werden die Stücke von selbst
+  kleiner.
+- Während des Imports bleibt der Bildschirm an; Darkroom muss geöffnet bleiben (Browser laden im
+  Hintergrund nicht zuverlässig). Das Fenster lässt sich schließen – oben zeigt „⇪ Import … %“ den
+  Fortschritt und öffnet es wieder; ein App-Update wartet, bis der Import fertig ist.
+- Danach: Übersicht (neu, schon vorhanden, Fehler), „Bearbeiten“ öffnet das erste Foto im Editor
+  (der Filmstreifen zeigt die übrigen), „Album öffnen“.
+- Als Aufnahmezeit nimmt Immich die EXIF-Zeit; fehlt sie, die Dateizeit.
+
+API: `POST /api/upload/start`, `PUT /api/upload/{key}?offset=…`, `POST /api/upload/{key}/finish`,
+`POST /api/upload/album`.
+
 ## Falsche RAWs (z. B. aus iCloud)
 
 Apple Fotos / iCloud exportiert in Apple Fotos bearbeitete RAW-Fotos als fertiges Bild – aber unter
@@ -948,7 +980,7 @@ Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
 GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall), `tests/gpu_memory.py` das
 Freigeben des Grafikspeichers (mit nachgeahmten CUDA-Sitzungen) und `tests/gpumeter.mjs` die
-GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/filmstrip.mjs` für den Filmstreifen (Mock mit `MOCK_BULK=300` starten), `tests/effects.mjs` für die Effekte (Überlagerungen, Überblenden; mit `tests/mock_ml.py`), `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/filmstrip.mjs` für den Filmstreifen (Mock mit `MOCK_BULK=300` starten), `tests/upload.mjs` für den Import aus dem Browser (Ordner, RAW+JPEG-Stapel, Album, Fortsetzen nach Abbruch und Neuladen, Proxy-Grenze, Ziehen und Ablegen, Handy), `tests/effects.mjs` für die Effekte (Überlagerungen, Überblenden; mit `tests/mock_ml.py`), `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`
