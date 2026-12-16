@@ -64,6 +64,10 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 .conn.ok { background: var(--ok); }
 .srvload { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; }
 .tools:not(.hidden) ~ .srvload, #btn-install:not(.hidden) ~ .srvload, .srvload:not(.hidden) + .conn { margin-left: 0; }
+.ml-url { display: flex; gap: 6px; flex: 1; min-width: 0; }
+.ml-url input { flex: 1; min-width: 0; }
+#ml-status.ok { color: var(--ok); }
+#ml-status.err { color: var(--danger); }
 .gpu-now { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; margin: 4px 0 10px; }
 .sl-item { display: flex; align-items: center; gap: 4px; }
 .sl-bar { width: 26px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }

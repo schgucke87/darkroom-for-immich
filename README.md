@@ -74,8 +74,34 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Objektivunschärfe: scharf bleibt das Motiv (bei einer Person der Kopf, Fokusbereich so weit,
   dass Haare und Schultern mitkommen), ohne erkanntes Motiv die Bildmitte. Die Masken („Himmel (Auto)“,
   „Motiv (Auto)“, „Hintergrund (Auto)“) lassen sich danach wie jede andere bearbeiten.
+- **KI-Automatik:** ein Auto-Profil, das erst erkennt, was das Foto zeigt, und die Automatik dann
+  darauf einstellt. Erkannt werden Porträt, Personengruppe, Landschaft, Sonnenuntergang, Nacht,
+  Stadt & Architektur, Innenraum, Essen, Tier, Nahaufnahme, Schnee, Strand & Meer, Nebel, Bühne &
+  Konzert und Dokument; was erkannt wurde, steht in der Meldung und im Verlauf („Auto (KI: Landschaft ·
+  Sonnenuntergang)“). Je Szene werden die Profilwerte verschoben – gewichtet danach, wie sicher die
+  Erkennung ist, Mischungen werden gemischt. Beispiele: Landschaft mehr Dunst entfernen, Dynamik und
+  Himmel-Maske, keine Motiv-Maske; Porträt weicher, Motiv heller, etwas wärmer, weniger Schärfen;
+  Sonnenuntergang behält die warme Stimmung (kaum Weißabgleich, keine kühlende Himmel-Maske); Nacht
+  und Bühne bleiben dunkel; Nebel bleibt neblig; Schnee wird heller. Alles landet in normalen Reglern
+  und Masken.
+  Woher: **Immichs Dienst für maschinelles Lernen** (das CLIP-Modell der Smart Search) vergleicht die
+  Vorschau mit kurzen Beschreibungen der Szenen – mit dem Modell, das Immich eingestellt hat (gelesen
+  aus den Immich-Einstellungen, wenn der API-Schlüssel das darf, sonst `IMMICH_ML_MODEL`, sonst
+  `ViT-B-32__openai`); es wird nichts heruntergeladen. Die Adresse steht unter Einstellungen →
+  „KI-Automatik (Immich-KI)“ (mit „Testen“) oder in `IMMICH_ML_URL`. Dazu kommen die **Gesichter**, die
+  Immich gefunden hat (Anzahl und Größe: großes Gesicht = Porträt, mehrere = Gruppe), und die EXIF-Daten.
+  Ohne erreichbaren Dienst arbeitet das Profil nur mit Gesichtern und Belichtung (Nacht), sonst wie
+  *Standard*. Die Erkennung wird je Foto gespeichert (`DATA_DIR/scenes/`), Gesichter werden jedes
+  Mal frisch gefragt (Immich findet sie evtl. erst später). Für die Gesichter braucht der API-Schlüssel
+  `face.read`.
+
+  Damit Darkroom den Dienst erreicht: Bei getrennten Containern im selben Docker-Netzwerk
+  `http://immich_machine_learning:3003`, sonst die IP mit Port 3003 (nicht in jedem Aufbau freigegeben).
+  Beim Komplett-Image von imagegenius (Immich und ML in einem Container) lauscht ML nur intern – dort
+  die Variable `MACHINE_LEARNING_HOST=0.0.0.0` setzen und die IP des Immich-Containers nehmen. Der
+  Dienst hat keine Anmeldung: wer ihn erreicht, kann ihn rechnen lassen (aber keine Fotos abrufen).
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
-  wie die Automatik arbeitet: *Standard*, *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
+  wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
   (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile
@@ -644,7 +670,8 @@ Ist das Repository privat, stelle das Paket in GitHub unter *Packages → Packag
 Immich → Kontoeinstellungen → API-Schlüssel → Neuer Schlüssel. Nötige Rechte:
 `asset.read`, `asset.view`, `asset.download`, `asset.upload`, `asset.update`, `asset.delete`,
 `asset.copy`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete`, `stack.read`, `stack.create`, `stack.delete`, `user.read` und für Stichwörter
-`tag.read`, `tag.create`, `tag.asset`.
+`tag.read`, `tag.create`, `tag.asset`; für die *KI-Automatik* `face.read` (Gesichter) und optional
+`systemConfig.read` (damit Darkroom das CLIP-Modell aus den Immich-Einstellungen liest; geht nur mit einem Admin-Konto).
 
 ### 3. Container anlegen
 
@@ -673,6 +700,8 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
+| `IMMICH_ML_URL` | Adresse von Immichs Dienst für maschinelles Lernen (z. B. `http://192.168.1.20:3003`) für das Profil *KI-Automatik*; auch in den Einstellungen änderbar |
+| `IMMICH_ML_MODEL` | CLIP-Modell für die Erkennung, falls Darkroom es nicht aus den Immich-Einstellungen lesen darf (Standard `ViT-B-32__openai`; das Modell eintragen, das Immich nutzt) |
 | `AI_GPU_KEEP` | Sekunden, nach denen unbenutzte KI-Modelle den Grafikspeicher verlassen: 15, 60 (Standard), 300 oder 0 = behalten; in den Einstellungen änderbar |
 | `SOURCE_URL` | Link „Quellcode“ in den Einstellungen (Standard: dieses Repository) – wer eine veränderte Fassung für andere betreibt, trägt hier sein eigenes Repository ein (AGPL-3.0, Abschnitt 13) |
 | `NVIDIA_VISIBLE_DEVICES` | nur `:latest-cuda`: GPU-ID oder `all` (zusätzlich `--runtime=nvidia`) |
@@ -891,7 +920,7 @@ Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
 GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall), `tests/gpu_memory.py` das
 Freigeben des Grafikspeichers (mit nachgeahmten CUDA-Sitzungen) und `tests/gpumeter.mjs` die
-GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

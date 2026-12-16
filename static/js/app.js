@@ -1220,6 +1220,7 @@ async function runBatchAuto(ids, prof, save) {
       const ok = await until(() => S.id === id && S.px && (!S.px.quick || S.px.mode !== 'raw') && S.recipe && S.info, 180000);
       if (!ok) { failed.push(name || id); continue; } // (a stop finishes the photo being opened)
       if (autoTone(prof, { force: true }) !== 'applied') { failed.push(name || id); continue; }
+      if (prof.smart && S.autoSmartP) await Promise.race([S.autoSmartP, new Promise((r) => setTimeout(r, 120000))]);
       if (S.autoAiP) await Promise.race([S.autoAiP, new Promise((r) => setTimeout(r, 180000))]);
       if (S.id !== id) { failed.push(name || id); continue; }
       await saveDraftNow();
@@ -3585,6 +3586,23 @@ function autoDetail(iso, raw, s) {
  * (live preview while a profile is edited).
  */
 function autoTone(p = activeAutoProfile(), opts = {}) {
+  p = { ...AUTO_DEF, ...p };
+  if (!p.smart || opts.scene) return autoToneCore(p, opts);
+  if (!S.px) return;
+  // KI-Automatik: first what the photo shows (Immich ML, faces), then the automatic with the
+  // profile that fits; a second click (nothing changed since) takes it back as usual
+  const a = S.autoUndo;
+  if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) return autoToneCore(p, opts);
+  const id = S.id, target = S.target, run = (S.smartRun = (S.smartRun || 0) + 1);
+  S.autoSmartP = sceneFor(id).catch((e) => { console.warn('scene', e); return null; }).then((sc) => {
+    if (S.id !== id || S.target !== target || S.smartRun !== run || !S.recipe || !S.px) return;
+    const m = smartProfile(p, sc);
+    autoToneCore(m, { ...opts, scene: sc || {} });
+    if (!opts.silent) toast(`KI-Automatik: ${m.found}`, { ms: 3000 });
+  });
+  return 'applied';
+}
+function autoToneCore(p, opts = {}) {
   if (!S.px) return;
   p = { ...AUTO_DEF, ...p };
   // second click (nothing changed since): take the automatic back
@@ -3958,6 +3976,7 @@ const AUTO_PARAMS = [
 const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
   // gentle: little brilliance, no AI masks
+  { id: 'smart', name: 'KI-Automatik', builtin: true, smart: true },
   { id: 'natural', name: 'Natürlich', builtin: true, tone: 25, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, saturation: 0, wb: 50, detail: 80, sky: 0, subject: 0, background: 0 },
   { id: 'punchy', name: 'Kräftig', builtin: true, tone: 65, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, saturation: 8, detail: 120, sky: 120, background: 100 },
   { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 160 },
@@ -3994,6 +4013,71 @@ async function loadAutoPresets() {
 async function storeAutoPresets() {
   try { await api('/api/auto-presets', { method: 'PUT', json: S.autoPresets }); } catch (e) { toast('Auto-Profile: ' + e.message, { error: true }); }
 }
+// ---------------------------------------------------------------- KI-Automatik
+/** what changes per scene, added to the profile (weighted by how sure the recognition is) */
+const SCENE_ADJ = {
+  portrait: { tone: -20, contrast: -5, shadows: 20, vibrance: -20, saturation: -5, wb: 10, warmth: 6, detail: -40, subject: 40, background: -20, sky: -30 },
+  group: { tone: -10, shadows: 15, vibrance: -10, warmth: 4, detail: -20, subject: 20, background: -60, sky: -20 },
+  landscape: { tone: 15, contrast: 5, dehaze: 40, vibrance: 30, detail: 10, sky: 20, subject: -60, background: -80 },
+  sunset: { wb: -45, warmth: 8, highlights: 30, whites: -20, vibrance: 25, dehaze: -30, sky: -60, subject: -30, background: -50 },
+  night: { ev: -0.2, tone: -20, shadows: -50, blacks: 30, vibrance: -20, wb: -20, detail: 20, sky: -100, subject: -40, background: -80 },
+  city: { tone: 10, contrast: 5, dehaze: 15, vibrance: -10, saturation: -3, detail: 20, subject: -60, background: -80 },
+  interior: { shadows: 30, highlights: 20, wb: 20, vibrance: -10, sky: -100, subject: -40, background: -80 },
+  food: { tone: -10, contrast: 6, warmth: 8, saturation: 6, vibrance: 20, wb: 10, detail: 20, sky: -100, subject: -60, background: -60 },
+  animal: { detail: 20, sky: -20, subject: -20, background: -30 },
+  macro: { vibrance: 20, detail: 30, sky: -100, subject: -30, background: -40 },
+  snow: { ev: 0.3, whites: 30, wb: 30, warmth: -4, vibrance: -10, highlights: 10 },
+  beach: { ev: 0.15, tone: 5, dehaze: 10, vibrance: 20, warmth: 4 },
+  fog: { tone: -20, contrast: -6, dehaze: -90, vibrance: -20, sky: -70, background: -60 },
+  stage: { tone: -10, shadows: -30, blacks: 20, wb: -40, vibrance: 10, detail: 20, sky: -100, background: -60 },
+  document: { tone: -50, contrast: 15, saturation: -10, vibrance: -60, whites: 40, wb: 40, sky: -100, subject: -60, background: -80 },
+};
+const SCENE_LABEL = { portrait: 'Porträt', group: 'Personengruppe', landscape: 'Landschaft', sunset: 'Sonnenuntergang', night: 'Nacht',
+  city: 'Stadt & Architektur', interior: 'Innenraum', food: 'Essen', animal: 'Tier', macro: 'Nahaufnahme', snow: 'Schnee',
+  beach: 'Strand & Meer', fog: 'Nebel', stage: 'Bühne & Konzert', document: 'Dokument' };
+const sceneCache = new Map();
+async function sceneFor(id) {
+  // only the recognition is kept (it does not change); faces and a missing service are asked again
+  if (sceneCache.has(id)) return sceneCache.get(id);
+  const sc = await api(`/api/scene/${id}`);
+  if (sc.source === 'ml') sceneCache.set(id, sc);
+  return sc;
+}
+/** weights per scene from the recognition (Immich ML), the faces Immich found and the EXIF data */
+function sceneWeights(sc) {
+  const w = {};
+  for (const x of sc?.scenes || []) if (x.p >= 0.1 && SCENE_ADJ[x.key]) w[x.key] = x.p;
+  const f = sc?.faces;
+  if (f && f.count) {
+    // a face filling a good part of the picture is a portrait, several faces a group
+    const portrait = clamp((f.maxArea - 0.008) / 0.05, 0, 1);
+    if (f.count >= 3) w.group = Math.max(w.group || 0, clamp(f.sumArea / 0.03, 0.3, 0.9));
+    else w.portrait = Math.max(w.portrait || 0, portrait * 0.9);
+  }
+  if (sc && sc.source !== 'ml') {
+    // without the recognition: night / stage from the exposure (high ISO, long time)
+    const x = sc.exif || {};
+    if ((+x.iso || 0) >= 3200 && (+x.exposureSeconds || 0) >= 1 / 30) w.night = Math.max(w.night || 0, 0.5);
+  }
+  return w;
+}
+function smartProfile(base, sc) {
+  const w = sceneWeights(sc);
+  const out = { ...AUTO_DEF, ...base };
+  for (const [k, wt] of Object.entries(w)) {
+    for (const [pk, d] of Object.entries(SCENE_ADJ[k])) out[pk] = (+out[pk] || 0) + d * wt;
+  }
+  for (const d of AUTO_PARAMS) {
+    if (out[d.k] === undefined) continue;
+    out[d.k] = clamp(out[d.k], d.min, d.max);
+    out[d.k] = d.step < 1 ? Math.round(out[d.k] * 100) / 100 : Math.round(out[d.k]);
+  }
+  const shown = Object.entries(w).filter(([, v]) => v >= 0.25).sort((a, b) => b[1] - a[1]).map(([k]) => SCENE_LABEL[k]);
+  out.found = shown.length ? shown.join(' · ') : (sc?.source === 'ml' ? 'nichts Besonderes – Standard' : 'ohne Immich-KI – Standard');
+  out.name = `KI: ${shown.length ? shown.join(' · ') : 'Standard'}`;
+  out.smart = false;
+  return out;
+}
 function autoSummary(p) {
   const parts = [];
   if (p.ev) parts.push(`${p.ev > 0 ? '+' : ''}${(+p.ev).toFixed(2)} EV`);
@@ -4004,6 +4088,7 @@ function autoSummary(p) {
   if (p.bokeh) parts.push(`Hintergrund unscharf ${p.bokeh} (KI)`);
   for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== AUTO_DEF[d.k]) parts.push(p[d.k] ? `${d.label} ${p[d.k]} %${d.ai ? ' (KI)' : ''}` : `${d.label} aus`);
   if (!p.scene) parts.push('ohne Szenenerkennung');
+  if (p.smart) return ['erkennt das Motiv (Immich-KI, Gesichter) und passt sich an', ...parts].join(' · ');
   return parts.join(' · ') || 'Ausgewogene Automatik';
 }
 function closeAutoMenu(restore = true) {
@@ -4648,8 +4733,9 @@ function openSettings() {
       h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
       h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.'),
       serverSettingsBox(),
+      mlSettingsBox(),
       aiSettingsBox(),
-      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Arbeitsspeicher“ und „KI-Berechnung“: die gelten für den Server).`),
+      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Arbeitsspeicher“, „KI-Automatik“ und „KI-Berechnung“: die gelten für den Server).`),
       h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
         h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
         h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
@@ -4658,6 +4744,42 @@ function openSettings() {
   ]);
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/** settings: address of Immich's machine learning service (for the KI-Automatik profile) */
+function mlSettingsBox() {
+  const title = () => h('h4', {}, 'KI-Automatik (Immich-KI)');
+  const box = h('div', { id: 'ml-settings' }, title(), h('div', { class: 'hint' }, 'Wird geladen …'));
+  const fill = (c) => {
+    box.innerHTML = '';
+    const url = h('input', { type: 'text', id: 'set-ml-url', value: c.mlUrl || '', placeholder: 'http://192.168.1.20:3003', spellcheck: 'false', autocomplete: 'off' });
+    const st = h('div', { class: 'hint', id: 'ml-status' });
+    const test = h('button', { class: 'small', id: 'ml-test' }, 'Testen');
+    const show = (r) => {
+      st.textContent = r.ok ? `✓ ${r.message} – Modell ${r.model}${r.modelFrom ? ` (${r.modelFrom})` : ''}` : `✕ ${r.message}`;
+      st.classList.toggle('ok', !!r.ok); st.classList.toggle('err', !r.ok);
+    };
+    const run = async () => {
+      if (!url.value.trim()) { st.textContent = 'Ohne Adresse erkennt die KI-Automatik nur Gesichter (aus Immich) und Nachtaufnahmen.'; st.className = 'hint'; return; }
+      st.textContent = 'Wird geprüft …'; st.className = 'hint';
+      try { show(await api('/api/scene/test', { method: 'POST', json: { url: url.value.trim() } })); } catch (e) { show({ ok: false, message: e.message }); }
+    };
+    test.addEventListener('click', run);
+    url.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') url.blur(); });
+    url.addEventListener('change', async () => {
+      try {
+        await api('/api/server/settings', { method: 'PUT', json: { mlUrl: url.value.trim() } });
+        sceneCache.clear();
+        toast(url.value.trim() ? 'Adresse der Immich-KI gespeichert.' : 'Immich-KI abgeschaltet.', { ms: 1800 });
+        run();
+      } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); }
+    });
+    box.append(title(), h('div', { class: 'field' }, h('span', {}, 'Adresse'), h('div', { class: 'ml-url' }, url, test)), st,
+      h('div', { class: 'hint' }, 'Das Auto-Profil „KI-Automatik“ erkennt, was ein Foto zeigt (Porträt, Landschaft, Sonnenuntergang, Nacht, Essen …), und stellt die Automatik darauf ein. Dafür fragt es den Dienst für maschinelles Lernen von Immich – mit dem Modell, das Immich für die Smart Search nutzt; heruntergeladen wird nichts. Dazu kommen die Gesichter, die Immich gefunden hat. Die Adresse steht in Immich unter Administration → Einstellungen → Maschinelles Lernen (Port 3003); der Dienst muss für Darkroom erreichbar sein.'));
+    if (c.mlUrl) run();
+  };
+  api('/api/server/settings').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
 
 /** settings: how many developed photos the server keeps in memory */
 function serverSettingsBox() {

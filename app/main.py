@@ -40,6 +40,7 @@ from . import depth as DP
 from . import retouch as RT
 from . import accel as AC
 from . import gpuinfo as GI
+from . import scene as SC
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -87,6 +88,7 @@ SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/dark
 (DATA / "aimask").mkdir(parents=True, exist_ok=True)
 KINDS = FR.init(DATA)  # what RAW-named files really hold (fake RAWs)
 AC.configure(DATA)
+SC.configure(DATA)
 
 app = FastAPI(title="Darkroom for Immich")
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
@@ -593,13 +595,16 @@ def server_cfg() -> dict:
     """server-side settings from the settings page (DATA/server_settings.json)"""
     global _server_cfg
     if _server_cfg is None:
-        c = {"memImages": _mem_default()}
+        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT}
         p = DATA / "server_settings.json"
         try:
             if p.exists():
-                v = json.loads(p.read_text()).get("memImages")
+                j = json.loads(p.read_text())
+                v = j.get("memImages")
                 if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MEM_MAX:
                     c["memImages"] = v
+                if isinstance(j.get("mlUrl"), str):
+                    c["mlUrl"] = j["mlUrl"]
         except Exception as e:
             log.warning("server settings unreadable: %s", e)
         _server_cfg = c
@@ -1839,7 +1844,7 @@ async def server_load_now():
 def _server_public() -> dict:
     return {**server_cfg(), "memDefault": _mem_default(), "memMax": MEM_MAX, "memLoaded": len(_mem),
             "megapixels": [round(ld.img.shape[0] * ld.img.shape[1] / 1e6, 1) for ld in _mem.values()],
-            "rssMb": _rss_mb()}
+            "rssMb": _rss_mb(), "ml": SC.status()}
 
 
 @app.get("/api/server/settings")
@@ -1848,13 +1853,24 @@ async def server_settings():
     return _server_public()
 
 
+def _ml_url_ok(u: str) -> bool:
+    return u == "" or (re.match(r"^https?://[A-Za-z0-9.\-_\[\]:]+(:\d+)?/?$", u) is not None and len(u) < 200)
+
+
 @app.put("/api/server/settings")
 async def server_settings_put(body: dict = Body(...)):
     global _server_cfg
-    v = body.get("memImages")
-    if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= MEM_MAX:
-        raise HTTPException(400, f"memImages: 1 bis {MEM_MAX}")
-    c = {**server_cfg(), "memImages": v}
+    c = dict(server_cfg())
+    if "memImages" in body:
+        v = body.get("memImages")
+        if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= MEM_MAX:
+            raise HTTPException(400, f"memImages: 1 bis {MEM_MAX}")
+        c["memImages"] = v
+    if "mlUrl" in body:
+        u = str(body.get("mlUrl") or "").strip().rstrip("/")
+        if not _ml_url_ok(u):
+            raise HTTPException(400, "Adresse wie http://192.168.1.20:3003")
+        c["mlUrl"] = u
     p = DATA / "server_settings.json"
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(c))
@@ -1862,6 +1878,26 @@ async def server_settings_put(body: dict = Body(...)):
     _server_cfg = c
     _evict_mem()
     return _server_public()
+
+
+@app.post("/api/scene/test")
+async def scene_test(body: dict = Body(...)):
+    """is Immich's machine learning service reachable at this address?"""
+    u = str(body.get("url") or "").strip().rstrip("/")
+    if not _ml_url_ok(u) or not u:
+        raise HTTPException(400, "Adresse wie http://192.168.1.20:3003")
+    ok, msg = await SC.ping(u)
+    model = await SC.model_name(immich) if ok else None
+    return {"ok": ok, "message": msg, "model": model, "modelFrom": SC.status().get("modelFrom")}
+
+
+@app.get("/api/scene/{asset_id}")
+async def scene(asset_id: str):
+    """what the photo shows (Immich ML), its faces and EXIF - for the KI-Automatik profile"""
+    try:
+        return await SC.analyse(immich, asset_id, server_cfg().get("mlUrl", ""))
+    except ImmichError as e:
+        raise HTTPException(e.status, str(e))
 
 
 @app.get("/api/ai/settings")

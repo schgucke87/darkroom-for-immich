@@ -396,3 +396,24 @@ async def tag_untag(tid: str, req: Request):
 def state():
     return {"assets": {k: dto(v) | {"albums": [al["albumName"] for al in ALBUMS.values() if k in al["assets"]], "size": len(v["data"])} for k, v in ASSETS.items()},
             "stacks": STACKS, "sidecars": SIDECARS, "tags": {t["id"]: t["value"] for t in TAGS.values()}, "meta": {f"{a}:{k}": v for (a, k), v in META.items()}, "log": LOG[-50:]}
+
+# ---- faces (like Immich's face detection) and the settings with the CLIP model
+FACES: dict = {}
+
+@app.get("/api/faces")
+def faces(id: str):
+    get(id)
+    return FACES.get(id, [])
+
+@app.put("/mock/faces/{aid}")
+async def mock_faces(aid: str, req: Request):
+    """test helper: faces of a photo, [{x1, y1, x2, y2}] as fractions of the picture"""
+    a = get(aid); w, h = _dims(a)
+    FACES[aid] = [{"id": f"f{i}", "imageWidth": w, "imageHeight": h, "boundingBoxX1": int(f["x1"] * w), "boundingBoxY1": int(f["y1"] * h),
+                   "boundingBoxX2": int(f["x2"] * w), "boundingBoxY2": int(f["y2"] * h), "person": None, "sourceType": "machine-learning"}
+                  for i, f in enumerate(await req.json())]
+    return {"count": len(FACES[aid])}
+
+@app.get("/api/system-config")
+def system_config():
+    return {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": "ViT-B-32__openai"}}}
