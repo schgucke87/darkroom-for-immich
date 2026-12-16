@@ -109,8 +109,9 @@ await ctx.close();
   ok(m && m.x >= 0 && m.x + m.width <= 413, 'phone: menu on screen');
   await p.screenshot({ path: `${out}/original_phone.png` });
   // clipping on the phone: toggle in the tone section
-  await p.mouse.click(5, 800);
-  await p.tap('#m-bar [data-cat=light]');
+  await p.mouse.click(200, 250); // closes the menu (an empty spot above the photo)
+  // the light section (open already when the editor opens with its controls, setting "mSheet")
+  if (!(await p.locator('.clip-btn:visible').count())) await p.tap('#m-bar [data-cat=light]');
   const cb = p.locator('.clip-btn:visible').first();
   ok(await cb.isVisible(), 'phone: clipping toggle in the tone section');
   await p.evaluate(() => { window.__darkroom.recipe.exposure = 3; });

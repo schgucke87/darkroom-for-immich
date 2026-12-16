@@ -88,8 +88,36 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 body.mobile .srvload { flex-direction: column; align-items: flex-end; gap: 2px; font-size: 10px; line-height: 1.15; }
 body.mobile .sl-bar { width: 22px; height: 4px; }
 body.mobile .sl-val, body.mobile #sl-ram { min-width: 3.3em; text-align: right; }
-@media (max-width: 1699px) { body[data-view=develop] .srvload, body[data-view=vedit] .srvload { display: none; } }
-@media (max-width: 1099px) { body[data-view=viewer] .srvload { display: none; } }
+/* as much as fits (app.js: fitMeter): bars with values, or three rings in each other (outside CPU,
+   then RAM, inside GPU - no numbers; tapping shows them), or nothing */
+.sl-rings { display: none; width: 30px; height: 30px; transform: rotate(-90deg); flex: none; }
+.sl-rings circle { fill: none; stroke-width: 3.4; }
+.sl-track { stroke: var(--line); }
+.sl-ring { stroke-dasharray: 0 100; stroke-linecap: round; transition: stroke-dasharray .5s, stroke .4s; }
+.sl-ring.cpu { stroke: var(--accent); }
+.sl-ring.ram { stroke: #a78bfa; }
+.sl-ring.gpu { stroke: var(--ok); }
+.sl-ring.mid { stroke: #e0b341; }
+.sl-ring.high { stroke: var(--danger); }
+.srvload:not(.has-gpu) .gpu { display: none; }
+.srvload[data-fit=rings] { cursor: pointer; }
+.srvload[data-fit=rings] .sl-rings { display: block; }
+.srvload[data-fit=rings] .sl-item { display: none !important; }
+.srvload[data-fit=off] { display: none !important; }
+/* a full bar (app.js: fitMeter) - the buttons move together before anything spills */
+body.mobile.tbar-tight #topbar { gap: 3px; }
+body.mobile.tbar-tight .tools { gap: 0; }
+body.mobile.tbar-tight #topbar .tools .icon-btn, body.mobile.tbar-tight #btn-before, body.mobile.tbar-tight #btn-discard, body.mobile.tbar-tight #m-back { width: 34px; min-width: 34px; }
+body.mobile.tbar-tight #btn-discard-more:not(.solo) { width: 18px; min-width: 18px; padding: 0; }
+body:not(.mobile).tbar-tight :is(.brand-text, #zoom-label, .tools .bt, .tools .bt-d, .tools .file-name) { display: none !important; }
+body:not(.mobile).tbar-t2 #rating { display: none !important; }
+body:not(.mobile).tbar-t3 :is(#btn-fit, #btn-100) { display: none !important; }
+body.mobile.tbar-tight #btn-redo:disabled { display: none !important; }
+body.mobile.tbar-t2 #btn-before { display: none !important; } /* small phones: before/after by holding the photo */ /* nothing to redo: it comes back when there is */
+/* phone, viewer and editor: in the gap next to the back arrow */
+body.mobile #m-back { order: -2; }
+body.mobile:is([data-view=develop], [data-view=viewer], [data-view=vedit]) .srvload { order: -1; margin-left: 0; }
+body.mobile:is([data-view=viewer], [data-view=vedit]) #btn-install { display: none; }
 .conn.err { background: var(--danger); }
 
 main { height: calc(100% - 44px); }
@@ -314,6 +342,7 @@ body.mobile[data-view=viewer] #btn-logout { display: none; }
 body.mobile #m-back svg { width: 26px; height: 26px; }
 body:not([data-view=develop]):not([data-view=viewer]):not([data-view=vedit]) #m-back { display: none !important; }
 body.mobile .tools { gap: 2px; }
+body.mobile .tools > *, body.mobile .tools .split > * { flex-shrink: 0; } /* no squeezed buttons: a full bar shows (app.js: fitMeter) */
 body.mobile .file-name { display: none; }
 body.mobile #topbar .tools .icon-btn, body.mobile #btn-before { width: 40px; height: 40px; padding: 0; background: transparent; border: none; display: inline-flex; align-items: center; justify-content: center; }
 body.mobile #topbar .tools .icon-btn svg, body.mobile #btn-before svg { width: 22px; height: 22px; }

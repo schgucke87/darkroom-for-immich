@@ -58,7 +58,7 @@
     <span class="sep d-only"></span>
     <button id="btn-panels" class="icon-btn d-only" title="Seitenleisten aus-/einblenden (Tab)" aria-label="Seitenleisten aus-/einblenden" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/></svg></button>
     <div class="split plain hidden" id="discard-split">
-    <button id="btn-discard" class="tool-btn hidden" title="Ungespeicherte Änderungen verwerfen – zurück zum gespeicherten Stand (rückgängig machbar)" aria-label="Änderungen verwerfen"><span class="d-only">✕ Verwerfen</span><svg class="m-only" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
+    <button id="btn-discard" class="tool-btn hidden" title="Ungespeicherte Änderungen verwerfen – zurück zum gespeicherten Stand (rückgängig machbar)" aria-label="Änderungen verwerfen"><span class="d-only">✕<span class="bt-d"> Verwerfen</span></span><svg class="m-only" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button>
     <button id="btn-discard-more" class="tool-btn caret hidden" title="Zurück zum Original, gespeicherte Versionen, Vergleich" aria-label="Zurück zum Original oder zu einer Version" aria-haspopup="menu"><svg class="undo-ico" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
     </div>
     <div class="split" id="save-split">
@@ -71,6 +71,11 @@
   <div id="jobs-pop" class="jobs-pop hidden" role="dialog" aria-label="Warteschlange"></div>
   <div id="bauto" class="bauto hidden" role="status"><span class="spinner"></span><span id="bauto-text"></span><button id="bauto-stop" class="small">Abbrechen</button></div>
   <div id="srvload" class="srvload hidden" role="status" aria-label="Server-Auslastung">
+    <svg class="sl-rings" viewBox="0 0 36 36" aria-hidden="true">
+      <circle class="sl-track" cx="18" cy="18" r="15.5"/><circle id="slr-cpu" class="sl-ring cpu" cx="18" cy="18" r="15.5" pathLength="100"/>
+      <circle class="sl-track" cx="18" cy="18" r="11"/><circle id="slr-ram" class="sl-ring ram" cx="18" cy="18" r="11" pathLength="100"/>
+      <circle class="sl-track gpu" cx="18" cy="18" r="6.5"/><circle id="slr-gpu" class="sl-ring gpu" cx="18" cy="18" r="6.5" pathLength="100"/>
+    </svg>
     <span class="sl-item"><span class="sl-lbl">CPU</span><span class="sl-bar"><i id="sl-cpu-bar"></i></span><span id="sl-cpu" class="sl-val"></span></span>
     <span class="sl-item"><span class="sl-lbl">RAM</span><span class="sl-bar"><i id="sl-ram-bar"></i></span><span id="sl-ram" class="sl-val"></span></span>
     <span class="sl-item hidden" id="sl-gpu-item"><span class="sl-lbl">GPU</span><span class="sl-bar"><i id="sl-gpu-bar"></i></span><span id="sl-gpu" class="sl-val"></span></span>

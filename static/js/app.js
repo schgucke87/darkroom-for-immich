@@ -237,6 +237,13 @@ const srvLoad = {
   bar(el, pct) {
     el.style.width = `${Math.max(2, Math.min(100, pct))}%`;
     el.className = pct >= 85 ? 'high' : pct >= 60 ? 'mid' : '';
+    // the same in the rings (sl-cpu-bar -> slr-cpu)
+    const ring = $('#slr-' + el.id.slice(3, -4));
+    if (ring) {
+      ring.style.strokeDasharray = `${Math.max(1.5, Math.min(100, pct)).toFixed(1)} 100`;
+      ring.classList.toggle('mid', pct >= 60 && pct < 85);
+      ring.classList.toggle('high', pct >= 85);
+    }
   },
   async tick() {
     const box = $('#srvload');
@@ -250,6 +257,7 @@ const srvLoad = {
       this.bar($('#sl-ram-bar'), l.rssMb && l.memTotalMb ? l.rssMb / l.memTotalMb * 100 : 0);
       const g = l.gpu;
       $('#sl-gpu-item').classList.toggle('hidden', !g);
+      box.classList.toggle('has-gpu', !!g);
       if (g) {
         $('#sl-gpu').textContent = this.fmtGb(g.memUsedMb);
         this.bar($('#sl-gpu-bar'), g.memTotalMb ? g.memUsedMb / g.memTotalMb * 100 : 0);
@@ -264,6 +272,7 @@ const srvLoad = {
         'Ausblenden: Einstellungen → Bibliothek',
       ].filter(Boolean).join('\n');
       box.classList.remove('hidden');
+      fitMeter();
     } catch { box.classList.add('hidden'); }
   },
   start() {
@@ -275,6 +284,60 @@ const srvLoad = {
   },
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') srvLoad.tick(); });
+/**
+ * The server meter shows as much as fits in the top bar: the bars with their values, or three rings
+ * in each other (CPU, RAM, GPU; no numbers - a tap shows them), or nothing - tried in this order
+ * whenever the bar changes (view, window, buttons). On the phone in the viewer and the editor
+ * always the rings.
+ */
+const fitMeter = (() => {
+  const bar = $('#topbar'), box = $('#srvload');
+  // too little room: the bar overflows, or one of its parts is squeezed below its content
+  // (the mode tabs, the tool buttons: they would run into each other)
+  // (right-aligned tool buttons run out to the left, where scrollWidth does not see it)
+  // (and a squeezed group, e.g. the split "Verwerfen ▾": its buttons stick out of it)
+  const spills = (c, depth = 0) => {
+    if (c.scrollWidth > c.clientWidth + 1) return true;
+    const r = c.getBoundingClientRect();
+    return [...c.children].some((k) => {
+      const svg = k instanceof SVGElement; // an icon sticking out of its squeezed button
+      if ((!svg && k.offsetParent === null) || k.classList.contains('file-name')) return false; // the name shortens itself (…)
+      const q = k.getBoundingClientRect();
+      return q.width && (q.left < r.left - 1 || q.right > r.right + 1 || (!svg && depth < 3 && k.children.length > 0 && spills(k, depth + 1)));
+    });
+  };
+  const tight = () => bar.scrollWidth > bar.clientWidth + 1 || [...bar.children].some((c) => c !== box && c.offsetParent !== null && spills(c));
+  // as large as possible: first with the buttons as they are, then moved together ("tight"). On
+  // the phone the buttons move together for the meter (a little narrower); on the computer the
+  // buttons come first (tight there hides labels, 1:1 …: only when the bar is full without it)
+  // (in steps: 1 labels, file name …, 2 the rating, 3 Einpassen / 1:1)
+  const LV = ['full', 'rings'];
+  const PHONE = [...LV.map((l) => [0, l]), ...LV.map((l) => [1, l]), [0, 'off'], [1, 'off']];
+  const PHONE_PHOTO = [[0, 'rings'], [1, 'rings'], [2, 'rings'], [0, 'off'], [1, 'off'], [2, 'off']]; // 2: before/after by holding the photo
+  const DESK = [0, 1, 2, 3].flatMap((t) => [...LV, 'off'].map((l) => [t, l]));
+  const tighten = (t) => {
+    document.body.classList.toggle('tbar-tight', t >= 1);
+    document.body.classList.toggle('tbar-t2', t >= 2);
+    document.body.classList.toggle('tbar-t3', t >= 3);
+  };
+  let raf = 0;
+  function fit() {
+    raf = 0;
+    const off = box.classList.contains('hidden');
+    const phone = document.body.classList.contains('mobile'), photo = ['develop', 'viewer', 'vedit'].includes(document.body.dataset.view);
+    for (const [t, l] of phone ? (photo ? PHONE_PHOTO : PHONE) : DESK) {
+      if (off && l !== 'off') continue;
+      tighten(t);
+      box.dataset.fit = l;
+      if (!tight()) return;
+    }
+  }
+  const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
+  new ResizeObserver(later).observe(bar);
+  new MutationObserver((recs) => { if (recs.some((r) => !box.contains(r.target))) later(); })
+    .observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+  return later;
+})();
 $('#srvload').addEventListener('click', () => { const t = $('#srvload').title; if (t) toast(t.split('\n').slice(0, -1).join(' · '), { ms: 6000 }); });
 
 async function checkStatus() {
