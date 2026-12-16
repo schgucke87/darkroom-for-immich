@@ -92,6 +92,7 @@ await r.page.close();
   sp.on('pageerror', (e) => errs.push(e.message));
   await sp.goto(base + '/');
   await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await sp.waitForSelector('#set-mem-images');
   const c0 = await (await fetch(`${base}/api/server/settings`)).json();
   ok(c0.memImages === 2 && c0.memDefault === 2 && await sp.$eval('#set-mem-images', (x) => x.value) === '2', 'memory setting: default 2 shown');
@@ -104,6 +105,7 @@ await r.page.close();
   ok(bad.status === 400, 'memory setting: out of range refused');
   await sp.reload();
   await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await sp.waitForSelector('#set-mem-images');
   ok(await sp.$eval('#set-mem-images', (x) => x.value) === '1', 'memory setting: kept after reload');
   await sp.selectOption('#set-mem-images', '2');
@@ -117,6 +119,7 @@ await r.page.close();
     `server meter shown (${await sp.textContent('#sl-cpu')} / ${await sp.textContent('#sl-ram')}; api ${JSON.stringify(ld)})`);
   ok(/Darkroom: CPU/.test(await sp.$eval('#srvload', (x) => x.title)), 'server meter: details on hover');
   await sp.evaluate(() => document.querySelector('#btn-settings').click());
+  await sp.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await sp.click('#set-srvload');
   ok(await sp.$eval('#srvload', (x) => x.classList.contains('hidden')), 'server meter can be switched off');
   await sp.click('#set-srvload');

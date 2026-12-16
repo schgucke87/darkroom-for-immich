@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#090c12">
+<meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -254,6 +255,7 @@
       <div id="ai-badge" class="quick-badge ai-badge hidden"><span class="spinner"></span><span class="txt"></span></div>
       <div id="depth-scan" class="depth-scan hidden"><div class="depth-sweep"></div><div class="depth-label"><span class="spinner"></span><span id="depth-scan-what">Tiefe wird erkannt …</span><span id="depth-scan-t"></span></div></div>
       <div id="before-badge" class="badge hidden">Vorher</div>
+      <div id="scene-chip" class="scene-chip m-only hidden" aria-live="polite"></div>
       <button id="btn-info" class="stage-info-btn" title="Foto-Infos ein/aus (I)" aria-label="Foto-Infos" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg></button>
       <div id="photo-info" class="photo-info hidden" aria-live="polite"></div>
       <button id="m-panels" class="stage-panels-btn m-only" title="Bearbeitungsleiste ausblenden" aria-label="Bearbeitungsleiste aus-/einblenden" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -263,6 +265,13 @@
       <div class="histo-wrap d-only">
         <canvas id="histogram" width="512" height="160"></canvas>
         <div id="exif" class="exif"></div>
+      </div>
+      <div id="auto-hero" class="auto-hero d-only">
+        <div class="ah-row">
+          <button id="ah-btn" class="ah-btn" title="Automatisch verbessern"><svg viewBox="0 0 24 24"><path d="M4 20L15 9"/><path d="M14 5l1-2 1 2 2 1-2 1-1 2-1-2-2-1z"/><path d="M19 12l.7-1.3L21 10l-1.3-.7L19 8l-.7 1.3L17 10l1.3.7z"/></svg><span class="ah-label">Auto verbessern</span></button>
+          <button id="ah-more" class="ah-more" title="Auto-Profil wählen oder anlegen" aria-haspopup="menu"><span id="ah-prof">Standard</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+        </div>
+        <div id="ah-status" class="ah-status"></div>
       </div>
       <div id="panels"></div>
     </aside>

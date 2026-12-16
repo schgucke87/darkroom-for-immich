@@ -143,6 +143,7 @@ await page.waitForSelector('.imp-dir[data-path="2023/Ausflug"]');
 await page.click('.imp-dir[data-path="2023/Ausflug"]');
 await page.waitForFunction(() => /\/2023\/Ausflug/.test(document.querySelector('#modal-box .actions .primary')?.textContent || ''));
 await page.screenshot({ path: `${out}/import_picker.png` });
+ok(await page.evaluate(() => document.querySelector('#modal-box').getBoundingClientRect().width) >= 680, 'folder picker: a wide window on the desktop');
 await page.click('#modal-box .actions .primary');
 await page.waitForFunction(() => /\/2023\/Ausflug/.test(document.querySelector('.imp-folder')?.textContent || '') && /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || ''), null, { timeout: 30000 });
 await page.waitForTimeout(300);

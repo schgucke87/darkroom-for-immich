@@ -34,6 +34,16 @@ await page.waitForTimeout(300);
 f = await strip(page);
 ok(f.open && f.n >= 40 && f.cur === order[50] && f.centred, `F: open, photos around the current one, current marked and centred (${JSON.stringify(f)})`);
 await page.screenshot({ path: `${out}/filmstrip-viewer.png` });
+const overlap = (sel) => page.evaluate((sel) => {
+  const f = document.querySelector('#filmstrip').getBoundingClientRect(), p = document.querySelector(sel).getBoundingClientRect();
+  return { photoBottom: Math.round(p.bottom), stripTop: Math.round(f.top), ok: p.bottom <= f.top + 1 && p.height > 50 };
+}, sel);
+let ov = await overlap('#v-img');
+ok(ov.ok, `viewer: the photo stays above the open strip ${JSON.stringify(ov)}`);
+await page.keyboard.press('f'); await page.waitForTimeout(300);
+ov = await overlap('#v-img');
+ok(ov.ok, `viewer: … and above the folded strip ${JSON.stringify(ov)}`);
+await page.keyboard.press('f'); await page.waitForTimeout(300);
 // the versions box / video bar moves above it
 await page.click(`#filmstrip .fs-item[data-id="${order[52]}"]`);
 await shown(page);
@@ -56,6 +66,8 @@ await page.waitForTimeout(300);
 f = await strip(page);
 ok(f.parent === 'stage' && f.open && f.cur === order[3], `editor: the strip at the bottom of the photo (${JSON.stringify(f)})`);
 await page.screenshot({ path: `${out}/filmstrip-editor.png` });
+ov = await overlap('#canvas');
+ok(ov.ok, `editor: the photo stays above the strip ${JSON.stringify(ov)}`);
 await page.click(`#filmstrip .fs-item[data-id="${order[2]}"]`);
 await page.waitForFunction((id) => { const S = window.__darkroom; return S.id === id && S.px && S.recipe; }, order[2], { timeout: 90000 });
 ok(await page.evaluate(() => window.__darkroom.navDir) === -1, 'click on an earlier photo: opened, going back');

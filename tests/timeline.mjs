@@ -66,6 +66,7 @@ async function run(viewport, mobile) {
   await page.waitForSelector('#grid.timeline .day');
   // grid view, aspect ratio (default): rows without days
   await page.evaluate(() => document.querySelector('#btn-settings').click());
+  await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   ok((await page.$$eval('#set-libview option', (o) => o.map((x) => x.value))).join() === 'timeline,grid', 'two views to choose from');
   ok(await page.isChecked('#set-aspect'), 'aspect ratio on by default');
   await page.selectOption('#set-libview', 'grid');
@@ -163,6 +164,7 @@ for (const [old, want] of [[{ libView: 'justified', source: 'darkroom' }, ['grid
   await page.goto(base + '/');
   await page.waitForSelector('#grid .cell');
   await page.evaluate(() => document.querySelector('#btn-settings').click());
+  await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   const got = [await page.inputValue('#set-libview'), await page.isChecked('#set-aspect'), await page.inputValue('#set-source')];
   ok(got[0] === want[0] && got[1] === want[1] && got[2] === 'immich', `settings ${JSON.stringify(old)} -> ${JSON.stringify(got)}`);
   const cls = await page.$eval('#grid', (g) => g.className);

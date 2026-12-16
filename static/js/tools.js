@@ -634,7 +634,7 @@ export function initTools(ctx) {
       });
       const here = h('p', { class: 'hint' });
       modal([h('h3', {}, 'Ordner wählen'), crumbs, body, here,
-        h('div', { class: 'actions' }, cancel, choose)]);
+        h('div', { class: 'actions' }, cancel, choose)], { size: 'wide' });
       await show(cur);
     },
 

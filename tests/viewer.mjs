@@ -92,6 +92,7 @@ const shown = (page) => page.waitForFunction(() => document.body.dataset.view ==
   ok(await page.waitForFunction((id) => document.querySelector(`.cell[data-id="${id}"]`)?.classList.contains('selected'), cr2, { timeout: 10000 }).then(() => true, () => false), 'back in the library, photo marked');
   // setting: open straight in the editor
   await page.evaluate(() => document.querySelector('#btn-settings').click());
+  await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await page.selectOption('#set-open', 'editor');
   const about = await page.evaluate(() => { const a = [...document.querySelectorAll('#about a')]; return [document.querySelector('#about')?.textContent, a.map((x) => x.href)]; });
   ok(/AGPL-3\.0/.test(about[0]) && /nicht mit Immich/.test(about[0]) && about[1].some((u) => u.includes('github.com/')), 'settings: licence, source link, not affiliated ' + JSON.stringify(about[1]));

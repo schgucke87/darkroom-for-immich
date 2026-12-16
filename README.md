@@ -104,10 +104,17 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Beim Komplett-Image von imagegenius (Immich und ML in einem Container) lauscht ML nur intern – dort
   die Variable `MACHINE_LEARNING_HOST=0.0.0.0` setzen und die IP des Immich-Containers nehmen. Der
   Dienst hat keine Anmeldung: wer ihn erreicht, kann ihn rechnen lassen (aber keine Fotos abrufen).
+- **Einstellungen** (⚙) in Gruppen, die sich einzeln auf- und zuklappen lassen: *Bibliothek &
+  Anzeige*, *Bearbeiten*, *Speichern*, *KI*, *Server*, *Über*; welche offen sind, merkt sich das Gerät.
 - **Filmstreifen:** Unten im Viewer und im Editor klappt ein Streifen mit den Fotos davor und
-  danach auf (Reiter „Filmstreifen“ oder Taste `F`); ein Klick öffnet das Foto, das aktuelle ist
-  markiert und steht in der Mitte. Am Ende der geladenen Liste wird weitergeladen. Ob er offen
-  ist, merkt sich das Gerät.
+  danach auf (Leiste „Filmstreifen“ oder Taste `F`); ein Klick öffnet das Foto, das aktuelle ist
+  markiert und steht in der Mitte. Der Streifen liegt unter dem Foto, nicht darüber: das Foto wird
+  über ihm eingepasst. Am Ende der geladenen Liste wird weitergeladen. Ob er offen ist, merkt sich
+  das Gerät.
+- **Auto verbessern (Rechner):** rechts unter dem Histogramm ein großer Button mit dem aktiven
+  Profil daneben (Klick darauf: Profil wählen). Darunter steht, was die *KI-Automatik* erkannt
+  hat („Erkannt: Landschaft · Porträt“) – solange dieses Ergebnis gilt; auf dem Handy als kleiner
+  Hinweis oben links auf dem Foto.
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: der kleine Pfeil neben „Auto“ oder „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
@@ -150,7 +157,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **✎ Bearbeiten** (oder `E`) öffnet den Editor. Wer ein Foto einen Moment ansieht, bekommt es im
   Hintergrund schon fürs Bearbeiten vorbereitet. „‹“ führt vom Editor zurück in die Ansicht (mit
   dem gespeicherten Ergebnis), von dort in die Bibliothek – das Foto bleibt dort markiert.
-- Wer lieber direkt bearbeitet: ⚙ Einstellungen → Bibliothek → „Foto öffnen in: Editor“.
+- Wer lieber direkt bearbeitet: ⚙ Einstellungen → Bibliothek & Anzeige → „Foto öffnen in: Editor“.
 - **Foto-Infos** (ⓘ oder `I`) gibt es in der Ansicht und im Editor; **EXIF** (oder `Umschalt+I`)
   zeigt alle Metadaten der Originaldatei (über exiftool, nach Gruppen wie IFD0, ExifIFD,
   Herstellerdaten, XMP, GPS), mit Suche. Im Editor stehen die wichtigsten Daten links unter
@@ -197,7 +204,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 
 ## Zeitachse und Rückblick
 
-- **Ansicht** (⚙ Einstellungen → Bibliothek):
+- **Ansicht** (⚙ Einstellungen → Bibliothek & Anzeige):
   - *Zeitachse* (Standard) wie in Immich – nach Monat und Tag gruppiert, die Fotos in ihrem
     Seitenverhältnis in Zeilen. Der Kreis neben einem Tag wählt alle Fotos dieses Tages aus
     (z. B. für HDR, Bewerten, Export).
@@ -297,7 +304,7 @@ Gerechnet wird mit onnxruntime:
 
 ### Grafikkarte oder Prozessor: KI-Berechnung einstellen
 
-Unter *⚙ Einstellungen → KI-Berechnung (Server)* lässt sich für jede KI-Aufgabe getrennt wählen,
+Unter *⚙ Einstellungen → KI → KI-Berechnung (Server)* lässt sich für jede KI-Aufgabe getrennt wählen,
 wo gerechnet wird: **KI-Entrauschen**, **Tiefenerkennung** (Objektivunschärfe und Himmelsmaske)
 und **Retusche** (Entfernen und Motivmaske) – *Automatisch* (Grafikkarte, wenn vorhanden),
 *Grafikkarte* oder *Prozessor*. Dazu pro Aufgabe der **Rückfall auf den Prozessor**: an (Standard)
@@ -370,7 +377,7 @@ jeweils neu erkannt.
 
 - **Sofort ein Bild:** Beim Öffnen erscheint sofort Immichs fertige Vorschau, bis die bearbeitbare
   Version da ist.
-- **Bearbeiten mit Immich-Vorschau** (Standard; ⚙ Einstellungen → „Bearbeiten mit“): Statt auf die
+- **Bearbeiten mit Immich-Vorschau** (Standard; ⚙ Einstellungen → Bearbeiten → „Bearbeiten mit“): Statt auf die
   Vorschau aus dem Original zu warten, wird Immichs fertiges Vorschaubild (ca. 1440 px) direkt im
   Browser bearbeitbar gemacht – das Foto ist sofort da, und der Server muss nichts entwickeln oder
   übertragen. Gleichzeitig lädt der Server im Hintergrund das Original, damit die 1:1-Ansicht

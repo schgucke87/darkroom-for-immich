@@ -215,6 +215,7 @@ await page.waitForTimeout(200);
 { const dd = diff(await pixels(), pe0); ok(dd < 0.5, `preview without removals (${dd.toFixed(2)})`); }
 // settings: where the AI runs (graphics card / processor), stored on the server
 await page.click('#btn-settings');
+await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
 await page.waitForSelector('#ai-settings select[data-task="retouch"]');
 const rows = await page.evaluate(() => [...document.querySelectorAll('#ai-settings select')].map((x) => x.dataset.task + ':' + x.value));
 ok(rows.length === 3 && rows.includes('retouch:auto') && rows.includes('depth:auto'), 'settings list the three AI tasks ' + JSON.stringify(rows));

@@ -146,6 +146,7 @@ ok(/gespeichert/i.test(await page.locator('#toast').textContent()), 'saved from 
     await page.evaluate(() => { location.hash = '#/'; });
     await page.waitForSelector('.cell img');
     await page.locator('#btn-settings').tap();
+    await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
     await page.waitForSelector('#set-msheet');
     await page.selectOption('#set-msheet', v);
     await page.locator('.modal .actions button').tap();

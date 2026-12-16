@@ -28,6 +28,7 @@ await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-
 await page.reload();
 await page.waitForSelector('.cell img');
 await page.evaluate(() => document.querySelector('#btn-settings').click());
+await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
 await page.waitForSelector('#set-ml-url');
 await page.fill('#set-ml-url', 'http://localhost:3003');
 await page.press('#set-ml-url', 'Enter');
@@ -67,6 +68,10 @@ const hist = await page.textContent('#history');
 ok(/KI-Automatik: Landschaft/.test(await page.textContent('#toast')) || /KI: Landschaft/.test(hist), `landscape recognised (${await page.textContent('#toast')})`);
 ok(land.vibrance > std.vibrance, `landscape: more vibrance than Standard (${land.vibrance} > ${std.vibrance})`);
 ok(/Auto \(KI: Landschaft\)/.test(hist), 'history names what was recognised');
+await page.waitForTimeout(3500); // (the toast is gone by now)
+ok(/Erkannt: Landschaft/.test(await page.textContent('#ah-status')), `the recognised scene stays shown under the Auto button (${await page.textContent('#ah-status')})`);
+ok(/KI-Automatik/.test(await page.textContent('#ah-prof')), 'big Auto button names the profile');
+await page.screenshot({ path: `${out}/auto-hero.png` });
 await pick('smart-bokeh');
 await page.evaluate(() => window.__darkroom.autoAiP);
 ok(!(await page.evaluate(() => window.__darkroom.recipe.lensBlur?.amount || 0)), '+ Unschärfe, landscape: nothing blurred');

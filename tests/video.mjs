@@ -49,7 +49,8 @@ ok(await page.isVisible('#v-vbar') && (await page.textContent('#v-time')).includ
 const vb = await page.locator('#v-video').boundingBox();
 ok(Math.abs(vb.width / vb.height - 16 / 9) < 0.02, 'viewer: video in its aspect ratio');
 const centred = (pg) => pg.evaluate(() => { const v = document.querySelector('#v-video').getBoundingClientRect(), i = document.querySelector('#v-img').getBoundingClientRect(), s = document.querySelector('#v-stage').getBoundingClientRect();
-  return Math.abs(v.left - i.left) < 2 && Math.abs(v.top - i.top) < 2 && Math.abs(v.width - i.width) < 2 && Math.abs((v.left + v.right) / 2 - (s.left + s.right) / 2) < 2 && Math.abs((v.top + v.bottom) / 2 - (s.top + s.bottom) / 2) < 2; });
+  const fs = parseFloat(document.querySelector('#v-stage').style.getPropertyValue('--fs-h')) || 0; // (the photo sits above the filmstrip)
+  return Math.abs(v.left - i.left) < 2 && Math.abs(v.top - i.top) < 2 && Math.abs(v.width - i.width) < 2 && Math.abs((v.left + v.right) / 2 - (s.left + s.right) / 2) < 2 && Math.abs((v.top + v.bottom) / 2 - (s.top + s.bottom - fs) / 2) < 2; });
 ok(await centred(page), 'viewer: video centred, over the still');
 await page.screenshot({ path: `${out}/video_viewer.png` });
 await page.click('#v-play');

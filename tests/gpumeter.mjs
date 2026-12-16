@@ -29,6 +29,7 @@ const title = await page.$eval('#srvload', (x) => x.title);
 ok(/Grafikkarte \(NVIDIA GeForce GTX 1050\): 37 % ausgelastet/.test(title) && /Modelle im Grafikspeicher: keine/.test(title), 'GPU details on hover');
 await page.screenshot({ path: `${out}/gpumeter.png`, clip: { x: 0, y: 0, width: 1400, height: 50 } });
 await page.evaluate(() => document.querySelector('#btn-settings').click());
+await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
 await page.waitForSelector('#set-gpu-keep');
 ok(await page.$eval('#set-gpu-keep', (x) => x.value) === '60', 'graphics memory: released after 1 minute by default');
 await page.selectOption('#set-gpu-keep', '300');

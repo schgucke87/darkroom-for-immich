@@ -246,6 +246,7 @@ await ctx.close();
   await p2.evaluate(() => { location.hash = '#/'; });
   await p2.waitForSelector('.cell img');
   await p2.click('#btn-settings');
+  await p2.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await p2.waitForSelector('#set-auto-default');
   ok(await p2.inputValue('#set-auto-default') === 'smart', 'settings: KI-Automatik preselected');
   await p2.selectOption('#set-auto-default', 'natural');
@@ -255,6 +256,7 @@ await ctx.close();
   await p2.evaluate(() => { location.hash = '#/'; });
   await p2.waitForSelector('.cell img');
   await p2.click('#btn-settings');
+  await p2.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
   await p2.selectOption('#set-auto-default', 'last');
   await p2.click('.modal .actions button');
   await enter();

@@ -1803,7 +1803,7 @@ function revealNow() {
 function vReset() { V.z = 1; V.x = 0; V.y = 0; vApply(); }
 function vLayout() {
   if (S.view !== 'viewer' || !V.nat[0]) return;
-  const sw = vStage.clientWidth, sh = vStage.clientHeight;
+  const sw = vStage.clientWidth, sh = vStage.clientHeight - fsH(vStage);
   const f = Math.min(sw / V.nat[0], sh / V.nat[1]);
   V.base = [V.nat[0] * f, V.nat[1] * f];
   vImg.style.width = `${V.base[0]}px`; vImg.style.height = `${V.base[1]}px`;
@@ -1888,7 +1888,7 @@ function vMaxZ() {
   return Math.max(4, (W / (window.devicePixelRatio || 1)) / (V.base[0] || 1) * 2);
 }
 function vClamp() {
-  const sw = vStage.clientWidth, sh = vStage.clientHeight;
+  const sw = vStage.clientWidth, sh = vStage.clientHeight - fsH(vStage);
   const mx = Math.max(0, (V.base[0] * V.z - sw) / 2), my = Math.max(0, (V.base[1] * V.z - sh) / 2);
   V.x = Math.max(-mx, Math.min(mx, V.x)); V.y = Math.max(-my, Math.min(my, V.y));
 }
@@ -1910,7 +1910,7 @@ function vApply(anim) {
 }
 function vZoomAt(nz, cx, cy, anim) {
   const r = vStage.getBoundingClientRect();
-  const px = cx - r.left - r.width / 2, py = cy - r.top - r.height / 2;
+  const px = cx - r.left - r.width / 2, py = cy - r.top - (r.height - fsH(vStage)) / 2;
   nz = Math.max(1, Math.min(vMaxZ(), nz));
   V.x = px - (px - V.x) * (nz / V.z); V.y = py - (py - V.y) * (nz / V.z);
   V.z = nz;
@@ -1921,7 +1921,7 @@ function vToggleZoom(cx, cy) {
   const r = vStage.getBoundingClientRect();
   const W = S.vAsset?.w || V.nat[0];
   const one = Math.max(2, W / (window.devicePixelRatio || 1) / (V.base[0] || 1));
-  vZoomAt(Math.min(one, vMaxZ()), cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2, true);
+  vZoomAt(Math.min(one, vMaxZ()), cx ?? r.left + r.width / 2, cy ?? r.top + (r.height - fsH(vStage)) / 2, true);
 }
 vStage.addEventListener('wheel', (e) => { e.preventDefault(); if (vIsVideo()) return; vZoomAt(V.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
 vStage.addEventListener('dblclick', (e) => { if (e.target.closest('button, input, .v-vers') || vIsVideo()) return; if (performance.now() - (V.touchT || 0) > 800) vToggleZoom(e.clientX, e.clientY); });
@@ -1989,7 +1989,7 @@ function vSwipeMove(dx) {
   if (vVid.dataset.id) vShift(vVid, dx);
   if (n) {
     if (vPeek.dataset.id !== n.id) { vPeek.src = peekSrc(n.id); vPeek.dataset.id = n.id; }
-    const f = (im) => { const sw = vStage.clientWidth, sh = vStage.clientHeight, w = im.naturalWidth || 1, hh = im.naturalHeight || 1, k = Math.min(sw / w, sh / hh); vPeek.style.width = `${w * k}px`; vPeek.style.height = `${hh * k}px`; };
+    const f = (im) => { const sw = vStage.clientWidth, sh = vStage.clientHeight - fsH(vStage), w = im.naturalWidth || 1, hh = im.naturalHeight || 1, k = Math.min(sw / w, sh / hh); vPeek.style.width = `${w * k}px`; vPeek.style.height = `${hh * k}px`; };
     if (vPeek.complete) f(vPeek); else vPeek.onload = () => f(vPeek);
     vPeek.classList.remove('hidden');
     vShift(vPeek, dx + dir * (vStage.clientWidth + SWIPE_GAP));
@@ -2040,6 +2040,11 @@ function togglePanels(off = !S.panelsOff) {
   requestAnimationFrame(() => { layout(); draw(); });
 }
 $('#btn-panels').addEventListener('click', () => togglePanels());
+$('#ah-btn').addEventListener('click', () => {
+  if (!S.recipe) return;
+  if (autoTone() === 'undone') toast('Automatik zurückgenommen.', { ms: 1500 });
+});
+$('#ah-more').addEventListener('click', (e) => ($('#auto-menu') ? closeAutoMenu() : openAutoMenu(e.currentTarget)));
 $('#m-panels').addEventListener('click', () => togglePanels());
 
 /** delete a saved version (its file goes to Immich's trash) */
@@ -2249,12 +2254,14 @@ const stage = $('#stage');
 const canvas = $('#canvas');
 let viewRect = [0, 0, 1, 1];
 
+/** height of the filmstrip at the bottom of a stage (the photo stays above it) */
+function fsH(st) { return parseFloat(st.style.getPropertyValue('--fs-h')) || 0; }
 function fitInfo() {
   const geo = displayGeo();
   const [pw, ph] = R.outputSize(geo); // proxy px
   const sc = S.px.fullW / S.px.w;
   const fullW = pw * sc, fullH = ph * sc; // full-res output px
-  const sw = stage.clientWidth, sh = stage.clientHeight;
+  const sw = stage.clientWidth, sh = stage.clientHeight - fsH(stage);
   const pad = S.tool === 'crop' ? 40 : 16;
   return { fullW, fullH, sw, sh, fitZ: Math.min((sw - 2 * pad) / fullW, (sh - 2 * pad) / fullH) };
 }
@@ -2672,8 +2679,15 @@ const filmstrip = (() => {
     const items = list(v);
     box.classList.toggle('open', on);
     box.classList.toggle('hidden', items.length < 2);
-    stage.classList.toggle('fs-open', on && items.length >= 2);
-    stage.classList.toggle('fs-has', items.length >= 2);
+    // the photo leaves room for the strip (it never covers the photo)
+    const fh = items.length >= 2 ? (on ? null : 25) : 0;
+    const setH = (px) => {
+      if (stage.style.getPropertyValue('--fs-h') === `${px}px`) return;
+      stage.style.setProperty('--fs-h', `${px}px`);
+      if (v === 'viewer') vLayout(); else { layout(); draw(); }
+    };
+    if (fh != null) setH(fh); else requestAnimationFrame(() => setH(Math.round(box.getBoundingClientRect().height)));
+    for (const st of ['#v-stage', '#stage']) if ($(st) !== stage) $(st).style.setProperty('--fs-h', '0px');
     head.setAttribute('aria-expanded', String(on));
     head.title = on ? 'Filmstreifen einklappen (F)' : 'Filmstreifen: vorherige und nächste Fotos zeigen (F)';
     const cur = current(v);
@@ -3683,6 +3697,8 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
     if (S.id !== id || S.target !== target || S.smartRun !== run || !S.recipe || !S.px) return;
     const m = smartProfile(p, sc);
     autoToneCore(m, { ...opts, scene: sc || {} });
+    S.sceneShown = { id, target, found: m.found };
+    renderAutoStatus();
     if (!opts.silent) toast(`KI-Automatik: ${m.found}`, { ms: 3000 });
   }).finally(() => autoBusy(-1));
   return 'applied';
@@ -3695,11 +3711,13 @@ function autoToneCore(p, opts = {}) {
   if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
     autoPut(S.recipe, a.before);
     S.autoUndo = null;
+    S.sceneShown = null;
     S.autoRun = (S.autoRun || 0) + 1; // a sky still loading must not come back
     refreshControls(); draw(); commit('Auto zurückgenommen');
     updateAutoButtons();
     return 'undone';
   }
+  if (!opts.scene) S.sceneShown = null; // another (not KI) profile applied: no recognised scene
   // applying again while an automatic result is active: undo still goes back to before the first run
   const chained = a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after;
   const before = opts.before || (chained ? a.before : autoTake(S.recipe));
@@ -4089,17 +4107,46 @@ function clipGuardMasks(keep, add) {
 /** Auto is working (recognition, AI masks): the button shows it at once */
 function autoBusy(d) {
   S.autoBusyN = Math.max(0, (S.autoBusyN || 0) + d);
-  document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => b.classList.toggle('busy', S.autoBusyN > 0));
+  document.querySelectorAll('.auto-btn, #ah-btn, #m-bar [data-act=auto]').forEach((b) => b.classList.toggle('busy', S.autoBusyN > 0));
+  renderAutoStatus();
 }
 function updateAutoButtons() {
   const a = S.autoUndo;
   const on = !!(a && S.recipe && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after);
-  document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => {
+  document.querySelectorAll('.auto-btn, #ah-btn, #m-bar [data-act=auto]').forEach((b) => {
     b.classList.toggle('on', on);
     b.classList.toggle('busy', (S.autoBusyN || 0) > 0);
     const prof = activeAutoProfile();
     b.title = on ? 'Automatik zurücknehmen' : `Automatische Korrektur${prof.id === 'std' ? '' : ` – Profil „${prof.name}“`}`;
   });
+  renderAutoStatus();
+}
+/**
+ * The big Auto button (desktop) with the profile, and what the KI-Automatik recognised: stays shown
+ * while that result is part of the photo (until it is taken back, another profile is applied or
+ * another photo opens). On the phone a small chip on the photo.
+ */
+function renderAutoStatus() {
+  const prof = activeAutoProfile();
+  const lbl = $('#ah-prof');
+  if (lbl) lbl.textContent = prof.name;
+  const sc = S.sceneShown && S.sceneShown.id === S.id && S.sceneShown.target === S.target ? S.sceneShown : null;
+  const busy = (S.autoBusyN || 0) > 0;
+  const on = !!(S.autoUndo && S.recipe && S.autoUndo.id === S.id && S.autoUndo.target === S.target && autoSnap(S.recipe) === S.autoUndo.after);
+  const st = $('#ah-status');
+  if (st) {
+    st.replaceChildren();
+    st.classList.toggle('scene', !!sc);
+    if (busy && prof.smart && !sc) st.append('Motiv wird erkannt …');
+    else if (sc) st.append(h('span', { class: 'ah-k' }, 'Erkannt:'), ' ', sc.found);
+    else st.append(on ? 'Angewendet – nochmal klicken nimmt es zurück' : (prof.smart ? 'erkennt das Motiv und passt sich an' : autoSummary(prof)));
+    st.title = st.textContent;
+  }
+  const chip = $('#scene-chip');
+  if (chip) {
+    chip.textContent = sc ? `KI: ${sc.found}` : '';
+    chip.classList.toggle('hidden', !sc || S.view !== 'develop');
+  }
 }
 
 // ---------------------------------------------------------------- auto profiles
@@ -4412,7 +4459,7 @@ function editAutoProfile(p, anchor) {
 document.addEventListener('pointerdown', (e) => {
   const m = $('#auto-menu');
   // the editor stays open while you look at the photo: only the list closes on outside clicks
-  if (m && !m.classList.contains('ap-edit') && !e.target.closest('#auto-menu, .auto-more, #m-bar [data-act=auto]')) closeAutoMenu();
+  if (m && !m.classList.contains('ap-edit') && !e.target.closest('#auto-menu, .auto-more, #ah-more, #m-bar [data-act=auto], #m-bar [data-act=auto-more]')) closeAutoMenu();
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#auto-menu')) { e.stopPropagation(); closeAutoMenu(true); } }, true);
 
@@ -4758,9 +4805,11 @@ $('#btn-reset').addEventListener('click', () => {
 });
 
 // ====================================================================== save
-function modal(content) {
+/** a dialog; size 'wide' for lists and the settings (desktop: wider, the phone uses the width anyway) */
+function modal(content, { size = '' } = {}) {
   const m = $('#modal'), box = $('#modal-box');
   box.innerHTML = '';
+  box.className = 'modal-box' + (size ? ' ' + size : '');
   if (!content) { m.classList.add('hidden'); return; }
   box.append(...content.filter((c) => c != null));
   m.classList.remove('hidden');
@@ -4898,48 +4947,56 @@ function openSettings() {
   };
   [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ms].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
+  // groups that fold away (which are open is kept on this device)
+  const open = settings.setGroups || {};
+  const group = (key, title, sub, ...kids) => {
+    const d = h('details', { class: 'set-group', 'data-g': key }, h('summary', {}, h('b', {}, title), h('span', { class: 'muted' }, sub)), h('div', { class: 'set-body' }, ...kids));
+    d.open = !!open[key];
+    d.addEventListener('toggle', () => { settings.setGroups = { ...(settings.setGroups || {}), [key]: d.open }; storeSettings(); });
+    return d;
+  };
+  const check = (input, title, text) => h('label', { class: 'check autosave' }, input, h('span', {}, h('b', {}, title), h('br'), h('span', { class: 'muted' }, text)));
   modal([
     h('h3', {}, 'Einstellungen'),
     h('div', { class: 'settings' },
-      h('h4', {}, 'Bibliothek'),
-      h('div', { class: 'field' }, h('span', {}, 'Ansicht'), lv),
-      h('div', { class: 'field' }, h('span', {}, 'Foto öffnen in'), oi),
-      h('label', { class: 'check autosave' }, asp, h('span', {}, h('b', {}, 'Fotos im echten Seitenverhältnis'), h('br'),
-        h('span', { class: 'muted' }, 'Kacheln in Zeilen, nichts wird abgeschnitten. Aus: gleich große, quadratische Kacheln.'))),
-      h('label', { class: 'check autosave' }, mem, h('span', {}, h('b', {}, 'Rückblick „Vor … Jahren“ anzeigen'), h('br'),
-        h('span', { class: 'muted' }, 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'))),
-      h('label', { class: 'check autosave' }, sload, h('span', {}, h('b', {}, 'Server-Auslastung oben anzeigen'), h('br'),
-        h('span', { class: 'muted' }, 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.'))),
-      h('h4', {}, 'Bearbeiten'),
-      h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
-      h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
-      h('div', { class: 'field' }, h('span', {}, 'Regler beim Öffnen (Handy)'), ms),
-      h('div', { class: 'hint' }, 'Auf dem Handy: ob die Regler unten aufgeklappt sind, wenn du den Editor öffnest, oder erst nur das Foto zu sehen ist (Regler per Tippen auf eine Kategorie).'),
-      h('h4', {}, 'Speichern'),
-      h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
-      qrow,
-      h('div', { class: 'save-mode' },
-        h('label', { class: 'check' }, st, h('span', {}, h('b', {}, 'Mit dem Original stapeln'), h('br'), h('span', { class: 'muted' }, 'Bearbeitung oben, Original darunter (Standard).'))),
-        h('label', { class: 'check' }, lo, h('span', {}, h('b', {}, 'Als eigenständiges Foto'), h('br'), h('span', { class: 'muted' }, 'Zweites Foto neben dem Original, ohne Stapel.')))),
-      h('label', { class: 'check autosave' }, as, h('span', {}, h('b', {}, 'Beim Weiterschalten automatisch speichern'), h('br'),
-        h('span', { class: 'muted' }, 'Bearbeiten, nächstes Foto – das bearbeitete Foto wird im Hintergrund in Immich gespeichert. Aus: Änderungen bleiben als Entwurf, gespeichert wird per „Speichern“ oder gesammelt in der Bibliothek.'))),
-      h('h4', {}, 'Durchblättern'),
-      h('div', { class: 'field' }, h('span', {}, 'Bearbeiten mit'), src),
-      h('div', { class: 'hint' }, '„Immich-Vorschau“ nimmt das fertige Vorschaubild aus Immich und ist sofort bearbeitbar – ohne auf das Original zu warten. Beim Hineinzoomen und Speichern wird immer das Original verwendet (es wird dafür schon im Hintergrund geladen). Bei RAW-Fotos ist es das Kamera-JPEG: die echte RAW-Entwicklung ersetzt es nach ein paar Sekunden, Lichter und Farben können sich dabei noch leicht ändern.'),
-      h('div', { class: 'field' }, h('span', {}, 'Vorschaugröße'), pv),
-      h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
-      h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
-      h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.'),
-      serverSettingsBox(),
-      mlSettingsBox(),
-      aiSettingsBox(),
-      h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Arbeitsspeicher“, „KI-Automatik“ und „KI-Berechnung“: die gelten für den Server).`),
-      h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
-        h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
-        h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
-        ' · ein unabhängiges Projekt, nicht mit Immich oder FUTO verbunden.')),
+      group('lib', 'Bibliothek & Anzeige', 'Ansicht, Öffnen, Rückblick, Server-Anzeige',
+        h('div', { class: 'field' }, h('span', {}, 'Ansicht'), lv),
+        h('div', { class: 'field' }, h('span', {}, 'Foto öffnen in'), oi),
+        check(asp, 'Fotos im echten Seitenverhältnis', 'Kacheln in Zeilen, nichts wird abgeschnitten. Aus: gleich große, quadratische Kacheln.'),
+        check(mem, 'Rückblick „Vor … Jahren“ anzeigen', 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'),
+        check(sload, 'Server-Auslastung oben anzeigen', 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.')),
+      group('edit', 'Bearbeiten', 'Auto-Profil, Regler, Vorschau, nächstes Foto',
+        h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
+        h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
+        h('div', { class: 'field' }, h('span', {}, 'Regler beim Öffnen (Handy)'), ms),
+        h('div', { class: 'hint' }, 'Auf dem Handy: ob die Regler unten aufgeklappt sind, wenn du den Editor öffnest, oder erst nur das Foto zu sehen ist (Regler per Tippen auf eine Kategorie).'),
+        h('h4', {}, 'Vorschau & Durchblättern'),
+        h('div', { class: 'field' }, h('span', {}, 'Bearbeiten mit'), src),
+        h('div', { class: 'hint' }, '„Immich-Vorschau“ nimmt das fertige Vorschaubild aus Immich und ist sofort bearbeitbar – ohne auf das Original zu warten. Beim Hineinzoomen und Speichern wird immer das Original verwendet (es wird dafür schon im Hintergrund geladen). Bei RAW-Fotos ist es das Kamera-JPEG: die echte RAW-Entwicklung ersetzt es nach ein paar Sekunden, Lichter und Farben können sich dabei noch leicht ändern.'),
+        h('div', { class: 'field' }, h('span', {}, 'Vorschaugröße'), pv),
+        h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
+        h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
+        h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.')),
+      group('save', 'Speichern', 'Format, Stapel, automatisch speichern',
+        h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
+        qrow,
+        h('div', { class: 'save-mode' },
+          h('label', { class: 'check' }, st, h('span', {}, h('b', {}, 'Mit dem Original stapeln'), h('br'), h('span', { class: 'muted' }, 'Bearbeitung oben, Original darunter (Standard).'))),
+          h('label', { class: 'check' }, lo, h('span', {}, h('b', {}, 'Als eigenständiges Foto'), h('br'), h('span', { class: 'muted' }, 'Zweites Foto neben dem Original, ohne Stapel.')))),
+        check(as, 'Beim Weiterschalten automatisch speichern', 'Bearbeiten, nächstes Foto – das bearbeitete Foto wird im Hintergrund in Immich gespeichert. Aus: Änderungen bleiben als Entwurf, gespeichert wird per „Speichern“ oder gesammelt in der Bibliothek.')),
+      group('ai', 'KI', 'KI-Automatik (Immich-KI), Grafikkarte',
+        mlSettingsBox(),
+        aiSettingsBox()),
+      group('server', 'Server', 'Arbeitsspeicher',
+        serverSettingsBox()),
+      group('about', 'Über', `Version ${updates.version || '?'}`,
+        h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Server“ und „KI“: die gelten für den Server).`),
+        h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
+          h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
+          h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
+          ' · ein unabhängiges Projekt, nicht mit Immich oder FUTO verbunden.'))),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => modal(null) }, 'Fertig')),
-  ]);
+  ], { size: 'wide' });
 }
 $('#btn-settings').addEventListener('click', openSettings);
 
