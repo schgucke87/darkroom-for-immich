@@ -93,7 +93,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Ohne erreichbaren Dienst arbeitet das Profil nur mit Gesichtern und Belichtung (Nacht), sonst wie
   *Standard*. Die Erkennung wird je Foto gespeichert (`DATA_DIR/scenes/`), Gesichter werden jedes
   Mal frisch gefragt (Immich findet sie evtl. erst später). Für die Gesichter braucht der API-Schlüssel
-  `face.read`.
+  `face.read`. Ist die KI-Automatik das gewählte Profil, wird die Erkennung schon beim Öffnen eines
+  Fotos (und für das nächste) angestoßen – ein Tippen auf Auto ist dann meist sofort fertig. Solange
+  Erkennung oder KI-Masken noch laufen, pulsiert der Auto-Button blau.
 
   Damit Darkroom den Dienst erreicht: Bei getrennten Containern im selben Docker-Netzwerk
   `http://immich_machine_learning:3003`, sonst die IP mit Port 3003 (nicht in jedem Aufbau freigegeben).

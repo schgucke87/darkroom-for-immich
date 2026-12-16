@@ -81,6 +81,34 @@ await page.click('.auto-btn');
 await page.waitForTimeout(400);
 ok(/zurückgenommen/.test(await page.textContent('#toast')), 'second click: back');
 
+// 3b. a slow recognition: the button shows at once that something is going on, a toast says so
+await fetch(ml + "/mock/scene", { method: "POST", headers: H, body: JSON.stringify({ scene: 'landscape', delay: 2.5 }) });
+// a photo of its own, which nothing has looked at yet (a copy of a phone photo)
+const orig = Buffer.from(await (await fetch(`${mock}/api/assets/${idOf('PHONE_0003.jpg')}/original`, { headers: H })).arrayBuffer());
+const fd = new FormData();
+fd.append('assetData', new Blob([orig, Buffer.from([0])]), 'PHONE_0099.jpg');
+fd.append('fileCreatedAt', '2024-05-01T10:00:00Z'); fd.append('fileModifiedAt', '2024-05-01T10:00:00Z');
+const slow = (await (await fetch(`${mock}/api/assets`, { method: 'POST', headers: { 'x-api-key': 'test-key' }, body: fd })).json()).id;
+await page.evaluate((id) => { location.hash = `#/edit/${id}`; }, slow);
+await page.waitForFunction((id) => { const S = window.__darkroom; return S.id === id && S.px && S.recipe; }, slow, { timeout: 90000 });
+await page.waitForTimeout(1200); // looking at the photo for a moment
+const t0 = Date.now();
+await page.click('.auto-btn');
+await page.waitForTimeout(150);
+const busy = await page.evaluate(() => document.querySelector('.auto-btn').classList.contains('busy'));
+const msg = await page.textContent('#toast');
+// the photo was asked for on opening: the click reuses that request instead of starting over
+await page.evaluate(() => window.__darkroom.autoSmartP);
+const took = Date.now() - t0;
+await page.evaluate(() => window.__darkroom.autoAiP);
+await page.waitForTimeout(100);
+ok(busy, 'busy: the Auto button is marked straight after the click');
+ok(/erkannt/.test(msg), `a toast says right away that the subject is being recognised (${msg})`);
+ok(took < 2400, `recognition started when the photo opened (result ${took} ms after the click, service takes 2500)`);
+ok(!(await page.evaluate(() => document.querySelector('.auto-btn').classList.contains('busy'))), 'busy mark gone when done');
+
+await fetch(ml + "/mock/scene", { method: "POST", headers: H, body: JSON.stringify({ scene: 'landscape' }) });
+
 // 4. faces from Immich make a portrait, even without the ML service
 const phone = idOf('PHONE_0003.jpg');
 await fetch(`${mock}/mock/faces/${phone}`, { method: 'PUT', headers: H, body: JSON.stringify([{ x1: 0.35, y1: 0.15, x2: 0.65, y2: 0.55 }]) });

@@ -224,16 +224,23 @@ async def _ml_scenes(immich, asset_id: str, ml_url: str) -> dict:
 
 async def analyse(immich, asset_id: str, ml_url: str) -> dict:
     """scene (Immich ML, if reachable; cached), faces and EXIF (fresh: Immich may find faces later)"""
-    asset = await immich.asset(asset_id)
+    # asset, faces and the recognition at the same time (the recognition is the slow part)
+    ml = asyncio.ensure_future(_ml_scenes(immich, asset_id, ml_url)) if ml_url else None
+    asset, faces = await asyncio.gather(immich.asset(asset_id), immich._req("GET", "/faces", params={"id": asset_id}),
+                                        return_exceptions=True)
+    if isinstance(asset, BaseException):
+        if ml:
+            ml.cancel()
+        raise asset
     out = {"id": asset_id, "source": "basic", "scenes": [], "exif": _exif(asset)}
-    try:
-        out["faces"] = _faces(await immich._req("GET", "/faces", params={"id": asset_id}), asset)
-    except Exception as e:  # no face recognition / no permission (face.read)
+    if isinstance(faces, BaseException):  # no face recognition / no permission (face.read)
         out["faces"] = None
-        out["facesError"] = str(e)[:200]
-    if ml_url:
+        out["facesError"] = str(faces)[:200]
+    else:
+        out["faces"] = _faces(faces, asset)
+    if ml:
         try:
-            c = await _ml_scenes(immich, asset_id, ml_url)
+            c = await ml
             out.update(source="ml", scenes=c["scenes"], model=c.get("model"))
         except Exception as e:
             out["mlError"] = str(e)[:300]

@@ -3,6 +3,7 @@ GET /ping, POST /predict with CLIP text / image entries.  Text embeddings are
 pseudo-random per text; an image gets the embedding of the scene set with
 POST /mock/scene (default: landscape), so the classification is predictable.
 Usage: uvicorn tests.mock_ml:app --port 3003"""
+import asyncio
 import hashlib
 import json
 import sys
@@ -17,7 +18,7 @@ from app.scene import SCENES  # noqa: E402
 
 app = FastAPI()
 DIM = 512
-STATE = {"scene": "landscape", "calls": {"text": 0, "image": 0}, "models": []}
+STATE = {"scene": "landscape", "delay": 0.0, "calls": {"text": 0, "image": 0}, "models": []}
 
 
 def text_vec(t: str) -> np.ndarray:
@@ -33,7 +34,9 @@ def ping():
 
 @app.post("/mock/scene")
 async def set_scene(req: Request):
-    STATE["scene"] = (await req.json())["scene"]
+    b = await req.json()
+    STATE["scene"] = b["scene"]
+    STATE["delay"] = float(b.get("delay", 0))  # a slow recognition (seconds per photo)
     return STATE
 
 
@@ -52,6 +55,8 @@ async def predict(entries: str = Form(...), text: str | None = Form(None), image
         return {"clip": json.dumps(text_vec(text).tolist())}
     if "visual" in clip and image is not None:
         data = await image.read()
+        if STATE["delay"]:
+            await asyncio.sleep(STATE["delay"])
         if not data.startswith(b"\xff\xd8"):
             raise HTTPException(422, "not a JPEG")
         STATE["calls"]["image"] += 1

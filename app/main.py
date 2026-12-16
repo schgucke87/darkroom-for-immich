@@ -1895,7 +1895,8 @@ async def scene_test(body: dict = Body(...)):
 async def scene(asset_id: str):
     """what the photo shows (Immich ML), its faces and EXIF - for the KI-Automatik profile"""
     try:
-        return await SC.analyse(immich, asset_id, server_cfg().get("mlUrl", ""))
+        # a saved edit stands for its original (one result per photo, also when prefetched)
+        return await SC.analyse(immich, await _original_of(asset_id), server_cfg().get("mlUrl", ""))
     except ImmichError as e:
         raise HTTPException(e.status, str(e))
 

@@ -1468,6 +1468,7 @@ async function openAsset(id) {
     stageMsg(null);
     layout(); draw();
     if (!recipe && info.merged?.options?.autoTone) autoTone(); // the merge option "automatic tones"
+    prefetchScene(id);
     endPeek();
     if (note) toast(note);
     setTimeout(() => { if (S.id === id) { prefetchNext(); preloadPeeks(); } }, 500);
@@ -1526,6 +1527,7 @@ function prefetchNext() {
   const i = items.findIndex((a) => a.id === S.id || a.id === S.openedVia);
   const next = i >= 0 ? items[i + (S.navDir || 1)] : null;
   if (!next) return;
+  prefetchScene(next.id);
   if (mode === 'server') {
     authFetch(`/api/prefetch/${next.id}?size=${previewSize()}`, { method: 'POST' }).catch(() => {});
   } else prefetchAsset(next.id);
@@ -3594,12 +3596,15 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const a = S.autoUndo;
   if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) return autoToneCore(p, opts);
   const id = S.id, target = S.target, run = (S.smartRun = (S.smartRun || 0) + 1);
+  const quick = sceneCache.has(id);
+  if (!quick && !opts.silent) toast('KI-Automatik: Motiv wird erkannt …', { ms: 4000 });
+  autoBusy(+1);
   S.autoSmartP = sceneFor(id).catch((e) => { console.warn('scene', e); return null; }).then((sc) => {
     if (S.id !== id || S.target !== target || S.smartRun !== run || !S.recipe || !S.px) return;
     const m = smartProfile(p, sc);
     autoToneCore(m, { ...opts, scene: sc || {} });
     if (!opts.silent) toast(`KI-Automatik: ${m.found}`, { ms: 3000 });
-  });
+  }).finally(() => autoBusy(-1));
   return 'applied';
 }
 function autoToneCore(p, opts = {}) {
@@ -3727,7 +3732,7 @@ function autoToneCore(p, opts = {}) {
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
-  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject')) || (p.bokeh && aiAvailable('depth'))) S.autoAiP = autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
+  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject')) || (p.bokeh && aiAvailable('depth'))) { autoBusy(+1); S.autoAiP = autoAi(p, run, opts).catch((e) => console.warn('auto AI', e)).finally(() => autoBusy(-1)); }
   else S.autoAiP = null;
   return 'applied';
 }
@@ -3933,11 +3938,17 @@ async function autoAi(p, run, opts) {
   updateAutoButtons();
 }
 /** "Auto" looks pressed while the automatic result is active (click again = undo) */
+/** Auto is working (recognition, AI masks): the button shows it at once */
+function autoBusy(d) {
+  S.autoBusyN = Math.max(0, (S.autoBusyN || 0) + d);
+  document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => b.classList.toggle('busy', S.autoBusyN > 0));
+}
 function updateAutoButtons() {
   const a = S.autoUndo;
   const on = !!(a && S.recipe && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after);
   document.querySelectorAll('.auto-btn, #m-bar [data-act=auto]').forEach((b) => {
     b.classList.toggle('on', on);
+    b.classList.toggle('busy', (S.autoBusyN || 0) > 0);
     const prof = activeAutoProfile();
     b.title = on ? 'Automatik zurücknehmen' : `Automatische Korrektur${prof.id === 'std' ? '' : ` – Profil „${prof.name}“`}`;
   });
@@ -4036,12 +4047,17 @@ const SCENE_LABEL = { portrait: 'Porträt', group: 'Personengruppe', landscape: 
   city: 'Stadt & Architektur', interior: 'Innenraum', food: 'Essen', animal: 'Tier', macro: 'Nahaufnahme', snow: 'Schnee',
   beach: 'Strand & Meer', fog: 'Nebel', stage: 'Bühne & Konzert', document: 'Dokument' };
 const sceneCache = new Map();
+const sceneFlight = new Map(); // requests on their way (prefetch and a click share one)
+/** with the KI-Automatik chosen: ask for the scene as soon as a photo opens, so Auto is quick */
+function prefetchScene(id) { if (id && activeAutoProfile().smart) sceneFor(id).catch(() => {}); }
 async function sceneFor(id) {
   // only the recognition is kept (it does not change); faces and a missing service are asked again
   if (sceneCache.has(id)) return sceneCache.get(id);
-  const sc = await api(`/api/scene/${id}`);
-  if (sc.source === 'ml') sceneCache.set(id, sc);
-  return sc;
+  if (!sceneFlight.has(id)) {
+    sceneFlight.set(id, api(`/api/scene/${id}`).then((sc) => { if (sc.source === 'ml') sceneCache.set(id, sc); return sc; })
+      .finally(() => setTimeout(() => sceneFlight.delete(id), 0)));
+  }
+  return sceneFlight.get(id);
 }
 /** weights per scene from the recognition (Immich ML), the faces Immich found and the EXIF data */
 function sceneWeights(sc) {
