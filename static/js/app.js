@@ -3511,19 +3511,22 @@ function depthScan(frame) {
   const el = $('#depth-scan');
   const depth = S.depthLoading && S.depthLoading === S.id;
   const ai = Object.keys(AI_NAMES).filter((k) => S.ai?.[k] === 'loading');
-  const on = (depth || ai.length > 0) && S.view === 'develop';
+  // the automatic working (recognising the subject, laying the AI masks): also when it takes a moment
+  const auto = (S.autoBusyN || 0) > 0 && performance.now() - (S.autoBusyT0 || 0) > 250;
+  const scene = auto && S.scenePending === S.id;
+  const on = (depth || ai.length > 0 || auto) && S.view === 'develop' && !!S.px;
   el.classList.toggle('hidden', !on);
   S.scanOn = on;
   if (!on) return;
-  const what = [...(depth ? ['Tiefe'] : []), ...ai.map((k) => AI_NAMES[k])];
-  const txt = `${what.join(' und ')} ${what.length > 1 ? 'werden' : 'wird'} erkannt …`;
+  const what = [...(scene ? ['Motiv'] : []), ...(depth ? ['Tiefe'] : []), ...ai.map((k) => AI_NAMES[k])];
+  const txt = what.length ? `${what.join(' und ')} ${what.length > 1 ? 'werden' : 'wird'} erkannt …` : 'Automatik arbeitet …';
   const w = $('#depth-scan-what');
   if (w.textContent !== txt) w.textContent = txt;
   const sr = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
   const l = Math.max(0, cr.left - sr.left), t = Math.max(0, cr.top - sr.top);
   const r = Math.min(sr.width, cr.right - sr.left), b = Math.min(sr.height, cr.bottom - sr.top);
   Object.assign(el.style, { left: `${l}px`, top: `${t}px`, width: `${Math.max(0, r - l)}px`, height: `${Math.max(0, b - t)}px` });
-  const sec = Math.floor((performance.now() - (depth ? S.depthT0 : S.aiT0)) / 1000);
+  const sec = Math.floor((performance.now() - (depth ? S.depthT0 : ai.length ? S.aiT0 : S.autoBusyT0)) / 1000);
   $('#depth-scan-t').textContent = sec >= 2 ? ` ${sec} s` : '';
   requestAnimationFrame(() => depthScan(true));
 }
@@ -3693,6 +3696,7 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   const quick = sceneCache.has(id);
   if (!quick && !opts.silent) toast('KI-Automatik: Motiv wird erkannt …', { ms: 4000 });
   autoBusy(+1);
+  if (!quick) S.scenePending = id;
   S.autoSmartP = sceneFor(id).catch((e) => { console.warn('scene', e); return null; }).then((sc) => {
     if (S.id !== id || S.target !== target || S.smartRun !== run || !S.recipe || !S.px) return;
     const m = smartProfile(p, sc);
@@ -3700,7 +3704,7 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
     S.sceneShown = { id, target, found: m.found };
     renderAutoStatus();
     if (!opts.silent) toast(`KI-Automatik: ${m.found}`, { ms: 3000 });
-  }).finally(() => autoBusy(-1));
+  }).finally(() => { if (S.scenePending === id) S.scenePending = null; autoBusy(-1); });
   return 'applied';
 }
 function autoToneCore(p, opts = {}) {
@@ -4106,6 +4110,7 @@ function clipGuardMasks(keep, add) {
 /** "Auto" looks pressed while the automatic result is active (click again = undo) */
 /** Auto is working (recognition, AI masks): the button shows it at once */
 function autoBusy(d) {
+  if (d > 0 && !S.autoBusyN) { S.autoBusyT0 = performance.now(); setTimeout(() => depthScan(), 260); }
   S.autoBusyN = Math.max(0, (S.autoBusyN || 0) + d);
   document.querySelectorAll('.auto-btn, #ah-btn, #m-bar [data-act=auto]').forEach((b) => b.classList.toggle('busy', S.autoBusyN > 0));
   renderAutoStatus();
@@ -4961,11 +4966,12 @@ function openSettings() {
     h('div', { class: 'settings' },
       group('lib', 'Bibliothek & Anzeige', 'Ansicht, Öffnen, Rückblick, Server-Anzeige',
         h('div', { class: 'field' }, h('span', {}, 'Ansicht'), lv),
-        h('div', { class: 'field' }, h('span', {}, 'Foto öffnen in'), oi),
         check(asp, 'Fotos im echten Seitenverhältnis', 'Kacheln in Zeilen, nichts wird abgeschnitten. Aus: gleich große, quadratische Kacheln.'),
         check(mem, 'Rückblick „Vor … Jahren“ anzeigen', 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'),
         check(sload, 'Server-Auslastung oben anzeigen', 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.')),
-      group('edit', 'Bearbeiten', 'Auto-Profil, Regler, Vorschau, nächstes Foto',
+      group('edit', 'Bearbeiten', 'Foto öffnen in, Auto-Profil, Regler, Vorschau, nächstes Foto',
+        h('div', { class: 'field' }, h('span', {}, 'Foto antippen öffnet'), oi),
+        h('div', { class: 'hint' }, 'Beim Wählen eines Fotos in der Bibliothek oder einem Album: erst die Ansicht (Vollbild, dann „Bearbeiten“) oder sofort den Editor.'),
         h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
         h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
         h('div', { class: 'field' }, h('span', {}, 'Regler beim Öffnen (Handy)'), ms),

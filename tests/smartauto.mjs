@@ -109,6 +109,9 @@ const t0 = Date.now();
 await page.click('.auto-btn');
 await page.waitForTimeout(150);
 const busy = await page.evaluate(() => document.querySelector('.auto-btn').classList.contains('busy'));
+await page.waitForTimeout(300);
+const scan = await page.evaluate(() => { const e = document.querySelector('#depth-scan'); return { on: !e.classList.contains('hidden'), txt: e.textContent }; });
+ok(scan.on && /Motiv wird erkannt/.test(scan.txt), `scan overlay on the photo while the subject is recognised ${JSON.stringify(scan)}`);
 const msg = await page.textContent('#toast');
 // the photo was asked for on opening: the click reuses that request instead of starting over
 await page.evaluate(() => window.__darkroom.autoSmartP);
@@ -119,6 +122,8 @@ ok(busy, 'busy: the Auto button is marked straight after the click');
 ok(/erkannt/.test(msg), `a toast says right away that the subject is being recognised (${msg})`);
 ok(took < 2400, `recognition started when the photo opened (result ${took} ms after the click, service takes 2500)`);
 ok(!(await page.evaluate(() => document.querySelector('.auto-btn').classList.contains('busy'))), 'busy mark gone when done');
+await page.waitForTimeout(200);
+ok(await page.evaluate(() => document.querySelector('#depth-scan').classList.contains('hidden')), 'scan overlay gone when done');
 
 await fetch(ml + "/mock/scene", { method: "POST", headers: H, body: JSON.stringify({ scene: 'landscape' }) });
 

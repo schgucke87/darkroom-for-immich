@@ -128,6 +128,16 @@ ok(/gespeichert/i.test(await page.locator('#toast').textContent()), 'saved from 
 
 // the small arrow next to Auto: choose the profile
 {
+  const first = await S(() => { const bar = document.querySelector('#m-bar'), a = bar.querySelector('[data-act=auto]'); return { first: bar.firstElementChild === a, dl: a.getBoundingClientRect().left - bar.getBoundingClientRect().left }; });
+  ok(first.first && first.dl < 8, `Auto is the first button, at the left ${JSON.stringify(first)}`);
+  await S(() => { document.querySelector('#m-bar').scrollLeft = 400; });
+  await page.waitForTimeout(150);
+  const stay = await S(() => { const bar = document.querySelector('#m-bar').getBoundingClientRect(), a = document.querySelector('#m-bar [data-act=auto]').getBoundingClientRect(), m = document.querySelector('#m-bar [data-act=auto-more]').getBoundingClientRect();
+    const top = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2)?.closest('button');
+    return { left: Math.round(a.left - bar.left), arrow: Math.round(m.left - a.right), onTop: top?.dataset.act === 'auto' }; });
+  ok(stay.left < 8 && stay.onTop && Math.abs(stay.arrow) < 4, `bar scrolled: Auto and its arrow stay at the left ${JSON.stringify(stay)}`);
+  await shot('8-auto-left');
+  await S(() => { document.querySelector('#m-bar').scrollLeft = 0; });
   const r = await S(() => { const a = document.querySelector('#m-bar [data-act=auto]').getBoundingClientRect(), m = document.querySelector('#m-bar [data-act=auto-more]').getBoundingClientRect();
     return { gap: m.left - a.right, w: m.width, vis: m.width > 0 && m.height > 0 }; });
   ok(r.vis && r.w < 40 && Math.abs(r.gap) < 12, `arrow right next to Auto ${JSON.stringify(r)}`);

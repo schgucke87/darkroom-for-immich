@@ -114,8 +114,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **Auto verbessern (Rechner):** rechts unter dem Histogramm ein großer Button mit dem aktiven
   Profil daneben (Klick darauf: Profil wählen). Darunter steht, was die *KI-Automatik* erkannt
   hat („Erkannt: Landschaft · Porträt“) – solange dieses Ergebnis gilt; auf dem Handy als kleiner
-  Hinweis oben links auf dem Foto.
-- **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: der kleine Pfeil neben „Auto“ oder „Auto“ lange drücken) wählst du,
+  Hinweis oben links auf dem Foto. Solange die Automatik arbeitet (Motiv erkennen, KI-Masken),
+  läuft über dem Foto derselbe Scan-Effekt wie bei der Tiefenerkennung.
+- **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ ganz links in der unteren Leiste – farbig hervorgehoben, bleibt beim Scrollen stehen –, der kleine Pfeil daneben oder „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
@@ -157,7 +158,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
 - **✎ Bearbeiten** (oder `E`) öffnet den Editor. Wer ein Foto einen Moment ansieht, bekommt es im
   Hintergrund schon fürs Bearbeiten vorbereitet. „‹“ führt vom Editor zurück in die Ansicht (mit
   dem gespeicherten Ergebnis), von dort in die Bibliothek – das Foto bleibt dort markiert.
-- Wer lieber direkt bearbeitet: ⚙ Einstellungen → Bibliothek & Anzeige → „Foto öffnen in: Editor“.
+- Wer lieber direkt bearbeitet: ⚙ Einstellungen → Bearbeiten → „Foto antippen öffnet: Editor“.
 - **Foto-Infos** (ⓘ oder `I`) gibt es in der Ansicht und im Editor; **EXIF** (oder `Umschalt+I`)
   zeigt alle Metadaten der Originaldatei (über exiftool, nach Gruppen wie IFD0, ExifIFD,
   Herstellerdaten, XMP, GPS), mit Suche. Im Editor stehen die wichtigsten Daten links unter
