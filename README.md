@@ -66,7 +66,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   den **Himmel zurückholen**: Die KI erkennt den Himmel und legt eine Maske „Himmel (Auto)“ an, die
   einen hellen Himmel abdunkelt und ihm Farbe zurückgibt – wie stark, hängt davon ab, wie viel
   heller der Himmel als der Rest ist. Ebenso mit der Motiv-KI: **Motiv aufhellen** (Person /
-  Hauptmotiv etwas heller, bei Gegenlicht mehr, Haut weicher) und **Hintergrund abdunkeln**
+  Hauptmotiv etwas heller, bei Gegenlicht mehr, etwas mehr Plastizität, Haut nur leicht geglättet;
+  die Hautfarbe wird gemessen: zu rote Haut geht Richtung Grün und etwas kühler, zu kräftige
+  bekommt weniger Sättigung, natürliche bleibt, wie sie ist) und **Hintergrund abdunkeln**
   (umgekehrte Motivmaske: alles drumherum dunkler und ruhiger). Beide messen am fertigen Bild,
   wie hell Motiv und Hintergrund wirklich sind: Der Hintergrund wird mindestens so weit
   abgedunkelt, dass er klar dunkler als das Motiv ist, das Motiv nur so weit aufgehellt, dass
@@ -103,7 +105,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   die Variable `MACHINE_LEARNING_HOST=0.0.0.0` setzen und die IP des Immich-Containers nehmen. Der
   Dienst hat keine Anmeldung: wer ihn erreicht, kann ihn rechnen lassen (aber keine Fotos abrufen).
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
-  wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
+  wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
   (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile

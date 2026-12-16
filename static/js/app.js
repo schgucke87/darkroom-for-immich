@@ -3830,15 +3830,27 @@ function renderedMaskMedians(rec, mask) {
   const { data, w, h } = R.readSmall(rec, S.mode, 160);
   const mw = R.ai.w, mh = R.ai.h;
   const inn = [], out = [];
+  let sr = 0, sg = 0, sb = 0, sn = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = ((h - 1 - y) * w + x) * 4; // (read back bottom-up)
-    const Y = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+    const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const mv = mask[Math.min(mh - 1, Math.floor(((y + 0.5) * mh) / h)) * mw + Math.min(mw - 1, Math.floor(((x + 0.5) * mw) / w))];
-    if (mv > 160) inn.push(Y); else if (mv < 60) out.push(Y);
+    if (mv > 160) {
+      inn.push(Y);
+      // skin-like pixels of the subject (red > green > blue, not grey, not clipped)
+      if (r > g && g > b && r - b > 0.06 && r - b < 0.6 * r + 0.05 && Y > 0.15 && r < 0.98) { sr += r; sg += g; sb += b; sn++; }
+    } else if (mv < 60) out.push(Y);
   }
   if (inn.length < 20 || out.length < 20) return null;
   const q = (a, f) => { a.sort((u, v) => u - v); return a[Math.min(a.length - 1, Math.floor(f * a.length))]; };
-  return { inMed: q(inn, 0.5), inHi: q(inn, 0.97), outMed: q(out, 0.5) };
+  // the mean skin colour: hue in degrees (natural skin about 18–32°) and saturation
+  let skin = null;
+  if (sn >= 30 && sn >= inn.length * 0.08) {
+    const r = sr / sn, g = sg / sn, b = sb / sn;
+    skin = { hue: (60 * (g - b)) / Math.max(r - b, 1e-3), sat: (r - b) / Math.max(r, 1e-3), n: sn };
+  }
+  return { inMed: q(inn, 0.5), inHi: q(inn, 0.97), outMed: q(out, 0.5), skin };
 }
 /**
  * The AI part of the automatic, as masks you can edit afterwards:
@@ -3887,13 +3899,28 @@ async function autoAi(p, run, opts) {
         if (e > 0) e = Math.min(e, Math.max(0, Math.log2(0.93 / Math.max(subjHi, 0.05))));
         const m = newMask('subject', 1);
         Object.assign(m, { name: 'Motiv (Auto)', auto: 'subject' });
+        // skin colour: measured on what you see now. Too red (hue low) → towards green and a little
+        // cooler, too strong → less saturation; pale and cool skin a touch warmer. Not measurable: as it is.
+        const sk = rm?.skin;
+        let temp = 0, tint = 0, sat = 0;
+        if (sk) {
+          // (the skin patches of a colour checker are at about 18°)
+          if (sk.hue < 15) { tint = -(15 - sk.hue) * 2.2; temp = -(15 - sk.hue) * 0.6; }
+          else if (sk.hue > 32) tint = (sk.hue - 32) * 1.2; // yellow-green cast: a little magenta back
+          if (sk.sat > 0.45) sat = -(sk.sat - 0.45) * 60;
+          if (sk.hue >= 15 && sk.sat < 0.2) temp = (0.2 - sk.sat) * 40;
+        }
         Object.assign(m.adj, {
           exposure: r2(clamp(e * s, -0.8, 2)),
           highlights: -Math.round(clamp((subjHi > 0.85 ? 25 : 8) * s, 0, 60)),
-          shadows: Math.round(clamp(15 * s, 0, 40)),
-          temp: Math.round(clamp(13 * s, 0, 25)), // skin a little warmer
-          texture: -Math.round(clamp(12 * s, 0, 30)),
-          clarity: -Math.round(clamp(5 * s, 0, 20)),
+          shadows: Math.round(clamp(8 * s, 0, 30)),
+          // shape: a little more local contrast on the subject, skin only lightly smoothed
+          contrast: Math.round(clamp(5 * s, 0, 15)),
+          clarity: Math.round(clamp(8 * s, 0, 20)),
+          texture: -Math.round(clamp(5 * s, 0, 20)),
+          temp: Math.round(clamp(temp * Math.min(s, 1), -15, 8)),
+          tint: Math.round(clamp(tint * Math.min(s, 1), -25, 12)),
+          saturation: Math.round(clamp(sat * Math.min(s, 1), -15, 0)),
         });
         add.push(m);
       }
@@ -3988,6 +4015,8 @@ const BUILTIN_AUTO = [
   { id: 'std', name: 'Standard', builtin: true },
   // gentle: little brilliance, no AI masks
   { id: 'smart', name: 'KI-Automatik', builtin: true, smart: true },
+  // the same, and with a person, animal or close-up the background goes out of focus (not with landscapes)
+  { id: 'smart-bokeh', name: 'KI-Automatik + Unschärfe', builtin: true, smart: true, bokeh: 30 },
   { id: 'natural', name: 'Natürlich', builtin: true, tone: 25, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, saturation: 0, wb: 50, detail: 80, sky: 0, subject: 0, background: 0 },
   { id: 'punchy', name: 'Kräftig', builtin: true, tone: 65, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, saturation: 8, detail: 120, sky: 120, background: 100 },
   { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 160 },
@@ -4027,8 +4056,8 @@ async function storeAutoPresets() {
 // ---------------------------------------------------------------- KI-Automatik
 /** what changes per scene, added to the profile (weighted by how sure the recognition is) */
 const SCENE_ADJ = {
-  portrait: { tone: -20, contrast: -5, shadows: 20, vibrance: -20, saturation: -5, wb: 10, warmth: 6, detail: -40, subject: 40, background: -20, sky: -30 },
-  group: { tone: -10, shadows: 15, vibrance: -10, warmth: 4, detail: -20, subject: 20, background: -60, sky: -20 },
+  portrait: { tone: -10, shadows: 10, vibrance: -20, saturation: -5, wb: 10, warmth: 1, detail: -25, subject: 40, sky: -30 },
+  group: { tone: -5, shadows: 10, vibrance: -10, warmth: 1, detail: -15, subject: 20, background: -60, sky: -20 },
   landscape: { tone: 15, contrast: 5, dehaze: 40, vibrance: 30, detail: 10, sky: 20, subject: -60, background: -80 },
   sunset: { wb: -45, warmth: 8, highlights: 30, whites: -20, vibrance: 25, dehaze: -30, sky: -60, subject: -30, background: -50 },
   night: { ev: -0.2, tone: -20, shadows: -50, blacks: 30, vibrance: -20, wb: -20, detail: 20, sky: -100, subject: -40, background: -80 },
@@ -4082,6 +4111,12 @@ function smartProfile(base, sc) {
   const out = { ...AUTO_DEF, ...base };
   for (const [k, wt] of Object.entries(w)) {
     for (const [pk, d] of Object.entries(SCENE_ADJ[k])) out[pk] = (+out[pk] || 0) + d * wt;
+  }
+  if (base.bokeh) {
+    // the blur only where there is a subject to set free: people, animals, close-ups, food
+    const subj = Math.max(w.portrait || 0, (w.group || 0) * 0.7, w.animal || 0, w.macro || 0, (w.food || 0) * 0.8);
+    const wide = Math.max(w.landscape || 0, w.city || 0, w.night || 0, w.document || 0, w.fog || 0, w.snow || 0, w.beach || 0, w.sunset || 0, w.stage || 0);
+    out.bokeh = base.bokeh * clamp(subj / 0.5, 0, 1) * (subj >= wide ? 1 : 0.5 * (subj >= 0.25));
   }
   for (const d of AUTO_PARAMS) {
     if (out[d.k] === undefined) continue;

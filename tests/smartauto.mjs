@@ -63,6 +63,10 @@ const hist = await page.textContent('#history');
 ok(/KI-Automatik: Landschaft/.test(await page.textContent('#toast')) || /KI: Landschaft/.test(hist), `landscape recognised (${await page.textContent('#toast')})`);
 ok(land.vibrance > std.vibrance, `landscape: more vibrance than Standard (${land.vibrance} > ${std.vibrance})`);
 ok(/Auto \(KI: Landschaft\)/.test(hist), 'history names what was recognised');
+await pick('smart-bokeh');
+await page.evaluate(() => window.__darkroom.autoAiP);
+ok(!(await page.evaluate(() => window.__darkroom.recipe.lensBlur?.amount || 0)), '+ Unschärfe, landscape: nothing blurred');
+
 // 3. the same photo as a sunset: keeps the warm mood (less neutralised than Standard)
 await page.evaluate((id) => fetch(`/api/scene/${id}`), cr2);
 await setScene('sunset');
@@ -131,6 +135,14 @@ await pick('smart');
 const por = await R();
 ok(/Porträt/.test(await page.textContent('#toast')), `portrait from the faces, without the ML service (${await page.textContent('#toast')})`);
 ok(por.vibrance < std3.vibrance && por.temp > std3.temp, `portrait: gentler colours, a little warmer (vibrance ${por.vibrance} < ${std3.vibrance}, temp ${por.temp} > ${std3.temp})`);
+// KI-Automatik + Unschärfe: with a portrait the background goes out of focus
+await pick('smart-bokeh');
+await page.evaluate(() => window.__darkroom.autoAiP);
+await page.waitForTimeout(500);
+const lbP = await page.evaluate(() => window.__darkroom.recipe.lensBlur?.amount || 0);
+ok(lbP > 10, `+ Unschärfe, portrait: background blurred (amount ${lbP})`);
+const por2 = await R();
+ok(por2.vibrance === por.vibrance && por2.temp === por.temp, 'otherwise the same as the KI-Automatik');
 // a photo without faces and without the service: plain Standard
 await fetch(`${mock}/mock/faces/${phone}`, { method: 'PUT', headers: H, body: '[]' });
 await page.reload();

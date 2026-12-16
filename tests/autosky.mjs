@@ -111,7 +111,7 @@ await page.waitForTimeout(500);
 const pm = await page.evaluate(() => window.__darkroom.recipe.masks.filter((m) => m.auto));
 const bg = pm.find((m) => m.auto === 'background'), subj = pm.find((m) => m.auto === 'subject');
 ok(bg && bg.type === 'subject' && bg.invert === true && bg.adj.exposure < -0.3 && bg.name === 'Hintergrund (Auto)', `background mask ${JSON.stringify(bg?.adj)}`);
-ok(subj && !subj.invert && subj.adj.exposure > 0 && subj.adj.texture < 0, `subject mask ${JSON.stringify(subj?.adj)}`);
+ok(subj && !subj.invert && subj.adj.exposure > 0 && subj.adj.texture < 0 && subj.adj.texture >= -20 && subj.adj.clarity > 0 && subj.adj.temp <= 8, `subject mask (plastic, skin not warmed by default) ${JSON.stringify(subj?.adj)}`);
 const pDark = await pixels();
 ok(mean(pDark, SKY) < mean(pStd, SKY) - 10 && mean(pDark, GRASS) < mean(pStd, GRASS) - 5, `background darker (sky ${mean(pStd, SKY).toFixed(0)} -> ${mean(pDark, SKY).toFixed(0)})`);
 ok(await page.evaluate(() => window.__darkroom.history.some((x) => /^Auto: (Himmel, )?Motiv, Hintergrund \(Portrait dunkler Hintergrund\)$/.test(x.label))), 'history step names both masks');
