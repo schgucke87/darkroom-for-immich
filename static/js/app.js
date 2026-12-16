@@ -3418,14 +3418,17 @@ const fx = (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   function frame() {
     raf = 0;
+    // the effects' time runs with the frames actually drawn (at most 50 ms a frame): a busy page
+    // (the first render of a blur, say) must not swallow an effect before it was ever seen
     const now = performance.now();
-    anims = anims.filter((a) => now - a.t0 < a.ms && a.id === S.id && S.view === 'develop');
+    for (const a of anims) { a.el += a.last == null ? 0 : Math.min(50, now - a.last); a.last = now; }
+    anims = anims.filter((a) => a.el < a.ms && a.id === S.id && S.view === 'develop');
     const dpr = window.devicePixelRatio || 1, w = stage.clientWidth, h = stage.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    for (const a of anims) a.draw(g, (now - a.t0) / a.ms);
+    for (const a of anims) a.draw(g, a.el / a.ms);
     if (anims.length) raf = requestAnimationFrame(frame);
     else cv.classList.add('hidden');
   }
@@ -3433,7 +3436,7 @@ const fx = (() => {
     if (reduced.matches || !S.px || S.view !== 'develop') return;
     if (!cv) { cv = h('canvas', { id: 'fx-canvas', class: 'fx-canvas' }); stage.append(cv); }
     cv.classList.remove('hidden');
-    anims.push({ t0: performance.now(), ms, draw, id: S.id });
+    anims.push({ el: 0, last: null, ms, draw, id: S.id });
     if (!raf) raf = requestAnimationFrame(frame);
   }
   const last = {};
@@ -3631,7 +3634,7 @@ function depthScan(frame) {
   el.classList.toggle('hidden', !on);
   S.scanOn = on;
   if (!on) return;
-  const style = settings.aiFx || 'scan';
+  const style = settings.aiFx || 'shimmer';
   if (el.dataset.fx !== style) el.dataset.fx = style;
   const what = [...(scene ? ['Motiv'] : []), ...(depth ? ['Tiefe'] : []), ...ai.map((k) => AI_NAMES[k])];
   const txt = what.length ? `${what.join(' und ')} ${what.length > 1 ? 'werden' : 'wird'} erkannt …` : 'Automatik arbeitet …';
@@ -5067,11 +5070,11 @@ function openSettings() {
   ms.value = settings.mSheet || 'light';
   const afx = h('select', { id: 'set-aifx' },
     h('option', { value: 'scan' }, 'Scan – Lichtkante läuft über das Foto'),
-    h('option', { value: 'shimmer' }, 'Schimmer – weicher Lichtschein, schräg'),
+    h('option', { value: 'shimmer' }, 'Schimmer – weicher Lichtschein, schräg (Standard)'),
     h('option', { value: 'grid' }, 'Raster – feines Gitter, zeilenweise abgetastet'),
     h('option', { value: 'wave' }, 'Welle – Ringe von der Mitte aus'),
     h('option', { value: 'off' }, 'Aus – nur der Hinweis'));
-  afx.value = settings.aiFx || 'scan';
+  afx.value = settings.aiFx || 'shimmer';
   const fxC = h('input', { type: 'checkbox', id: 'set-fx-contour', checked: settings.fxContour !== false });
   const fxP = h('input', { type: 'checkbox', id: 'set-fx-pulse', checked: settings.fxPulse !== false });
   const fxF = h('input', { type: 'checkbox', id: 'set-fx-fade', checked: settings.fxFade !== false });

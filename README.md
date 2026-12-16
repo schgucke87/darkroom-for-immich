@@ -115,9 +115,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   Profil daneben (Klick darauf: Profil wählen). Darunter steht, was die *KI-Automatik* erkannt
   hat („Erkannt: Landschaft · Porträt“) – solange dieses Ergebnis gilt; auf dem Handy als kleiner
   Hinweis oben links auf dem Foto. Solange die Automatik arbeitet (Motiv erkennen, KI-Masken),
-  läuft über dem Foto derselbe Scan-Effekt wie bei der Tiefenerkennung.
-- **Effekte** (⚙ Einstellungen → Effekte): *Während die KI arbeitet* – Scan (Standard), Schimmer
-  (ein heller Glanz zieht über das Foto), Raster (ein Messgitter wird abgetastet), Welle (Ringe von
+  läuft über dem Foto ein Effekt (Standard: Schimmer; siehe Effekte).
+- **Effekte** (⚙ Einstellungen → Effekte): *Während die KI arbeitet* – Schimmer (Standard; ein
+  heller Glanz zieht über das Foto), Scan (eine Lichtkante läuft darüber), Raster (ein Messgitter wird abgetastet), Welle (Ringe von
   der Mitte aus) oder Aus. *Konturen zeigen*: wenn die KI Himmel, Motiv oder Hintergrund gefunden
   hat, läuft kurz ein Leuchtrand um die Fläche. *Fokus-Puls*: bei der Unschärfe pulsiert ein Ring
   dort, wo scharf gestellt wird. *Ergebnis überblenden*: Auto und KI-Masken gleiten in gut einer

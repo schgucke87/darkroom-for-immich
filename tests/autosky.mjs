@@ -127,10 +127,16 @@ const tDark = await tile(await page.evaluate(() => window.__darkroom.recipe));
 ok(mean(tDark, SKY) < mean(t0, SKY) - 10, 'server render with the background mask works');
 
 // ---- bokeh: depth from the AI, focus on the subject, amount 25
+// the pulse starts with the result and lasts 1.6 s: the page itself watches the effect layer
+await page.evaluate(() => { window.__fxMax = 0; const look = () => { const c = document.querySelector('#fx-canvas');
+  if (c && !c.classList.contains('hidden') && c.width) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
+    for (let i = 3; i < d.length; i += 16) if (d[i] > 40) n++; window.__fxMax = Math.max(window.__fxMax, n * 4); }
+  if (!window.__fxStop) setTimeout(look, 60); }; look(); });
 await pick('portrait-dark-bokeh');
 await page.waitForFunction(() => window.__darkroom.recipe.lensBlur.amount > 0, null, { timeout: 120000 });
-await page.waitForTimeout(300);
-const litP = await fxLit();
+await page.waitForFunction(() => window.__darkroom.history.some((x) => /Unschärfe/.test(x.label)), null, { timeout: 120000 });
+await page.waitForTimeout(700);
+const litP = await page.evaluate(() => { window.__fxStop = true; return window.__fxMax; });
 ok(litP > 30, `effect: focus pulse where the blur focuses (${litP} px lit)`);
 const lb = await page.evaluate(() => window.__darkroom.recipe.lensBlur);
 // (in alps.jpg the subject AI finds the strip of village / trees in the middle)

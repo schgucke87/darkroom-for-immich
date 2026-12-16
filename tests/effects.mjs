@@ -23,7 +23,7 @@ const ids = await page.$$eval('#grid .cell', (cs) => cs.map((c) => c.dataset.id)
 await page.click('#btn-settings');
 await page.click('.set-group[data-g=fx] > summary');
 const opts = await page.$$eval('#set-aifx option', (o) => o.map((x) => x.value));
-ok(opts.join() === 'scan,shimmer,grid,wave,off' && await page.inputValue('#set-aifx') === 'scan', `overlay styles offered, scan preselected (${opts})`);
+ok(opts.join() === 'scan,shimmer,grid,wave,off' && await page.inputValue('#set-aifx') === 'shimmer', `overlay styles offered, shimmer preselected (${opts})`);
 ok(await page.isChecked('#set-fx-contour') && await page.isChecked('#set-fx-pulse') && await page.isChecked('#set-fx-fade'), 'outline, focus pulse, fading: on by default');
 await page.screenshot({ path: `${out}/fx-settings.png` });
 await page.click('.modal .actions button');
