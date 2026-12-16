@@ -66,7 +66,9 @@
     </div>
   </div>
   <button id="btn-install" class="small hidden" title="Darkroom als App installieren">App installieren</button>
-  <div id="jobs" class="jobs hidden"></div>
+  <div id="jobs" class="jobs hidden" role="button" tabindex="0"></div>
+  <div id="jobs-pop" class="jobs-pop hidden" role="dialog" aria-label="Warteschlange"></div>
+  <div id="bauto" class="bauto hidden" role="status"><span class="spinner"></span><span id="bauto-text"></span><button id="bauto-stop" class="small">Abbrechen</button></div>
   <div id="srvload" class="srvload hidden" role="status" aria-label="Server-Auslastung">
     <span class="sl-item"><span class="sl-lbl">CPU</span><span class="sl-bar"><i id="sl-cpu-bar"></i></span><span id="sl-cpu" class="sl-val"></span></span>
     <span class="sl-item"><span class="sl-lbl">RAM</span><span class="sl-bar"><i id="sl-ram-bar"></i></span><span id="sl-ram" class="sl-val"></span></span>
@@ -118,6 +120,7 @@
         <button id="sel-denoise" class="small" title="KI-Rauschentfernung – neues DNG je Foto">Entrauschen…</button>
         <button id="sel-export" class="small" title="Als Dateien herunterladen (JPEG/TIFF, Größe, Wasserzeichen)">Exportieren…</button>
         <button id="sel-delorig" class="small warn-btn" title="Originale in den Immich-Papierkorb – nur wenn eine gespeicherte Version existiert">Originale löschen…</button>
+        <button id="sel-auto" class="small" title="Automatik mit einem Auto-Profil auf jedes ausgewählte Foto anwenden">Auto verbessern…</button>
         <button id="sel-sync" class="small" title="Einstellungen auf die ausgewählten Fotos übertragen (Synchronisieren)">Übertragen…</button>
         <button id="sel-save" class="small primary">Speichern</button>
         <button id="sel-cancel" class="small">Abbrechen</button>

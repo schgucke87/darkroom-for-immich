@@ -993,6 +993,7 @@ function updateSelBar() {
   $('#sel-save').textContent = drafts ? `${drafts} speichern` : 'Speichern';
   $('#sel-save').title = drafts ? 'Ungespeicherte Änderungen der ausgewählten Fotos in Immich speichern' : 'Keines der ausgewählten Fotos hat ungespeicherte Änderungen';
   $('#sel-sync').disabled = !n;
+  $('#sel-auto').disabled = !n || !!S.batchAuto;
   $('#sel-kw').disabled = !n;
   $('#sel-export').disabled = !n;
   $('#sel-merge').disabled = n < 2;
@@ -1035,6 +1036,7 @@ $('#btn-drafts-save').addEventListener('click', () => {
   if (n > 1 && !confirm(`${n} Fotos mit ungespeicherten Änderungen jetzt in Immich speichern?`)) return;
   jobs.add('all');
 });
+$('#sel-auto').addEventListener('click', () => { const ids = photoIds(S.lib.items.filter((a) => S.sel.has(a.id)).map((a) => a.id), 'Auto verbessern'); if (ids.length) batchAutoDialog(ids); });
 $('#sel-sync').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Übertragen'); if (ids.length) openSync(ids); });
 $('#sel-compare').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Vergleichen'); if (ids.length >= 2) compareView(ids); });
 $('#sel-kw').addEventListener('click', () => { if (S.sel.size) keywordsDialog([...S.sel]); });
@@ -1166,6 +1168,76 @@ async function openSync(ids) {
   ]);
 }
 
+// ---------------------------------------------------------------- auto for many photos
+/** Runs the automatic (with an auto profile, AI masks included) on each photo in
+ *  turn: the photo is opened in the editor, measured like with the Auto button,
+ *  then kept as a draft or handed to the background save queue (one at a time). */
+function batchAutoDialog(ids) {
+  const profs = allAutoProfiles();
+  const sel = h('select', { id: 'bauto-profile' }, ...profs.map((p) => h('option', { value: p.id }, p.name || 'Standard')));
+  sel.value = activeAutoProfile().id;
+  const save = h('input', { type: 'radio', name: 'bauto-out', id: 'bauto-save', checked: !!settings.autosave });
+  const draft = h('input', { type: 'radio', name: 'bauto-out', id: 'bauto-draft', checked: !settings.autosave });
+  const go = h('button', { class: 'primary', id: 'bauto-go', onclick: () => {
+    modal(null);
+    setSelecting(false);
+    runBatchAuto(ids, profs.find((p) => p.id === sel.value) || activeAutoProfile(), save.checked);
+  } }, 'Starten');
+  modal([
+    h('h3', {}, `Auto verbessern (${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'})`),
+    h('div', { class: 'settings' },
+      h('div', { class: 'field' }, h('span', {}, 'Auto-Profil'), sel),
+      h('div', { class: 'save-mode' },
+        h('label', { class: 'check' }, save, h('span', {}, h('b', {}, 'Gleich in Immich speichern'), h('br'), h('span', { class: 'muted' }, 'Im Hintergrund, ein Foto nach dem anderen.'))),
+        h('label', { class: 'check' }, draft, h('span', {}, h('b', {}, 'Als Entwurf'), h('br'), h('span', { class: 'muted' }, 'Erst ansehen, dann gesammelt speichern („Entwürfe“).')))),
+      h('div', { class: 'hint' }, 'Die Fotos werden nacheinander im Editor geöffnet und wie mit dem Auto-Knopf eingestellt – samt KI-Masken des Profils. Du kannst zusehen und jederzeit abbrechen; bisherige Einstellungen eines Fotos werden dabei überschrieben (Zuschnitt, Masken von Hand und Reparaturen bleiben).')),
+    h('div', { class: 'actions' }, h('button', { onclick: () => modal(null) }, 'Abbrechen'), go),
+  ]);
+}
+$('#bauto-stop').addEventListener('click', () => { if (S.batchAuto) { S.batchAuto.stop = true; $('#bauto-text').textContent = 'Wird nach diesem Foto beendet …'; } });
+const until = async (fn, ms) => {
+  const t = Date.now();
+  while (!fn()) {
+    if (Date.now() - t > ms) return false;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return true;
+};
+async function runBatchAuto(ids, prof, save) {
+  const b = (S.batchAuto = { stop: false });
+  const box = $('#bauto');
+  box.classList.remove('hidden');
+  let done = 0;
+  const failed = [];
+  try {
+    for (let i = 0; i < ids.length && !b.stop; i++) {
+      const id = ids[i];
+      const name = S.lib.items.find((a) => a.id === id)?.name || '';
+      $('#bauto-text').textContent = `Auto verbessern ${i + 1}/${ids.length}${name ? ` · ${name}` : ''}`;
+      S.navDir = 1; S.openedVia = null;
+      location.hash = `#/edit/${id}`;
+      // RAW: the real development, not the camera JPEG shown first (other photos: the preview is what Auto measures)
+      const ok = await until(() => S.id === id && S.px && (!S.px.quick || S.px.mode !== 'raw') && S.recipe && S.info, 180000);
+      if (!ok) { failed.push(name || id); continue; } // (a stop finishes the photo being opened)
+      if (autoTone(prof, { force: true }) !== 'applied') { failed.push(name || id); continue; }
+      if (S.autoAiP) await Promise.race([S.autoAiP, new Promise((r) => setTimeout(r, 180000))]);
+      if (S.id !== id) { failed.push(name || id); continue; }
+      await saveDraftNow();
+      if (save) { S.reload = id; await jobs.add([id]); }
+      done++;
+    }
+  } finally {
+    box.classList.add('hidden');
+    location.hash = '#/';
+    await until(() => S.view !== 'develop', 5000); // (leaving the last photo must not save it again)
+    S.batchAuto = null;
+    toast(`Auto verbessern: ${done} ${done === 1 ? 'Foto' : 'Fotos'} ${save ? 'werden gespeichert' : 'als Entwurf'}`
+      + (failed.length ? ` · ${failed.length} nicht möglich (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' …' : ''})` : '')
+      + (b.stop ? ' · abgebrochen' : ''), { ms: 7000, error: !!failed.length && !done });
+    refreshDraftCount();
+  }
+}
+
 // ---------------------------------------------------------------- background saves
 const jobs = {
   state: null, timer: null, seq: -1, announced: 0,
@@ -1204,7 +1276,8 @@ const jobs = {
     const total = st.pending + st.done + st.failed.length;
     el.classList.toggle('hidden', !st.pending);
     el.innerHTML = `<span class="spinner"></span>${S.mobile ? '' : 'Speichert '}${st.done + st.failed.length + 1}/${total}`;
-    el.title = `${st.pending} Foto(s) werden im Hintergrund in Immich gespeichert`;
+    el.title = `${st.pending} Foto(s) werden im Hintergrund in Immich gespeichert – antippen für die Warteschlange`;
+    if (this.popOpen) this.renderPop();
     if (st.seq !== this.seq) {
       this.seq = st.seq;
       markDrafts(st.saved, false);
@@ -1220,6 +1293,50 @@ const jobs = {
     }
   },
 };
+/** small window under the queue indicator: what is being saved, what waits, what is done */
+Object.assign(jobs, {
+  popOpen: false,
+  togglePop(on = !this.popOpen) {
+    this.popOpen = on;
+    $('#jobs-pop').classList.toggle('hidden', !on);
+    if (on) {
+      this.renderPop();
+      const r = $('#jobs').getBoundingClientRect(), pop = $('#jobs-pop');
+      pop.style.top = `${r.bottom + 6}px`;
+      if (!S.mobile) pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right - pop.offsetWidth))}px`;
+    }
+  },
+  renderPop() {
+    const st = this.state, pop = $('#jobs-pop');
+    if (!st) return;
+    const nm = (id) => st.names?.[id] || S.lib.items.find((a) => a.id === id)?.name || 'Foto';
+    const row = (id, cls, status, extra) => h('div', { class: `jp-row ${cls}`, 'data-id': id },
+      h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy' }),
+      h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, nm(id)), h('span', { class: 'jp-st' }, status)), extra || null);
+    const rows = [];
+    if (st.running) rows.push(row(st.running, 'run', 'Wird gespeichert …', h('span', { class: 'spinner' })));
+    st.queue.forEach((id, i) => rows.push(row(id, 'wait', `Wartet (${i + 1}.)`,
+      h('button', { class: 'icon-btn jp-x', title: 'Aus der Warteschlange nehmen (bleibt als Entwurf)', 'aria-label': 'Aus der Warteschlange nehmen', onclick: async (e) => {
+        e.stopPropagation();
+        try { this.state = await api(`/api/batch/${id}`, { method: 'DELETE' }); markDrafts([id], true); this.render(); } catch (err) { toast(err.message, { error: true }); }
+      } }, '✕'))));
+    st.failed.slice().reverse().forEach((f) => rows.push(row(f.id, 'fail', `Fehlgeschlagen: ${f.error}`)));
+    st.saved.slice(-8).reverse().forEach((id) => rows.push(row(id, 'ok', 'Gespeichert ✓')));
+    pop.innerHTML = '';
+    pop.append(h('div', { class: 'jp-head' }, st.pending ? `Speichern: ${st.done + st.failed.length} von ${st.pending + st.done + st.failed.length} fertig` : 'Warteschlange leer',
+      h('button', { class: 'icon-btn jp-close', 'aria-label': 'Schließen', onclick: () => this.togglePop(false) }, '✕')),
+      rows.length ? h('div', { class: 'jp-list' }, ...rows) : h('div', { class: 'hint' }, 'Nichts zu speichern.'));
+  },
+});
+window.__darkroomJobs = jobs; // (tests)
+$('#jobs').addEventListener('click', (e) => { e.stopPropagation(); jobs.togglePop(); });
+$('#jobs-pop').addEventListener('click', (e) => {
+  const r = e.target.closest('.jp-row');
+  if (!r || e.target.closest('button')) return;
+  jobs.togglePop(false);
+  S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${r.dataset.id}`;
+});
+document.addEventListener('pointerdown', (e) => { if (jobs.popOpen && !e.target.closest('#jobs-pop, #jobs')) jobs.togglePop(false); });
 api('/api/batch').then((st) => { jobs.state = st; jobs.seq = st.seq; jobs.announced = st.seq; jobs.render(); if (st.pending) jobs.poll(); }).catch(() => {});
 
 new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) loadGrid(false); }, { root: $('#grid-wrap'), rootMargin: '600px' })
@@ -2595,7 +2712,7 @@ function leaveAsset() {
   const id = S.id;
   const dirty = !isUnchanged();
   const done = saveDraftNow();
-  if (dirty && settings.autosave) {
+  if (dirty && settings.autosave && !S.batchAuto) { // (auto for many photos saves itself)
     S.reload = id; // reopen fresh after the background save
     jobs.hold([id]);
     done.then(() => jobs.add([id], true));
@@ -3592,7 +3709,8 @@ function autoTone(p = activeAutoProfile(), opts = {}) {
   S.autoMs = Math.round(performance.now() - t0);
   S.autoUndo = { id: S.id, target: S.target, before, after: autoSnap(S.recipe) };
   updateAutoButtons();
-  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject')) || (p.bokeh && aiAvailable('depth'))) autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
+  if ((p.sky && aiAvailable('sky')) || ((p.subject || p.background) && aiAvailable('subject')) || (p.bokeh && aiAvailable('depth'))) S.autoAiP = autoAi(p, run, opts).catch((e) => console.warn('auto AI', e));
+  else S.autoAiP = null;
   return 'applied';
 }
 const aiAvailable = (k) => S.aiInfo?.[k]?.available !== false && !!S.aiInfo;

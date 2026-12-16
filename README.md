@@ -408,13 +408,28 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   bleibt. Zurück landet man beim Original bzw. in der Übersicht, die nur noch das Original zeigt
   (`DELETE /api/versions/{id}`).
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
-  Fotos. Danach: **Speichern** (nur die mit Entwurf) oder **Einstellungen übertragen…**
+  Fotos. Danach: **Speichern** (nur die mit Entwurf), **Auto verbessern…** oder **Einstellungen übertragen…**
+- **Auto verbessern** (Auswahl): wendet ein Auto-Profil auf jedes ausgewählte Foto an – genau wie der
+  Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund). Die Fotos werden dazu
+  nacheinander im Editor geöffnet (bei RAW wird die echte Entwicklung abgewartet); oben läuft eine
+  Leiste mit Fortschritt und *Abbrechen* (das aktuelle Foto wird noch fertig). Ergebnis wahlweise
+  als Entwurf oder gleich im Hintergrund in Immich gespeichert; Zuschnitt, eigene Masken und
+  Reparaturen bleiben.
 - **Einstellungen übertragen**: Vorlage ist das erste ausgewählte Foto,
   die kopierten Einstellungen oder das zuletzt bearbeitete Foto. Du wählst, was übertragen wird
   (Weißabgleich, Tonwert, Präsenz, Kurve, HSL, Color Grading, Details, Effekte). Zuschnitt und
   Drehung jedes Fotos bleiben erhalten. Die Fotos bekommen die Einstellungen als Entwurf.
 
-API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch`.
+**Speichern im Hintergrund** läuft als Warteschlange: ein Foto nach dem anderen. Auf dem Server
+entwickelt außerdem immer nur ein Speichern, Export oder „Original ersetzen“ gleichzeitig in voller
+Größe – jede Entwicklung nutzt ohnehin alle Kerne, und so bleibt die Speicherspitze die eines Fotos.
+Wer im Editor auf *Speichern* drückt, während die Warteschlange läuft, ist als Nächstes dran (nicht
+erst nach der ganzen Schlange); das Hochladen zu Immich läuft dabei schon neben der nächsten
+Entwicklung. Ein Tipp auf die Anzeige „Speichert 2/5“ oben öffnet ein kleines Fenster mit
+Vorschaubildern: was gerade gespeichert wird, was wartet (✕ nimmt ein Foto aus der Schlange, sein
+Entwurf bleibt), was fertig oder fehlgeschlagen ist; ein Tipp auf ein Foto öffnet es im Editor.
+
+API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch` / `DELETE /api/batch/{id}`.
 
 ## Einstellungen
 
@@ -868,7 +883,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl, das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und

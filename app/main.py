@@ -5,6 +5,7 @@ General Public License v3.0 (see LICENSE); not affiliated with Immich or FUTO.""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import hashlib
 import json
@@ -445,6 +446,27 @@ def _write_proxy(path: Path, data: bytes):
 
 
 _mem: "OrderedDict[str, Loaded]" = OrderedDict()
+# full-size developments (saving, exporting, replacing the original) run one at a
+# time: each one uses all cores anyway, and two at once would double the memory peak.
+# Waiting is first come, first served: a save from the editor is next after the
+# one running, not after the whole background queue.
+_heavy = asyncio.Semaphore(1)
+_dev = {"now": 0, "max": 0}  # full-size developments running (and the most at once, for the tests)
+
+
+def _dev_in():
+    _dev["now"] += 1
+    _dev["max"] = max(_dev["max"], _dev["now"])
+
+
+@contextlib.asynccontextmanager
+async def heavy():
+    async with _heavy:
+        _dev_in()
+        try:
+            yield
+        finally:
+            _dev["now"] -= 1
 _loading: dict[str, asyncio.Lock] = {}
 
 
@@ -1446,7 +1468,7 @@ async def replace_original(asset_id: str, body: dict = Body(...)):
             out = _exiftool_copy(src_path.read_bytes(), name, out, ext, w, h, uid)
             return out, (name if ext == ext0 else f"{stem}.{ext}"), mime
 
-        async with ld.lock:
+        async with heavy(), ld.lock:
             out, filename, mime = await run_in_threadpool(work)
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         up = await immich.upload(out, filename, mime, file_created_at=a.get("fileCreatedAt") or now,
@@ -1790,7 +1812,8 @@ def server_load(prev: dict, cur: dict) -> dict:
     return {"cpu": round(cpu, 1), "cores": round(cores, 1), "hostCpu": None if host is None else round(host, 1),
             "rssMb": _rss_mb(), "memTotalMb": total,
             "hostMemUsedMb": (mi["MemTotal"] - mi["MemAvailable"]) if "MemAvailable" in mi else None,
-            "hostMemTotalMb": mi.get("MemTotal"), "gpu": _gpu_load()}
+            "hostMemTotalMb": mi.get("MemTotal"), "gpu": _gpu_load(),
+            "developing": _dev["now"], "maxDeveloping": _dev["max"], "saveQueue": len(batch.queue)}
 
 
 def _gpu_load() -> dict | None:
@@ -2073,6 +2096,16 @@ class Batch:
         self.saved: list[str] = []
         self.task: asyncio.Task | None = None
         self.seq = 0  # changes whenever something finished
+        self.names: dict[str, str] = {}  # file names for the queue window
+
+    async def _name(self, i: str):
+        if i in self.names:
+            return
+        self.names[i] = ""
+        try:
+            self.names[i] = (await immich.asset(i)).get("originalFileName") or ""
+        except Exception:
+            pass
 
     def state(self) -> dict:
         return {
@@ -2083,7 +2116,18 @@ class Batch:
             "saved": self.saved[-200:],
             "pending": len(self.queue) + (1 if self.running else 0),
             "seq": self.seq,
+            "names": {i: self.names.get(i, "") for i in [j["id"] for j in self.queue] + self.saved[-12:]
+                      + ([self.running["id"]] if self.running else [])},
         }
+
+    def remove(self, i: str) -> bool:
+        """take a waiting photo out of the queue (its draft stays)"""
+        n = len(self.queue)
+        self.queue = [j for j in self.queue if j["id"] != i]
+        if len(self.queue) != n:
+            self.seq += 1
+            return True
+        return False
 
     def add(self, ids: list[str], opts: dict):
         known = {j["id"] for j in self.queue} | ({self.running["id"]} if self.running else set())
@@ -2093,6 +2137,7 @@ class Batch:
             if i not in known:
                 self.queue.append({"id": i, **opts})
                 known.add(i)
+                asyncio.create_task(self._name(i))
         if not self.task or self.task.done():
             self.task = asyncio.create_task(self.run())
 
@@ -2168,6 +2213,14 @@ async def batch_state():
     return batch.state()
 
 
+@app.delete("/api/batch/{asset_id}")
+async def batch_remove(asset_id: str):
+    """take a photo out of the save queue (only while it waits; the draft stays)"""
+    if not batch.remove(asset_id):
+        raise HTTPException(409, "Wird schon gespeichert oder ist nicht in der Warteschlange")
+    return batch.state()
+
+
 # ------------------------------------------------------------------ export
 def _exiftool_copy(src: bytes, src_name: str, dst: bytes, dst_ext: str, w: int, h: int, uid: str,
                    extra: list[str] | None = None) -> bytes:
@@ -2211,33 +2264,40 @@ async def _export(asset_id: str, body: dict, cache: bool = True, draft: dict | N
     """Render at full size, upload, stack and record the version.
     draft: the draft this export was made from (background save) - it is only
     removed if it has not been changed in the meantime."""
-    ld = await load(asset_id, cache=cache)
-    a = ld.asset
-    recipe = E.merge_recipe(body.get("recipe"), ld.mode)
-    fmt = body.get("format", "jpeg")
-    quality = int(body.get("quality", 95))
-    t0 = time.time()
+    await _heavy.acquire()
+    _dev_in()
+    try:
+        ld = await load(asset_id, cache=cache)
+        a = ld.asset
+        recipe = E.merge_recipe(body.get("recipe"), ld.mode)
+        fmt = body.get("format", "jpeg")
+        quality = int(body.get("quality", 95))
+        t0 = time.time()
 
-    # unique per export: Immich de-duplicates by checksum, and an identical
-    # re-export could otherwise resolve to an earlier (trashed) edit
-    uid = uuid.uuid4().hex
+        # unique per export: Immich de-duplicates by checksum, and an identical
+        # re-export could otherwise resolve to an earlier (trashed) edit
+        uid = uuid.uuid4().hex
 
-    def work():
-        y = E.render_parallel(**ld.develop(recipe), scale=1.0)
-        h, w = y.shape[:2]
-        if fmt == "tiff":
-            out, ext, mime = E.to_tiff16(y), "tif", "image/tiff"
-        else:
-            out, ext, mime = E.to_jpeg(y, quality, comment=f"darkroom:{uid}"), "jpg", "image/jpeg"
-        src = _orig_path(a).read_bytes() if _orig_path(a).exists() else None
-        if src:
-            out = _exiftool_copy(src, a.get("originalFileName", "x.jpg"), out, ext, w, h, uid)
-        return out, ext, mime, w, h
+        def work():
+            y = E.render_parallel(**ld.develop(recipe), scale=1.0)
+            h, w = y.shape[:2]
+            if fmt == "tiff":
+                out, ext, mime = E.to_tiff16(y), "tif", "image/tiff"
+            else:
+                out, ext, mime = E.to_jpeg(y, quality, comment=f"darkroom:{uid}"), "jpg", "image/jpeg"
+            src = _orig_path(a).read_bytes() if _orig_path(a).exists() else None
+            if src:
+                out = _exiftool_copy(src, a.get("originalFileName", "x.jpg"), out, ext, w, h, uid)
+            return out, ext, mime, w, h
 
-    async with ld.lock:
-        if not _orig_path(a).exists():
-            await original_bytes(a)
-        out, ext, mime, w, h = await run_in_threadpool(work)
+        async with ld.lock:
+            if not _orig_path(a).exists():
+                await original_bytes(a)
+            out, ext, mime, w, h = await run_in_threadpool(work)
+    finally:
+        _dev["now"] -= 1
+        _heavy.release()  # the upload to Immich can run next to the next development
+    ld = None  # (a background save's photo is not kept in memory during the upload)
     log.info("rendered %s %dx%d in %.1fs", asset_id, w, h, time.time() - t0)
     res = await _save_version(asset_id, a, out, ext, mime, recipe, body)
     if draft is None or read_draft(asset_id) == draft:
@@ -2434,7 +2494,7 @@ class Downloads:
 
         if not _orig_path(a).exists():
             await original_bytes(a)
-        async with ld.lock:
+        async with heavy(), ld.lock:
             out, ext = await run_in_threadpool(work)
         stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
         return f"{stem}{opts['suffix']}.{ext}", out
