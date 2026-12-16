@@ -239,11 +239,19 @@ const srvLoad = {
       this.bar($('#sl-cpu-bar'), l.cpu);
       $('#sl-ram').textContent = l.rssMb != null ? this.fmtGb(l.rssMb) : '–';
       this.bar($('#sl-ram-bar'), l.rssMb && l.memTotalMb ? l.rssMb / l.memTotalMb * 100 : 0);
+      const g = l.gpu;
+      $('#sl-gpu-item').classList.toggle('hidden', !g);
+      if (g) {
+        $('#sl-gpu').textContent = this.fmtGb(g.memUsedMb);
+        this.bar($('#sl-gpu-bar'), g.memTotalMb ? g.memUsedMb / g.memTotalMb * 100 : 0);
+      }
       box.title = [
         `Darkroom: CPU ${pc(l.cpu)} von ${String(l.cores).replace('.', ',')} Kernen, Arbeitsspeicher ${l.rssMb != null ? this.fmtGb(l.rssMb) : '–'}${l.memTotalMb ? ` von ${this.fmtGb(l.memTotalMb)}` : ''}`,
         l.hostCpu != null || l.hostMemUsedMb != null
           ? `Server gesamt: CPU ${l.hostCpu != null ? pc(l.hostCpu) : '–'}, Arbeitsspeicher ${l.hostMemUsedMb != null ? `${this.fmtGb(l.hostMemUsedMb)} von ${this.fmtGb(l.hostMemTotalMb)} belegt` : '–'}`
           : '',
+        g ? `Grafikkarte${g.name ? ` (${g.name})` : ''}: ${g.util != null ? `${g.util} % ausgelastet, ` : ''}Grafikspeicher ${this.fmtGb(g.memUsedMb)} von ${this.fmtGb(g.memTotalMb)} belegt (alle Programme, auch Immich)` : '',
+        g ? `Darkroom-Modelle im Grafikspeicher: ${g.models.length ? g.models.join(', ') : 'keine'}` : '',
         'Ausblenden: Einstellungen → Bibliothek',
       ].filter(Boolean).join('\n');
       box.classList.remove('hidden');
@@ -258,7 +266,7 @@ const srvLoad = {
   },
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') srvLoad.tick(); });
-$('#srvload').addEventListener('click', () => { const t = $('#srvload').title; if (t) toast(t.split('\n').slice(0, 2).join(' · '), { ms: 5000 }); });
+$('#srvload').addEventListener('click', () => { const t = $('#srvload').title; if (t) toast(t.split('\n').slice(0, -1).join(' · '), { ms: 6000 }); });
 
 async function checkStatus() {
   const c = $('#conn');
@@ -4575,6 +4583,32 @@ function aiSettingsBox() {
     box.append(h('div', { class: 'hint' }, a.gpu
       ? 'Grafikkarte (NVIDIA, CUDA) gefunden. Pro Aufgabe wählbar, wo gerechnet wird.'
       : 'Keine Grafikkarte nutzbar – gerechnet wird auf dem Prozessor. Für eine NVIDIA-Karte das Image :latest-cuda verwenden (siehe Anleitung).'));
+    if (a.gpu) {
+      const kname = (k) => (k === 0 ? 'Bis zum Neustart behalten' : k < 60 ? `Gleich nach der Berechnung (${k} s)` : `Nach ${k / 60} ${k === 60 ? 'Minute' : 'Minuten'} ohne Nutzung`);
+      const keepSel = h('select', { id: 'set-gpu-keep' }, ...a.gpuKeepChoices.map((k) => h('option', { value: String(k) }, kname(k) + (k === 60 ? ' (Standard)' : ''))));
+      keepSel.value = String(a.gpuKeep);
+      const onGpu = h('span', { class: 'muted', id: 'gpu-models' });
+      const showOn = (r) => { onGpu.textContent = `Gerade im Grafikspeicher: ${r.onGpu.length ? r.onGpu.join(', ') : 'nichts'}`; };
+      showOn(a);
+      keepSel.addEventListener('change', async () => {
+        try {
+          const r = await api('/api/ai/settings', { method: 'PUT', json: { gpuKeep: +keepSel.value } });
+          S.aiAccel = r; showOn(r);
+          toast(`Grafikspeicher freigeben: ${kname(r.gpuKeep)}`, { ms: 2000 });
+        } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); }
+      });
+      const rel = h('button', { class: 'small', id: 'gpu-release', onclick: async () => {
+        try {
+          const r = await api('/api/ai/release', { method: 'POST' });
+          showOn(r);
+          toast(r.released ? `${r.released} ${r.released === 1 ? 'Modell' : 'Modelle'} aus dem Grafikspeicher entfernt` : 'Nichts freizugeben', { ms: 2500 });
+          srvLoad.tick();
+        } catch (e) { toast('Freigeben fehlgeschlagen: ' + e.message, { error: true }); }
+      } }, 'Jetzt freigeben');
+      box.append(h('div', { class: 'field' }, h('span', {}, 'Grafikspeicher freigeben'), keepSel),
+        h('div', { class: 'hint' }, 'Die KI-Modelle bleiben nach einer Berechnung im Grafikspeicher, damit die nächste sofort startet. Nach dieser Zeit ohne Nutzung gibt Darkroom den Speicher wieder frei – wichtig bei kleinen Karten und wenn Immich die Karte mitbenutzt. Den Arbeitsspeicher einer Berechnung gibt Darkroom immer gleich danach zurück; passt ein Modell nicht mehr hinein, werden erst die gerade unbenutzten entfernt.'),
+        h('div', { class: 'gpu-now' }, onGpu, rel));
+    }
     for (const t of a.tasks) {
       const dev = h('select', { 'data-task': t.id },
         h('option', { value: 'auto' }, 'Automatisch (Grafikkarte, wenn vorhanden)'),

@@ -31,15 +31,14 @@ rng = np.random.default_rng(1)
 x = rng.random((600, 700, 3), dtype=np.float32)
 cpu = DN.session()
 ref = DN.run_tiles(x, cpu, batch=1)
-DN._sess = None
 fake = FakeGpu(cpu, fail_at=3)
-DN._sess = fake
+DN._model._s = fake
 out = DN.run_tiles(x, fake)
 d = float(np.abs(out - ref).max())
 print("max diff", d)
 ok &= d < 1e-5
 ok &= DN.info()["device"] == "cpu" and DN.info().get("fellBack") is True
-ok &= DN._sess is not fake and "CUDAExecutionProvider" not in DN._sess.get_providers()
+ok &= DN._model._s is not fake and "CUDAExecutionProvider" not in DN._model._s.get_providers()
 print("device", DN.info()["device"], "gpuError", DN.info().get("gpuError"))
 # a CPU session that fails is a real error
 class Bad(FakeGpu):

@@ -27,15 +27,15 @@ TILE = 256
 PAD = 32  # overlap on each side
 KNEE = 0.8
 
-_sess = None
 _info: dict | None = None
+_model = AC.Model("denoise", lambda: MODEL, mem_env="DENOISE_GPU_MB", mem_default=1500)
 
 
 @AC.on_change
 def _reset(task):
-    global _sess, _info
+    global _info
     if task == "denoise":
-        _sess, _info = None, None
+        _info = None
 
 
 def _ort():
@@ -51,85 +51,35 @@ def _ort():
 def info() -> dict:
     """What the UI shows: available?, CPU/GPU, why not."""
     global _info
-    if _info is not None:
+    if _info is None:
+        ort = _ort()
+        if ort is None:
+            _info = {"available": False, "reason": "onnxruntime ist nicht installiert."}
+        elif not MODEL.exists():
+            _info = {"available": False, "reason": f"Modell fehlt ({MODEL.name}). Es wird beim Bauen des Docker-Images erzeugt."}
+        else:
+            _info = {"available": True, "model": "SCUNet (real noise)", "providers": ort.get_available_providers()}
+    if not _info["available"]:
         return _info
-    ort = _ort()
-    if ort is None:
-        _info = {"available": False, "reason": "onnxruntime ist nicht installiert."}
-    elif not MODEL.exists():
-        _info = {"available": False, "reason": f"Modell fehlt ({MODEL.name}). Es wird beim Bauen des Docker-Images erzeugt."}
-    else:
-        provs = ort.get_available_providers()
-        gpu = AC.want_gpu("denoise")
-        _info = {"available": True, "device": "gpu" if gpu else "cpu", "model": "SCUNet (real noise)", "providers": provs}
-    return _info
+    st = AC.status()["denoise"]
+    out = {**_info, "device": st.get("device") or ("gpu" if AC.want_gpu("denoise") else "cpu")}
+    if st.get("error"):
+        out["gpuError"] = st["error"]
+    if st.get("fellBack"):
+        out["fellBack"] = True
+    return out
 
 
 def session():
     """onnxruntime session, CUDA first (with a memory cap for small GPUs)."""
-    global _sess
-    if _sess is not None:
-        return _sess
-    ort = _ort()
     inf = info()
     if not inf["available"]:
         raise RuntimeError(inf["reason"])
-    if hasattr(ort, "preload_dlls"):
-        try:
-            ort.preload_dlls()  # CUDA/cuDNN from the nvidia-* wheels
-        except Exception as e:
-            log.info("preload_dlls: %s", e)
-    so = ort.SessionOptions()
-    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    so.intra_op_num_threads = int(os.environ.get("DENOISE_THREADS") or os.cpu_count() or 4)
-    providers = ["CPUExecutionProvider"]
-    if inf["device"] == "gpu":
-        mem = int(float(os.environ.get("DENOISE_GPU_MB", "1500")) * 1024 * 1024)
-        providers = [("CUDAExecutionProvider", {"gpu_mem_limit": mem, "arena_extend_strategy": "kSameAsRequested",
-                                                "cudnn_conv_algo_search": "HEURISTIC"}), "CPUExecutionProvider"]
-    try:
-        _sess = ort.InferenceSession(str(MODEL), sess_options=so, providers=providers)
-    except Exception as e:
-        if inf["device"] != "gpu":
-            raise
-        if not AC.fallback("denoise"):
-            raise RuntimeError(f"Grafikkarte: {e}") from e
-        log.warning("CUDA session failed (%s) - using the CPU", e)
-        inf["device"] = "cpu"
-        inf["gpuError"] = str(e)[:300]
-        _sess = ort.InferenceSession(str(MODEL), sess_options=so, providers=["CPUExecutionProvider"])
-    used = _sess.get_providers()
-    inf["device"] = "gpu" if "CUDAExecutionProvider" in used else "cpu"
-    AC.report("denoise", inf["device"], inf.get("gpuError"), fell_back=bool(inf.get("gpuError")))
-    log.info("denoise session: %s", used)
-    return _sess
+    return _model.session()
 
 
 def _on_gpu(sess) -> bool:
-    try:
-        return "CUDAExecutionProvider" in sess.get_providers()
-    except Exception:
-        return False
-
-
-def cpu_fallback(err: Exception):
-    """The GPU failed while running (out of memory, driver error): drop the
-    CUDA session, keep going on the CPU for this and all later photos."""
-    global _sess
-    if not AC.fallback("denoise"):
-        raise RuntimeError(f"Grafikkarte: {err}") from err
-    ort = _ort()
-    inf = info()
-    AC.report("denoise", "cpu", str(err), True)
-    log.warning("GPU failed during denoise (%s) - continuing on the CPU", err)
-    inf["device"] = "cpu"
-    inf["gpuError"] = str(err)[:300]
-    inf["fellBack"] = True
-    so = ort.SessionOptions()
-    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    so.intra_op_num_threads = int(os.environ.get("DENOISE_THREADS") or os.cpu_count() or 4)
-    _sess = ort.InferenceSession(str(MODEL), sess_options=so, providers=["CPUExecutionProvider"])
-    return _sess
+    return AC.on_gpu(sess)
 
 
 # ---------------------------------------------------------------- tone mapping in/out of the network range
@@ -198,14 +148,9 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     for b0 in range(0, len(coords), batch):
         cs = coords[b0:b0 + batch]
         inp = np.stack([src[y:y + TILE, x0:x0 + TILE].transpose(2, 0, 1) for y, x0 in cs]).astype(np.float32)
-        try:
-            res = sess.run(None, {name_in: inp})[0]
-        except Exception as e:
-            if not _on_gpu(sess):
-                raise
-            sess = cpu_fallback(e)
-            name_in = sess.get_inputs()[0].name
-            res = sess.run(None, {name_in: inp})[0]
+        # working memory is given back after the last tile only (not per tile)
+        r, sess = _model.run_on(sess, None, {name_in: inp}, shrink=b0 + batch >= len(coords))
+        res = r[0]
         for (y, x0), r in zip(cs, res):
             out[y:y + TILE, x0:x0 + TILE] += r.transpose(1, 2, 0) * win[..., None]
             wsum[y:y + TILE, x0:x0 + TILE] += win

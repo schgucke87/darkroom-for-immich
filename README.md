@@ -266,11 +266,19 @@ und **Retusche** (Entfernen und Motivmaske) – *Automatisch* (Grafikkarte, wenn
 rechnet bei einem Fehler der Grafikkarte (Speicher voll, Treiber) ohne Abbruch auf dem Prozessor
 weiter, aus zeigt den Fehler stattdessen an. Darunter steht, wo zuletzt gerechnet wurde. Die
 Einstellung gilt für den Server (alle Geräte) und wird in `/data/ai_settings.json` gespeichert;
-`DENOISE_DEVICE=cpu` gibt nur noch den Startwert fürs Entrauschen vor. Auf einer 2-GB-Karte
-passen nicht alle Modelle gleichzeitig in den Grafikspeicher – mit eingeschaltetem Rückfall ist
-das kein Problem, sonst Tiefe und Retusche auf den Prozessor stellen (dort brauchen sie nur
-wenige Sekunden). `AI_GPU_MB` (Standard: wie `DENOISE_GPU_MB`) begrenzt den Grafikspeicher für
-Tiefe und Retusche.
+`DENOISE_DEVICE=cpu` gibt nur noch den Startwert fürs Entrauschen vor. `AI_GPU_MB` (Standard: wie
+`DENOISE_GPU_MB`) begrenzt den Grafikspeicher für Tiefe und Retusche.
+
+Grafikspeicher: Nach jeder Berechnung gibt Darkroom den Arbeitsspeicher des Modells zurück (nur die
+Gewichte bleiben – das hält auch den RAM bei Rechnungen auf dem Prozessor klein). Modelle, die eine
+Weile nicht gebraucht wurden, verlassen die Karte ganz: einstellbar unter Einstellungen →
+„KI-Berechnung“ → „Grafikspeicher freigeben“ (gleich nach der Berechnung, nach 1 Minute – Standard –,
+nach 5 Minuten oder bis zum Neustart; Startwert auch per `AI_GPU_KEEP` in Sekunden: 15, 60, 300 oder 0).
+Dort gibt es auch „Jetzt freigeben“. Passt ein Modell nicht mehr auf die Karte (etwa auf einer
+2-GB-Karte, die Immich mitbenutzt), werden erst die gerade unbenutzten Modelle entfernt und es wird
+noch einmal auf der Karte versucht; erst danach rechnet es (mit eingeschaltetem Rückfall) auf dem
+Prozessor. Den CUDA-Grundbedarf (etwa 0,2–0,3 GB, sobald ein Modell einmal auf der Karte lief)
+behält der Prozess bis zum Neustart.
 
 ## Objektivunschärfe (Bokeh)
 
@@ -650,6 +658,7 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
+| `AI_GPU_KEEP` | Sekunden, nach denen unbenutzte KI-Modelle den Grafikspeicher verlassen: 15, 60 (Standard), 300 oder 0 = behalten; in den Einstellungen änderbar |
 | `SOURCE_URL` | Link „Quellcode“ in den Einstellungen (Standard: dieses Repository) – wer eine veränderte Fassung für andere betreibt, trägt hier sein eigenes Repository ein (AGPL-3.0, Abschnitt 13) |
 | `NVIDIA_VISIBLE_DEVICES` | nur `:latest-cuda`: GPU-ID oder `all` (zusätzlich `--runtime=nvidia`) |
 
@@ -807,7 +816,11 @@ Wie viele entwickelte Fotos der Server bereithält, steht unter Einstellungen �
 Oben rechts zeigt eine kleine Anzeige CPU und RAM von Darkroom (CPU des Containers bezogen auf die
 nutzbaren Kerne; beim Darüberfahren oder Antippen auch die Auslastung des ganzen Servers). Ausblenden
 lässt sie sich unter Einstellungen → Bibliothek; im Editor und in der Einzelansicht erscheint sie nur
-bei genug Platz (auf dem Handy in Bibliothek, Alben und Werkzeugen, zweizeilig).
+bei genug Platz (auf dem Handy in Bibliothek, Alben und Werkzeugen, untereinander). Mit dem
+CUDA-Image kommt **GPU** dazu: belegter Grafikspeicher der Karte (alle Programme, auch Immich), beim
+Darüberfahren auch Auslastung und welche Darkroom-Modelle gerade auf der Karte liegen. Gelesen wird
+das über NVML (`libnvidia-ml`), das die NVIDIA-Laufzeit in den Container einbindet; fehlt die Anzeige,
+`NVIDIA_DRIVER_CAPABILITIES` auf `all` (oder `compute,utility`) setzen.
 
 Reglerstärken (RAW): an einem Graukeil abgestimmt, sodass Schatten, Schwarz, Weiß und Kontrast bei ±100
 ungefähr so weit greifen wie in gängigen RAW-Entwicklern (Werte in `TC` in `app/engine.py`, gleich in
@@ -861,7 +874,9 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
 in `DENOISE_MODEL`; `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
-GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
+GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall), `tests/gpu_memory.py` das
+Freigeben des Grafikspeichers (mit nachgeahmten CUDA-Sitzungen) und `tests/gpumeter.mjs` die
+GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell
 N×3×H×W → N×H×W in `DEPTH_MODEL` läuft und Vorschau und Server-Ergebnis vergleicht), und
 `tests/airetouch.mjs` für Entfernen, Himmel- und Motivmaske – der braucht die echten Modelle
 (`LAMA_MODEL`, `SUBJECT_MODEL`, `DEPTH_MODEL`) und im `MOCK_DIR` ein Landschaftsfoto `alps.jpg`

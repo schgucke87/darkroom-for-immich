@@ -38,6 +38,7 @@ from . import denoise as DN
 from . import depth as DP
 from . import retouch as RT
 from . import accel as AC
+from . import gpuinfo as GI
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -1789,7 +1790,14 @@ def server_load(prev: dict, cur: dict) -> dict:
     return {"cpu": round(cpu, 1), "cores": round(cores, 1), "hostCpu": None if host is None else round(host, 1),
             "rssMb": _rss_mb(), "memTotalMb": total,
             "hostMemUsedMb": (mi["MemTotal"] - mi["MemAvailable"]) if "MemAvailable" in mi else None,
-            "hostMemTotalMb": mi.get("MemTotal")}
+            "hostMemTotalMb": mi.get("MemTotal"), "gpu": _gpu_load()}
+
+
+def _gpu_load() -> dict | None:
+    g = GI.read()
+    if g is None:
+        return None
+    return {**g, "models": AC.on_gpu_now(), "keep": AC.keep()}
 
 
 @app.get("/api/server/load")
@@ -1841,8 +1849,19 @@ async def ai_settings():
 
 @app.put("/api/ai/settings")
 async def ai_settings_put(body: dict = Body(...)):
-    AC.put(body.get("tasks") if isinstance(body.get("tasks"), dict) else body)
+    keep = body.get("gpuKeep")
+    if keep is not None and (not isinstance(keep, int) or isinstance(keep, bool) or keep not in AC.KEEP_CHOICES):
+        raise HTTPException(400, "gpuKeep: " + ", ".join(map(str, AC.KEEP_CHOICES)))
+    tasks = body.get("tasks") if isinstance(body.get("tasks"), dict) else {k: v for k, v in body.items() if k in AC.TASKS}
+    AC.put(tasks, gpu_keep=keep)
     return AC.public()
+
+
+@app.post("/api/ai/release")
+async def ai_release():
+    """drop the AI models from the graphics card now (running ones stay)"""
+    n = await run_in_threadpool(AC.release_all)
+    return {"released": n, **AC.public()}
 
 
 @app.get("/api/aimask/{asset_id}/{kind}")

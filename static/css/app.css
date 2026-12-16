@@ -64,6 +64,7 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 .conn.ok { background: var(--ok); }
 .srvload { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; }
 .tools:not(.hidden) ~ .srvload, #btn-install:not(.hidden) ~ .srvload, .srvload:not(.hidden) + .conn { margin-left: 0; }
+.gpu-now { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; margin: 4px 0 10px; }
 .sl-item { display: flex; align-items: center; gap: 4px; }
 .sl-bar { width: 26px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .sl-bar i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s, background .4s; }
@@ -75,7 +76,7 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 body.mobile .srvload { flex-direction: column; align-items: flex-end; gap: 2px; font-size: 10px; line-height: 1.15; }
 body.mobile .sl-bar { width: 22px; height: 4px; }
 body.mobile .sl-val, body.mobile #sl-ram { min-width: 3.3em; text-align: right; }
-@media (max-width: 1599px) { body[data-view=develop] .srvload, body[data-view=vedit] .srvload { display: none; } }
+@media (max-width: 1699px) { body[data-view=develop] .srvload, body[data-view=vedit] .srvload { display: none; } }
 @media (max-width: 1099px) { body[data-view=viewer] .srvload { display: none; } }
 .conn.err { background: var(--danger); }
 
