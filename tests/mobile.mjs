@@ -126,6 +126,42 @@ await page.locator('#save-menu button', { hasText: 'Speichern' }).first().tap();
 await page.waitForFunction(() => !window.__darkroom.saving && /gespeichert/i.test(document.querySelector('#toast').textContent), null, { timeout: 90000 });
 ok(/gespeichert/i.test(await page.locator('#toast').textContent()), 'saved from mobile');
 
+// the small arrow next to Auto: choose the profile
+{
+  const r = await S(() => { const a = document.querySelector('#m-bar [data-act=auto]').getBoundingClientRect(), m = document.querySelector('#m-bar [data-act=auto-more]').getBoundingClientRect();
+    return { gap: m.left - a.right, w: m.width, vis: m.width > 0 && m.height > 0 }; });
+  ok(r.vis && r.w < 40 && Math.abs(r.gap) < 12, `arrow right next to Auto ${JSON.stringify(r)}`);
+  await page.locator('#m-bar [data-act=auto-more]').tap();
+  await page.waitForSelector('#auto-menu');
+  ok(await page.locator('#auto-menu.sheet').count() === 1, 'arrow opens the profile sheet');
+  await shot('8-auto-arrow');
+  await page.locator('#auto-menu .ap-pick[data-id=warm]').tap();
+  await page.waitForTimeout(400);
+  ok(await S(() => window.__darkroom.autoPresets.active) === 'warm', 'profile chosen from the sheet');
+}
+// the controls when the editor opens: as set
+{
+  const eid = await S(() => window.__darkroom.id);
+  const setSheet = async (v) => {
+    await page.evaluate(() => { location.hash = '#/'; });
+    await page.waitForSelector('.cell img');
+    await page.locator('#btn-settings').tap();
+    await page.waitForSelector('#set-msheet');
+    await page.selectOption('#set-msheet', v);
+    await page.locator('.modal .actions button').tap();
+    await page.evaluate((id) => { location.hash = `#/edit/${id}`; }, eid);
+    await page.waitForFunction((id) => window.__darkroom.id === id && window.__darkroom.px, eid, { timeout: 60000 });
+    await page.waitForTimeout(300);
+    return S(() => document.querySelector('#develop').dataset.cat);
+  };
+  ok(await setSheet('closed') === '', 'setting "Zugeklappt": editor opens with the photo only');
+  await shot('8-sheet-closed');
+  ok(await setSheet('light') === 'light', 'setting "Aufgeklappt": the light controls open');
+  await page.locator('#m-bar [data-cat=color]').tap();
+  await page.waitForTimeout(200);
+  ok(await setSheet('last') === 'color', 'setting "Wie zuletzt": as it was');
+}
+
 // landscape
 await page.setViewportSize({ width: 915, height: 412 });
 await page.waitForTimeout(600);

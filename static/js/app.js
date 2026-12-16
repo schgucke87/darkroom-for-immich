@@ -181,7 +181,14 @@ window.addEventListener('hashchange', route);
 
 function showView(v) {
   if (S.view === 'develop' && v !== 'develop') leaveAsset();
-  if (v === 'develop' && S.view !== 'develop') autoDefault(); // coming into the editor: the chosen start profile
+  if (v === 'develop' && S.view !== 'develop') {
+    autoDefault(); // coming into the editor: the chosen start profile
+    // phone: the controls open or closed, as set ("last": as they were)
+    if (S.mobile && settings.mSheet !== 'last' && S.mcat !== undefined) {
+      const want = settings.mSheet === 'closed' ? '' : 'light';
+      if (S.mcat !== want) setCat(want || S.mcat);
+    }
+  }
   if (S.view === 'vedit' && v !== 'vedit') vedit?.leave();
   if (S.view === 'viewer' && v !== 'viewer') vMediaStop();
   S.view = v;
@@ -4874,17 +4881,22 @@ function openSettings() {
   const ad = h('select', { id: 'set-auto-default' }, h('option', { value: 'last' }, 'Zuletzt gewähltes behalten'),
     ...allAutoProfiles().map((p) => h('option', { value: p.id }, p.name)));
   ad.value = settings.autoDefault || 'smart';
+  const ms = h('select', { id: 'set-msheet' },
+    h('option', { value: 'light' }, 'Aufgeklappt (Licht)'),
+    h('option', { value: 'closed' }, 'Zugeklappt – nur das Foto'),
+    h('option', { value: 'last' }, 'Wie zuletzt'));
+  ms.value = settings.mSheet || 'light';
   if (!ad.value) ad.value = 'smart';
   const apply = () => {
     const before = [settings.libView, settings.memories, settings.libAspect, settings.serverLoad];
     Object.assign(settings, { format: fmt.value, quality: +q.value, stack: st.checked, prefetch: pf.value, autosave: as.checked, preview: pv.value,
-      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value });
+      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, mSheet: ms.value });
     ql.textContent = q.value; syncQ(); storeSettings();
     if (before[0] !== settings.libView || before[2] !== settings.libAspect) relayGrid();
     if (before[1] !== settings.memories) renderMemories();
     if (before[3] !== settings.serverLoad) srvLoad.start();
   };
-  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
+  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ms].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
   modal([
     h('h3', {}, 'Einstellungen'),
@@ -4901,6 +4913,8 @@ function openSettings() {
       h('h4', {}, 'Bearbeiten'),
       h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
       h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
+      h('div', { class: 'field' }, h('span', {}, 'Regler beim Öffnen (Handy)'), ms),
+      h('div', { class: 'hint' }, 'Auf dem Handy: ob die Regler unten aufgeklappt sind, wenn du den Editor öffnest, oder erst nur das Foto zu sehen ist (Regler per Tippen auf eine Kategorie).'),
       h('h4', {}, 'Speichern'),
       h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
       qrow,
@@ -5246,7 +5260,7 @@ function applyMobile() {
   S.mobile = mobileQuery.matches;
   document.body.classList.toggle('mobile', S.mobile);
   $$('#develop details.panel').forEach((d) => { d.open = S.mobile || !d.dataset.pid || panelDefaultOpen(d.dataset.pid); });
-  if (S.mobile && S.mcat === undefined) setCat('light');
+  if (S.mobile && S.mcat === undefined) setCat(settings.mSheet === 'closed' ? '' : 'light');
   layout(); draw();
 }
 /** show the controls of one category in the bottom sheet ('' = sheet closed) */
@@ -5273,6 +5287,7 @@ $$('#m-bar [data-cat]').forEach((b) => b.addEventListener('click', () => setCat(
   b.addEventListener('pointerdown', () => { held = false; clearTimeout(lp); lp = setTimeout(() => { held = true; openAutoMenu(b); }, 550); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => b.addEventListener(t, () => clearTimeout(lp)));
   b.addEventListener('contextmenu', (e) => { e.preventDefault(); clearTimeout(lp); if (!held) { held = true; openAutoMenu(b); } });
+  $('#m-bar [data-act=auto-more]').addEventListener('click', () => openAutoMenu(b));
   b.addEventListener('click', () => {
     if (held) { held = false; return; }
     if (!S.recipe) return;

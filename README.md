@@ -108,7 +108,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   danach auf (Reiter „Filmstreifen“ oder Taste `F`); ein Klick öffnet das Foto, das aktuelle ist
   markiert und steht in der Mitte. Am Ende der geladenen Liste wird weitergeladen. Ob er offen
   ist, merkt sich das Gerät.
-- **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ lange drücken) wählst du,
+- **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: der kleine Pfeil neben „Auto“ oder „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
@@ -116,7 +116,9 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
   mit selbst gewähltem Namen. Auch die mitgelieferten Profile lassen sich mit ✎ bearbeiten und
   umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Mit welchem Profil „Auto“ jedes
   Mal startet, wenn du den Editor öffnest, steht unter Einstellungen → Bearbeiten → „Auto-Profil
-  beim Öffnen“ (Standard: *KI-Automatik*; „Zuletzt gewähltes behalten“ merkt sich die letzte Wahl). Ein Profil legt fest:
+  beim Öffnen“ (Standard: *KI-Automatik*; „Zuletzt gewähltes behalten“ merkt sich die letzte Wahl).
+  Darunter, für das Handy: „Regler beim Öffnen“ – aufgeklappt (Licht), zugeklappt (nur das Foto)
+  oder wie zuletzt. Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
   Brillanz (0–100: Lichter/Tiefen als Grundwert),
   die Stärke von Lichter retten, Tiefen aufhellen, Weißpunkt, Schwarzpunkt, Dunst entfernen und

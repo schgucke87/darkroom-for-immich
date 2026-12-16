@@ -336,6 +336,9 @@ body.mobile #m-bar::-webkit-scrollbar { display: none; }
 #m-bar button { flex: 1 0 64px; display: flex; flex-direction: column; align-items: center; gap: 3px; background: transparent; border: none; color: var(--muted); font-size: 11px; padding: 6px 2px; }
 #m-bar button svg { width: 24px; height: 24px; }
 #m-bar button.active { color: var(--accent2); }
+/* the small arrow next to Auto: choose the profile */
+#m-bar button.m-auto-more { flex: 0 0 22px; min-width: 22px; justify-content: center; padding: 6px 0; margin-left: -6px; }
+#m-bar button.m-auto-more svg { width: 18px; height: 18px; stroke-width: 2.2; }
 @media (orientation: landscape) {
   body.mobile #develop { grid-template-columns: minmax(0, 1fr) min(320px, 42vw); grid-template-rows: minmax(0, 1fr) auto; }
   body.mobile #develop > .stage { grid-row: 1 / span 2; }
