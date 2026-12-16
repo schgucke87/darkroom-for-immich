@@ -63,6 +63,12 @@ await page.waitForTimeout(300);
 // ---- Standard: sky (clear, a little cooler), subject and background masks
 await pick('std');
 await page.waitForFunction(() => ['sky', 'subject', 'background'].every((k) => (window.__darkroom.recipe.masks || []).some((m) => m.auto === k)), null, { timeout: 90000 });
+const fxLit = () => page.evaluate(() => { const c = document.querySelector('#fx-canvas'); if (!c || c.classList.contains('hidden')) return 0;
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++; return n; });
+await page.waitForTimeout(450);
+const litC = await fxLit();
+ok(litC > 100, `effect: the outline of what the AI found runs round (${litC} px lit)`);
+await page.screenshot({ path: `${out}/fx-contour.png` });
 const sm = await page.evaluate(() => window.__darkroom.recipe.masks.find((m) => m.auto === 'sky'));
 ok(sm.adj.dehaze > 0 && sm.adj.clarity > 0 && sm.adj.temp < 0, `Standard: sky mask ${JSON.stringify(sm.adj)}`);
 await page.locator('.auto-btn').click(); // undo
@@ -123,6 +129,9 @@ ok(mean(tDark, SKY) < mean(t0, SKY) - 10, 'server render with the background mas
 // ---- bokeh: depth from the AI, focus on the subject, amount 25
 await pick('portrait-dark-bokeh');
 await page.waitForFunction(() => window.__darkroom.recipe.lensBlur.amount > 0, null, { timeout: 120000 });
+await page.waitForTimeout(300);
+const litP = await fxLit();
+ok(litP > 30, `effect: focus pulse where the blur focuses (${litP} px lit)`);
 const lb = await page.evaluate(() => window.__darkroom.recipe.lensBlur);
 // (in alps.jpg the subject AI finds the strip of village / trees in the middle)
 ok(lb.amount === 25 && lb.fx > 0.03 && lb.fx < 0.65 && lb.fy > 0.4 && lb.fy < 0.6, `lens blur focused on the subject ${JSON.stringify(lb)}`);

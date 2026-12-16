@@ -2299,7 +2299,7 @@ function draw() {
   requestAnimationFrame(() => {
     rafPending = false;
     if (!S.px || S.view !== 'develop') return;
-    const rec = S.before ? { ...defaultRecipe(S.mode), geometry: S.recipe.geometry } : S.recipe;
+    const rec = S.before ? { ...defaultRecipe(S.mode), geometry: S.recipe.geometry } : S.tween ? tweenRec() : S.recipe;
     local.syncBrush();
     syncErase();
     syncAi();
@@ -3404,6 +3404,118 @@ function crossfade(ms = 650) {
   requestAnimationFrame(() => requestAnimationFrame(() => { c.style.opacity = '0'; }));
   setTimeout(() => c.remove(), ms + 100);
 }
+// ---------------------------------------------------------------- effects: what the AI found, results fading in
+// (settings → Effekte; each can be switched off)
+const fxOn = (k) => settings[k] !== false;
+/** a point of the photo (source, 0..1) on the stage, in CSS px */
+function srcToStage(u, v) {
+  const [U, V] = srcToOut([u, v], displayGeo(), S.px.w, S.px.h);
+  const sr = stage.getBoundingClientRect(), r = canvas.getBoundingClientRect();
+  return [r.left - sr.left + ((U - viewRect[0]) / (viewRect[2] - viewRect[0])) * r.width, r.top - sr.top + ((V - viewRect[1]) / (viewRect[3] - viewRect[1])) * r.height];
+}
+const fx = (() => {
+  let cv = null, anims = [], raf = 0;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  function frame() {
+    raf = 0;
+    const now = performance.now();
+    anims = anims.filter((a) => now - a.t0 < a.ms && a.id === S.id && S.view === 'develop');
+    const dpr = window.devicePixelRatio || 1, w = stage.clientWidth, h = stage.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    for (const a of anims) a.draw(g, (now - a.t0) / a.ms);
+    if (anims.length) raf = requestAnimationFrame(frame);
+    else cv.classList.add('hidden');
+  }
+  function add(ms, draw) {
+    if (reduced.matches || !S.px || S.view !== 'develop') return;
+    if (!cv) { cv = h('canvas', { id: 'fx-canvas', class: 'fx-canvas' }); stage.append(cv); }
+    cv.classList.remove('hidden');
+    anims.push({ t0: performance.now(), ms, draw, id: S.id });
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+  const last = {};
+  /** the outline of an AI mask runs round once, glowing: this is what was found */
+  function contour(kind) {
+    const mask = R.ai?.[kind];
+    if (!fxOn('fxContour') || !mask || !S.px || S.view !== 'develop' || S.before) return;
+    if (performance.now() - (last[kind] || 0) < 2500) return;
+    last[kind] = performance.now();
+    const mw = R.ai.w, mh = R.ai.h, st = Math.max(1, Math.round(Math.max(mw, mh) / 300));
+    const on = (x, y) => (x < 0 || y < 0 || x >= mw || y >= mh ? null : mask[y * mw + x] > 128);
+    const src = [];
+    for (let y = 0; y < mh; y += st) for (let x = 0; x < mw; x += st) {
+      if (!on(x, y)) continue;
+      // an edge: a neighbour outside the mask (the border of the picture is no edge)
+      if ([on(x + st, y), on(x - st, y), on(x, y + st), on(x, y - st)].some((n) => n === false)) src.push([(x + 0.5) / mw, (y + 0.5) / mh]);
+    }
+    if (src.length < 8) return;
+    const pts = src.map(([u, v]) => srcToStage(u, v));
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const ang = pts.map(([x, y]) => (Math.atan2(y - cy, x - cx) + Math.PI * 2.5) % (Math.PI * 2));
+    const ord = pts.map((p, i) => i).sort((a, b) => ang[a] - ang[b]);
+    const col = kind === 'sky' ? '150,215,255' : '255,214,140';
+    add(2000, (g, t) => {
+      const grow = Math.min(1, t / 0.55), fade = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4;
+      const n = Math.round(ord.length * grow), head = Math.max(1, Math.round(ord.length * 0.06));
+      g.shadowColor = `rgba(${col},.9)`; g.shadowBlur = 8;
+      for (let k = 0; k < n; k++) {
+        const [x, y] = pts[ord[k]], hot = grow < 1 && k > n - head;
+        g.fillStyle = `rgba(${hot ? '255,255,255' : col},${(hot ? 1 : 0.85) * fade})`;
+        g.fillRect(x - 1.2, y - 1.2, hot ? 3 : 2.4, hot ? 3 : 2.4);
+      }
+      g.shadowBlur = 0;
+    });
+  }
+  /** rings where the lens blur put its focus */
+  function pulse(u, v) {
+    if (!fxOn('fxPulse') || !S.px) return;
+    const [x, y] = srcToStage(u, v);
+    add(1600, (g, t) => {
+      for (let i = 0; i < 3; i++) {
+        const k = t * 1.6 - i * 0.28;
+        if (k < 0 || k > 1) continue;
+        g.strokeStyle = `rgba(140,220,160,${(1 - k) * 0.9})`; g.lineWidth = 2.5 * (1 - k) + 0.5;
+        g.beginPath(); g.arc(x, y, 8 + k * 60, 0, Math.PI * 2); g.stroke();
+      }
+      g.fillStyle = `rgba(140,220,160,${Math.max(0, 1 - t)})`;
+      g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+    });
+  }
+  return { contour, pulse };
+})();
+/**
+ * Fading in an automatic result instead of jumping: the numbers of the recipe go from where they
+ * were to the new values over half a second (new AI masks fade in with them). Only the display:
+ * the recipe has its new values at once.
+ */
+const TWEEN_MS = 550;
+function startTween(from, maskIds = []) {
+  if (!fxOn('fxFade') || S.batchAuto || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  S.tween = { from, maskIds: new Set(maskIds), t0: performance.now(), id: S.id };
+  const step = () => {
+    if (!S.tween) return;
+    draw();
+    if (performance.now() - S.tween.t0 >= TWEEN_MS) { S.tween = null; draw(); } else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function tweenRec() {
+  const tw = S.tween;
+  if (!tw || tw.id !== S.id) { S.tween = null; return S.recipe; }
+  const k = clamp((performance.now() - tw.t0) / TWEEN_MS, 0, 1), e = k * k * (3 - 2 * k);
+  const r = { ...S.recipe };
+  for (const [key, v] of Object.entries(tw.from)) {
+    if (typeof v === 'number' && typeof r[key] === 'number') r[key] = v + (r[key] - v) * e;
+  }
+  if (tw.from.lensBlur && r.lensBlur) r.lensBlur = { ...r.lensBlur, amount: (tw.from.lensBlur.amount || 0) + ((r.lensBlur.amount || 0) - (tw.from.lensBlur.amount || 0)) * e };
+  if (tw.maskIds.size && r.masks) {
+    r.masks = r.masks.map((m) => (tw.maskIds.has(m.id) ? { ...m, adj: Object.fromEntries(Object.entries(m.adj).map(([a, b]) => [a, typeof b === 'number' ? b * e : b])) } : m));
+  }
+  return r;
+}
 const AI_NAMES = { sky: 'Himmel', subject: 'Motiv' };
 function syncAi() {
   if (!S.recipe || !S.id) return;
@@ -3439,6 +3551,7 @@ async function loadAi(kind, { quiet = false } = {}) {
     for (let i = 0; i < data.length; i += 7) cover += data[i];
     if (!quiet && cover / (data.length / 7) < 2) toast(kind === 'sky' ? 'Kein Himmel gefunden.' : 'Kein Motiv gefunden.');
     draw();
+    requestAnimationFrame(() => fx.contour(kind));
   } catch (e) {
     if (S.id === id) { S.ai[kind] = 'error'; toast(`${AI_NAMES[kind]}: ${e.message}`, { error: true }); }
   } finally {
@@ -3518,6 +3631,8 @@ function depthScan(frame) {
   el.classList.toggle('hidden', !on);
   S.scanOn = on;
   if (!on) return;
+  const style = settings.aiFx || 'scan';
+  if (el.dataset.fx !== style) el.dataset.fx = style;
   const what = [...(scene ? ['Motiv'] : []), ...(depth ? ['Tiefe'] : []), ...ai.map((k) => AI_NAMES[k])];
   const txt = what.length ? `${what.join(' und ')} ${what.length > 1 ? 'werden' : 'wird'} erkannt …` : 'Automatik arbeitet …';
   const w = $('#depth-scan-what');
@@ -3713,7 +3828,9 @@ function autoToneCore(p, opts = {}) {
   // second click (nothing changed since): take the automatic back
   const a = S.autoUndo;
   if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
+    const was = autoTake(S.recipe);
     autoPut(S.recipe, a.before);
+    startTween(was);
     S.autoUndo = null;
     S.sceneShown = null;
     S.autoRun = (S.autoRun || 0) + 1; // a sky still loading must not come back
@@ -3845,7 +3962,9 @@ function autoToneCore(p, opts = {}) {
   guard(); // contrast / white point may have pushed the bright parts out again
   S.autoScene = night ? 'night' : lowKey ? 'lowkey' : 'normal';
 
+  const was = autoTake(S.recipe);
   autoPut(S.recipe, autoTake(rec));
+  if (!opts.silent) startTween(was);
   refreshControls(); draw();
   if (!opts.silent) commit(p.name && p.id !== 'std' ? `Auto (${p.name})` : 'Auto-Tonwert');
   S.autoMs = Math.round(performance.now() - t0);
@@ -4079,8 +4198,14 @@ async function autoAi(p, run, opts) {
   const room = MAX_MASKS - masks.length;
   const fit = add.slice(0, Math.max(0, room));
   clipGuardMasks(masks, fit);
+  const lbWas = S.recipe.lensBlur ? { ...S.recipe.lensBlur } : null;
   S.recipe.masks = [...masks, ...fit];
   if (lb) S.recipe.lensBlur = lb;
+  if (!opts.silent) {
+    startTween(lb && lbWas ? { lensBlur: lbWas } : {}, fit.map((m) => m.id));
+    for (const k of new Set(fit.map((m) => m.type))) if (AI_NAMES[k]) requestAnimationFrame(() => fx.contour(k));
+    if (lb && lb.fx != null) requestAnimationFrame(() => fx.pulse(lb.fx, lb.fy));
+  }
   refreshControls(); draw(); local.renderMasks();
   const what = [...add.map((m) => ({ sky: 'Himmel', subject: 'Motiv', background: 'Hintergrund' })[m.auto]), ...(lb ? ['Unschärfe'] : [])].join(', ');
   if (!opts.silent) commit(`Auto: ${what} (${p.name || 'Standard'})`);
@@ -4940,17 +5065,28 @@ function openSettings() {
     h('option', { value: 'closed' }, 'Zugeklappt – nur das Foto'),
     h('option', { value: 'last' }, 'Wie zuletzt'));
   ms.value = settings.mSheet || 'light';
+  const afx = h('select', { id: 'set-aifx' },
+    h('option', { value: 'scan' }, 'Scan – Lichtkante läuft über das Foto'),
+    h('option', { value: 'shimmer' }, 'Schimmer – weicher Lichtschein, schräg'),
+    h('option', { value: 'grid' }, 'Raster – feines Gitter, zeilenweise abgetastet'),
+    h('option', { value: 'wave' }, 'Welle – Ringe von der Mitte aus'),
+    h('option', { value: 'off' }, 'Aus – nur der Hinweis'));
+  afx.value = settings.aiFx || 'scan';
+  const fxC = h('input', { type: 'checkbox', id: 'set-fx-contour', checked: settings.fxContour !== false });
+  const fxP = h('input', { type: 'checkbox', id: 'set-fx-pulse', checked: settings.fxPulse !== false });
+  const fxF = h('input', { type: 'checkbox', id: 'set-fx-fade', checked: settings.fxFade !== false });
   if (!ad.value) ad.value = 'smart';
   const apply = () => {
     const before = [settings.libView, settings.memories, settings.libAspect, settings.serverLoad];
     Object.assign(settings, { format: fmt.value, quality: +q.value, stack: st.checked, prefetch: pf.value, autosave: as.checked, preview: pv.value,
-      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, mSheet: ms.value });
+      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, mSheet: ms.value,
+      aiFx: afx.value, fxContour: fxC.checked, fxPulse: fxP.checked, fxFade: fxF.checked });
     ql.textContent = q.value; syncQ(); storeSettings();
     if (before[0] !== settings.libView || before[2] !== settings.libAspect) relayGrid();
     if (before[1] !== settings.memories) renderMemories();
     if (before[3] !== settings.serverLoad) srvLoad.start();
   };
-  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ms].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
+  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ms, afx, fxC, fxP, fxF].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
   // groups that fold away (which are open is kept on this device)
   const open = settings.setGroups || {};
@@ -4983,6 +5119,12 @@ function openSettings() {
         h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
         h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
         h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.')),
+      group('fx', 'Effekte', 'während die KI arbeitet, Konturen, Fokus, Überblenden',
+        h('div', { class: 'field' }, h('span', {}, 'Während die KI arbeitet'), afx),
+        h('div', { class: 'hint' }, 'Über dem Foto, solange Motiv, Himmel oder Tiefe erkannt werden und die Automatik arbeitet.'),
+        check(fxC, 'Konturen zeigen', 'Ist eine KI-Maske fertig (Motiv, Himmel), läuft ihr Umriss einmal leuchtend um – so siehst du, was erkannt wurde.'),
+        check(fxP, 'Fokus-Puls', 'Setzt die Automatik den Fokus für die Hintergrundunschärfe, pulsieren an der Stelle kurz ein paar Ringe.'),
+        check(fxF, 'Ergebnis überblenden', 'Die Automatik blendet in einer halben Sekunde vom Vorher zum Ergebnis über, statt zu springen (auch beim Zurücknehmen).')),
       group('save', 'Speichern', 'Format, Stapel, automatisch speichern',
         h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
         qrow,
