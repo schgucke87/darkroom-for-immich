@@ -62,6 +62,11 @@ original('2024/IMG_5000.CR2', '2024:03:01 12:00:00'); // sure
 original('2024/IMG_5001.CR2', '2024:03:02 09:00:00'); // unsure: clock corrected later (+1 h)
 original('2024/IMG_5002.CR2', '2024:03:03 15:30:00'); // unsure: time + camera, other name
 original('2024/IMG_5003.CR2', '2024:03:04 08:00:00'); // no partner
+{ // a phone photo with the same number, a year later: another photo, not a partner
+  const f = join(tmp, 'IMG_5003.jpg'); writeFileSync(f, jpgBytes);
+  exif('-Make=Apple', '-Model=iPhone 13', f);
+  await upload('IMG_5003.jpg', f, '2025-02-01T09:00:00.000Z');
+}
 copyFileSync(join(tmp, 'IMG_5000.jpg'), join(dir, 'notes.txt')); // ignored
 writeFileSync(join(dir, 'IMG_0001.CR2'), raw); // already in Immich
 // target A: favourite, in an album, tagged, stacked with another photo (A on top)
@@ -82,6 +87,8 @@ await page.waitForFunction(() => /Neu scannen/.test(document.querySelector('.too
 const scan = (await api('/api/import')).body.scan;
 const it = Object.fromEntries(scan.items.map((i) => [i.name, i]));
 ok(scan.files === 5, 'files found (no .txt): ' + scan.files);
+ok(it['IMG_5003.CR2']?.status === 'none' && it['IMG_5003.CR2'].kind === 'othercam' && /anderen Kamera \(Apple iPhone 13\)/.test(it['IMG_5003.CR2'].reason),
+  'same name from another camera: no partner ' + JSON.stringify(it['IMG_5003.CR2'] && [it['IMG_5003.CR2'].status, it['IMG_5003.CR2'].reason]));
 ok(it['IMG_5000.CR2']?.status === 'sure' && it['IMG_5000.CR2'].target.id === tA, 'A sure: ' + JSON.stringify(it['IMG_5000.CR2']?.reason));
 ok(it['IMG_5001.CR2']?.status === 'unsure' && it['IMG_5001.CR2'].target.id === tB && /Zeit weicht um 1 h ab/.test(it['IMG_5001.CR2'].reason), 'B unsure (name, time off): ' + it['IMG_5001.CR2']?.reason);
 ok(it['IMG_5002.CR2']?.status === 'unsure' && it['IMG_5002.CR2'].target.id === tC && /Name anders/.test(it['IMG_5002.CR2'].reason), 'C unsure (time + camera): ' + it['IMG_5002.CR2']?.reason);

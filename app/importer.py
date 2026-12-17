@@ -351,7 +351,9 @@ class Importer:
                 item |= {"status": "unsure", "reason": f"{len(sure)} Fotos mit gleichem Namen und gleicher Zeit", "kind": "several",
                          "target": self.asset_info(best[0], fake_of)}
                 continue
-            named = [c for c in cands if cam_ok(c)] or cands
+            # the same name from another camera is another photo (Canon and iPhone both count IMG_0001 ...)
+            named = [c for c in cands if cam_ok(c)]
+            other_cam = len(cands) - len(named)
             if named:
                 best = min(named, key=lambda c: dt(c) if dt(c) is not None else 1e12)
                 d = dt(best)
@@ -370,8 +372,15 @@ class Importer:
                     item |= {"status": "unsure", "reason": "Name, Aufnahmezeit und Kamera passen – Dateigröße in Immich unbekannt, vielleicht dieselbe Datei"
                              if same else "Aufnahmezeit und Kamera passen, Name anders", "kind": "sizeunknown" if same else "othername",
                              "target": self.asset_info(timed[0][0], fake_of)}
+                    continue
                 elif len(timed) > 1:
                     item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig", "kind": "ambiguous"}
+                    continue
+            if other_cam:
+                cams = sorted({cam_label((c[0].get("exifInfo") or {}).get("make"), (c[0].get("exifInfo") or {}).get("model")) or "?" for c in cands})
+                item |= {"reason": f"Kein passendes Foto – nur {other_cam} gleichnamige{'s' if other_cam == 1 else ''} Foto{'' if other_cam == 1 else 's'} "
+                                   f"einer anderen Kamera ({', '.join(cams[:3])})",
+                         "kind": "othercam"}
         order = {"sure": 0, "unsure": 1, "none": 2, "present": 3}
         out.sort(key=lambda i: (order[i["status"]], i["time"] or "", i["file"]))
         return out

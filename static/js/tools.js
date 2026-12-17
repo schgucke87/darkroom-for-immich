@@ -450,6 +450,7 @@ export function initTools(ctx) {
     nomatch: 'Kein passendes Foto in Immich',
     notime: 'Keine Aufnahmezeit lesbar',
     ambiguous: 'Mehrere Fotos mit gleicher Zeit',
+    othercam: 'Gleicher Name, aber andere Kamera',
     present: 'Datei ist schon in Immich',
     uploaded: 'Zugeordnet und hochgeladen',
   };

@@ -695,6 +695,8 @@ Ortszeit):
   Vorschaubildern nebeneinander prüfen und einzeln anhaken.
 - **Ohne Partner** und **Schon in Immich** (gleicher Name und gleiche Größe) werden nur angezeigt.
 - Darkrooms eigene Ergebnisse (`_edit`, HDR, Pano, Entrauscht) gelten nicht als Partner.
+- Gleicher Name, aber **andere Kamera** (Canon und iPhone zählen beide `IMG_0001` …) ist ein anderes
+  Foto und kein Partner; die Datei landet unter „Ohne Partner“ mit diesem Grund.
 - **Grund** (Auswahl neben den Gruppen): zeigt nur Dateien mit einem bestimmten Grund, mit Anzahl –
   z. B. „Zeit weicht um volle Stunden ab (Zeitzone?)“, „Name passt, Zeit weicht ab“, „Zeit und Kamera
   passen, Name anders“, „Keine Aufnahmezeit lesbar“. „Alle auswählen“ gilt dann nur für die gefilterten.
