@@ -162,7 +162,7 @@ const picker = async (id) => {
     del: document.querySelectorAll('#v-vers-strip .vv-del').length }));
 };
 let pk = await picker(tA);
-ok(!pk.hidden && pk.title === '2 im Stapel' && pk.items.length === 2 && pk.del === 0, 'viewer: stack picker ' + JSON.stringify(pk));
+ok(!pk.hidden && pk.title === '2 im Stapel' && pk.items.length === 2 && pk.del === 2, 'viewer: stack picker (both deletable) ' + JSON.stringify(pk));
 ok(pk.items[0][0] === nA.id && pk.items[0][1] === 'OriginalCR2' && pk.items[1][0] === tA && pk.items[1][1] === 'JPGoben im Stapel' && pk.items[1][2], 'picker: original + photo on top (current)');
 await page.click(`#v-vers-strip .vv-item[data-id="${nA.id}"]`);
 await page.waitForFunction((id) => location.hash === `#/view/${id}` && document.querySelector('#v-vers-strip .vv-item.current')?.dataset.id === id, nA.id, { timeout: 15000 }).catch(() => {});
@@ -177,6 +177,6 @@ await page.reload();
 await page.waitForSelector('#grid .cell img');
 ok(!(await page.$('#grid .tag.preset')), 'no XMP badge after saving a version');
 pk = await picker(sv.editId);
-ok(pk.title === '3 im Stapel' && pk.items.map((i) => i[0]).join() === [nA.id, sv.editId, tA].join() && pk.del === 1, 'picker with a version: ' + JSON.stringify(pk));
+ok(pk.title === '3 im Stapel' && pk.items.map((i) => i[0]).join() === [nA.id, sv.editId, tA].join() && pk.del === 2, 'picker with a version (version + JPG deletable, not the CR2): ' + JSON.stringify(pk));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

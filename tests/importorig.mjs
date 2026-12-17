@@ -170,5 +170,40 @@ ok(!st4.assets[tA].albums.includes('Ausflug 2023'), 'nothing else in it');
 await page.reload();
 await page.waitForSelector('.imp-folder');
 ok(/\/2023\/Ausflug/.test(await page.textContent('.imp-folder')), 'chosen folder kept after reload');
+
+// ---------------------------------------------------------------- one album per subfolder
+// 2025 has photos and subfolders: no album; Hochzeit and Party (no subfolders) each one
+const tF = await target('IMG_6000.jpg', '2025-05-01T10:00:00.000Z');
+const tG = await target('IMG_6001.jpg', '2025-05-02T10:00:00.000Z');
+const tH = await target('IMG_6002.jpg', '2025-05-03T10:00:00.000Z');
+const tI = await target('IMG_6003.jpg', '2025-05-04T10:00:00.000Z');
+original('2025/IMG_6000.CR2', '2025:05:01 10:00:00');
+original('2025/Hochzeit/IMG_6001.CR2', '2025:05:02 10:00:00');
+original('2025/Party/IMG_6002.CR2', '2025:05:03 10:00:00');
+original('2025/Party/IMG_6003.CR2', '2025:05:04 10:00:00');
+await api('/api/import/scan', { path: '2025' });
+for (let k = 0; k < 60 && (await api('/api/import')).body.scan.running; k++) await page.waitForTimeout(500);
+await page.reload();
+await page.waitForFunction(() => /4 zuordnen/.test(document.querySelector('.tool-bar button.primary')?.textContent || ''), null, { timeout: 15000 });
+await page.click('.tool-bar button.primary');
+await page.waitForSelector('#imp-am-folders');
+ok(await page.isHidden('.imp-falbs'), 'folder albums: off until chosen');
+await page.check('#imp-am-folders');
+await page.waitForSelector('.imp-falb');
+const rows = await page.$$eval('.imp-falb', (rs) => rs.map((r) => [r.dataset.dir, r.querySelector('input[type=text]').value, r.textContent]));
+ok(rows.length === 2 && rows[0][0] === '2025/Hochzeit' && rows[0][1] === 'Hochzeit' && rows[1][1] === 'Party' && /2 Fotos/.test(rows[1][2]) && /neues Album/.test(rows[1][2]),
+  'leaf folders listed with their names ' + JSON.stringify(rows.map((r) => r.slice(0, 2))));
+ok(/Nicht als Album \(haben Unterordner\): \/2025 – 1 Foto von dort kommt/.test(await page.textContent('.imp-falbs')), 'the folder with subfolders is no album');
+await page.fill('.imp-falb[data-dir="2025/Party"] input[type=text]', '');
+ok(await page.isDisabled('#modal-box .actions .primary'), 'empty name: cannot start');
+await page.fill('.imp-falb[data-dir="2025/Party"] input[type=text]', 'Party 2025');
+ok(!(await page.isDisabled('#modal-box .actions .primary')), 'named again: can start');
+await page.screenshot({ path: `${out}/import_folderalbums.png` });
+await page.click('#modal-box .actions .primary');
+await page.waitForFunction(() => /2 Alben aus Ordnern \(2 neu\)/.test(document.body.textContent), null, { timeout: 30000 });
+const st5 = await state();
+const inAlb = (id) => st5.assets[id].albums;
+ok(inAlb(tG).includes('Hochzeit') && inAlb(tH).includes('Party 2025') && inAlb(tI).includes('Party 2025') && !inAlb(tF).some((a) => a === 'Hochzeit' || a === 'Party 2025' || a === '2025'),
+  'Hochzeit and Party 2025 made, the 2025 photo in none ' + JSON.stringify([inAlb(tF), inAlb(tG), inAlb(tH)]));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

@@ -672,6 +672,14 @@ Alben werden zur Auswahl angeboten (Groß-/Kleinschreibung egal). Gibt es das Al
 Fotos dazu, sonst wird es angelegt. Ins Album kommen die zugeordneten Immich-Fotos (oben im Stapel) –
 nicht die Originale darunter, siehe „Stapel und Alben“.
 
+**Ein Album je Unterordner:** Im Bestätigungsdialog gibt es unter „Album“ die Wahl *Keins*, *Alle in
+ein Album* oder *Ein Album je Unterordner*. Bei Letzterem listet der Dialog jeden Ordner, der Fotos der
+Auswahl enthält und selbst **keine Unterordner** hat, mit Haken und änderbarem Namen (vorgeschlagen:
+der Ordnername; vorhandene Alben werden erkannt, gleicher Name = ein Album). Ein Ordner mit
+Unterordnern wird nie zum Album – z. B. `2025/` mit `2025/Hochzeit/` und `2025/Party/` ergibt die Alben
+„Hochzeit“ und „Party“, die Fotos direkt in `2025/` kommen in kein Album. Wie beim einzelnen Album
+landet jeweils das Foto oben im Stapel im Album.
+
 Beim Zuordnen bleibt das Foto aus Immich oben im Stapel (die Zeitachse sieht aus wie vorher), ein
 bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter und
 Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom

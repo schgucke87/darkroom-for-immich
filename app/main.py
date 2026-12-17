@@ -3537,7 +3537,8 @@ async def _album_for(name: str, ids: list[str]) -> dict:
     return {"name": name.strip(), "id": al["id"], "created": True, "added": len(ids)}
 
 
-async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, xmp_meta: bool = True, xmp_develop: bool = True):
+async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, xmp_meta: bool = True, xmp_develop: bool = True,
+                       per_file: dict[str, str] | None = None):
     j = importer.apply_state
     try:
         for rel, tid in pairs:
@@ -3557,6 +3558,17 @@ async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, x
             except Exception as e:
                 log.warning("import album %s: %s", album, e)
                 j["album"] = {"name": album, "error": str(getattr(e, "detail", e))[:300]}
+        # one album per folder (names chosen in the dialog; the same name twice is one album)
+        groups: dict[str, list[str]] = {}
+        for x in j["ok"]:
+            if n := (per_file or {}).get(x["file"]):
+                groups.setdefault(n.strip().casefold(), [n.strip()]).append(x.get("top") or x["target"])
+        for name, *gids in groups.values():
+            try:
+                j["albums"].append(await _album_for(name, list(dict.fromkeys(gids))))
+            except Exception as e:
+                log.warning("import album %s: %s", name, e)
+                j["albums"].append({"name": name, "error": str(getattr(e, "detail", e))[:300]})
     finally:
         j["running"] = False
 
@@ -3604,7 +3616,7 @@ async def import_apply(body: dict = Body(...)):
     if importer.apply_state["running"]:
         raise HTTPException(409, "Das Zuordnen läuft schon")
     known = {it["file"]: it for it in importer.state.get("items") or []}
-    todo = []
+    todo, per_file = [], {}
     for p in pairs:
         f, t = (p or {}).get("file"), (p or {}).get("target")
         it = known.get(f)
@@ -3612,12 +3624,17 @@ async def import_apply(body: dict = Body(...)):
         if not it or not it.get("target") or it["target"]["id"] != t or it["status"] not in ("sure", "unsure"):
             raise HTTPException(400, f"Unbekannte Zuordnung: {f}")
         todo.append((f, t))
+        fa = p.get("album")
+        if fa is not None and (not isinstance(fa, str) or len(fa.strip()) > 200):
+            raise HTTPException(400, "Ungültiger Albumname")
+        if fa and fa.strip():
+            per_file[f] = fa.strip()
     album = body.get("album")
     if album is not None and (not isinstance(album, str) or len(album.strip()) > 200):
         raise HTTPException(400, "Ungültiger Albumname")
     album = (album or "").strip() or None
-    importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[], album=None)
-    asyncio.create_task(_import_many(todo, album, body.get("xmpMeta") is not False, body.get("xmpDevelop") is not False))
+    importer.apply_state.update(running=True, done=0, total=len(todo), ok=[], failed=[], album=None, albums=[])
+    asyncio.create_task(_import_many(todo, album, body.get("xmpMeta") is not False, body.get("xmpDevelop") is not False, per_file))
     return _import_view()
 
 

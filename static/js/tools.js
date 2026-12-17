@@ -483,6 +483,8 @@ export function initTools(ctx) {
           toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
             (np ? ` ${np} mit XMP-Voreinstellungen.` : '') +
             (al ? (al.error ? ` Album „${al.name}“ fehlgeschlagen: ${al.error}` : ` Im Album „${al.name}“${al.created ? ' (neu angelegt)' : ''}.`) : '') +
+            (a.albums?.length ? ` ${a.albums.filter((x) => !x.error).length} ${a.albums.length === 1 ? 'Album' : 'Alben'} aus Ordnern (${a.albums.filter((x) => x.created).length} neu).` +
+              (a.albums.some((x) => x.error) ? ` Fehlgeschlagen: ${a.albums.filter((x) => x.error).map((x) => `„${x.name}“`).join(', ')} – ${a.albums.find((x) => x.error).error}` : '') : '') +
             (a.failed.length ? ` ${a.failed.length} fehlgeschlagen: ${a.failed[0].error}` : '') +
             (warn ? ` ${warn} mit Hinweisen (Protokoll).` : ''), { error: !!a.failed.length, ms: 9000 });
         }
@@ -645,7 +647,15 @@ export function initTools(ctx) {
       const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
       // optional: the Immich photos (and the originals) into an album - e.g. named like the folder
       const folder = (this.state.data?.scan?.path || '').split('/').pop();
-      const albumOn = h('input', { type: 'checkbox', id: 'imp-album-on' });
+      const st = this.state;
+      const mode = h('div', { class: 'imp-mode' });
+      let am = st.albumMode || 'none';
+      const radio = (v, label) => {
+        const r = h('input', { type: 'radio', name: 'imp-am', value: v, id: v === 'one' ? 'imp-album-on' : `imp-am-${v}`, checked: am === v });
+        r.addEventListener('change', () => { am = v; sync(); });
+        return h('label', { class: 'row gap' }, r, label);
+      };
+      const albumOn = { get checked() { return am === 'one'; } };
       const albumName = h('input', { type: 'text', id: 'imp-album', list: 'imp-albums', value: folder || this.state.albumName || '', placeholder: 'Albumname', disabled: true, style: 'flex:1;min-width:0' });
       const albumList = h('datalist', { id: 'imp-albums' });
       const albumHint = h('div', { class: 'hint' });
@@ -656,8 +666,55 @@ export function initTools(ctx) {
         albumHint.textContent = !albumOn.checked ? '' : !n ? 'Bitte einen Namen eingeben.' : hit ? `Vorhandenes Album „${hit.name}“ (${hit.count} Fotos) – die Fotos kommen dazu.` : `Neues Album „${n}“ wird angelegt.`;
         go.disabled = albumOn.checked && !n;
       };
-      albumOn.addEventListener('change', () => { albumName.disabled = !albumOn.checked; if (albumOn.checked) albumName.focus(); hint(); });
       albumName.addEventListener('input', hint);
+      // one album per folder: every folder without subfolders (with photos of the selection);
+      // a folder with subfolders is no album - its photos go into none
+      const dirOf = (f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '');
+      const dirs = new Set((st.data?.scan?.items || []).map((it) => dirOf(it.file)));
+      const hasSub = (d) => [...dirs].some((x) => x !== d && (d === '' || x.startsWith(d + '/')));
+      const groups = new Map();
+      for (const it of sel) { const d = dirOf(it.file); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(it); }
+      const leafs = [...groups.keys()].filter((d) => !hasSub(d)).sort((a, b) => a.localeCompare(b, 'de'));
+      const parents = [...groups.keys()].filter((d) => hasSub(d)).sort();
+      const fold = st.folderAlbums || (st.folderAlbums = {});
+      const rootName = (st.data?.scan?.path || '').split('/').pop() || (st.data?.dir || 'Import').split('/').pop();
+      const fRows = leafs.map((d) => {
+        const cfg = fold[d] || (fold[d] = { on: true, name: d ? d.split('/').pop() : rootName });
+        const cb = h('input', { type: 'checkbox', checked: cfg.on });
+        const name = h('input', { type: 'text', value: cfg.name, list: 'imp-albums', placeholder: 'Albumname' });
+        const note = h('span', { class: 'muted small-text' });
+        const n = groups.get(d).length;
+        const row = h('div', { class: 'imp-falb', 'data-dir': d }, cb, h('div', { class: 'imp-falb-main' }, name,
+          h('div', { class: 'muted small-text', title: d || '/' }, `/${d} · ${n} ${n === 1 ? 'Foto' : 'Fotos'} · `, note)));
+        const upd = () => {
+          cfg.on = cb.checked; cfg.name = name.value; name.disabled = !cb.checked; row.classList.toggle('off', !cb.checked);
+          const v = name.value.trim(), hit = known.find((a) => (a.name || '').trim().toLowerCase() === v.toLowerCase());
+          note.textContent = !cb.checked ? 'kein Album' : !v ? 'Name fehlt' : hit ? `vorhandenes Album (${hit.count} Fotos)` : 'neues Album';
+          sync(true);
+        };
+        cb.addEventListener('change', upd); name.addEventListener('input', upd);
+        return { d, cb, name, upd, row };
+      });
+      const fBox = h('div', { class: 'imp-falbs' },
+        leafs.length ? h('div', { class: 'imp-falb-all row gap' }, (() => {
+          const all = h('button', { class: 'small', type: 'button' }, 'Alle');
+          const none = h('button', { class: 'small', type: 'button' }, 'Keine');
+          all.onclick = () => fRows.forEach((r) => { r.cb.checked = true; r.upd(); });
+          none.onclick = () => fRows.forEach((r) => { r.cb.checked = false; r.upd(); });
+          return h('span', { class: 'row gap' }, all, none);
+        })(), h('span', { class: 'muted small-text' }, `${leafs.length} ${leafs.length === 1 ? 'Ordner' : 'Ordner'} ohne Unterordner – Name änderbar, gleicher Name = ein Album`)) : null,
+        h('div', { class: 'imp-falb-list' }, ...fRows.map((r) => r.row)),
+        !leafs.length ? h('div', { class: 'hint' }, 'Keine Ordner ohne Unterordner in der Auswahl.') : null,
+        parents.length ? h('div', { class: 'hint' }, `Nicht als Album (haben Unterordner): ${parents.map((d) => '/' + d).join(', ')} – ${((n) => `${n} ${n === 1 ? 'Foto' : 'Fotos'} von dort ${n === 1 ? 'kommt' : 'kommen'}`)(parents.reduce((n, d) => n + groups.get(d).length, 0))} in kein Album.`) : null);
+      function sync(fromRow) {
+        albumName.disabled = am !== 'one';
+        fBox.classList.toggle('hidden', am !== 'folders');
+        if (!fromRow && am === 'folders') fRows.forEach((r) => r.upd());
+        hint();
+        if (am === 'folders') go.disabled = fRows.some((r) => r.cb.checked && !r.name.value.trim());
+      }
+      mode.append(h('div', {}, 'Album:'), radio('none', 'Keins'), h('div', { class: 'imp-album' }, radio('one', 'Alle in ein Album:'), albumName, albumList),
+        radio('folders', leafs.length > 1 ? `Ein Album je Unterordner (${leafs.length})` : 'Album aus dem Ordner'), fBox);
       // XMP sidecars: metadata into Immich, develop settings as start settings of the original
       const withXmp = sel.filter((it) => it.xmp);
       const xMeta = h('input', { type: 'checkbox', id: 'imp-xmp-meta', checked: this.state.xmpMeta !== false });
@@ -667,14 +724,16 @@ export function initTools(ctx) {
         h('div', {}, `${withXmp.length} ${withXmp.length === 1 ? 'Original hat' : 'Originale haben'} eine XMP-Datei:`),
         h('label', { class: 'row gap' }, xMeta, 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)'),
         h('label', { class: 'row gap' }, xDev, `Entwicklung als Voreinstellung übernehmen (${nDev} mit Zuschnitt/Reglern) – gilt beim Öffnen im Editor, kein Entwurf`)) : null;
-      api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); hint(); }).catch(() => {});
+      api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); sync(); }).catch(() => {});
       go.addEventListener('click', async () => {
         go.disabled = true; cancel.disabled = true;
         const album = albumOn.checked ? albumName.value.trim() : null;
         if (album) this.state.albumName = album;
+        st.albumMode = am;
+        const fa = (it) => { const d = dirOf(it.file), r = am === 'folders' && fRows.find((x) => x.d === d); return r && r.cb.checked ? r.name.value.trim() || null : null; };
         try {
           this.state.xmpMeta = xMeta.checked; this.state.xmpDevelop = xDev.checked;
-          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, xmpMeta: xMeta.checked, xmpDevelop: xDev.checked, items: sel.map((it) => ({ file: it.file, target: it.target.id })) } });
+          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, xmpMeta: xMeta.checked, xmpDevelop: xDev.checked, items: sel.map((it) => ({ file: it.file, target: it.target.id, album: fa(it) })) } });
           modal(null);
           this.render();
           this.poll();
@@ -691,10 +750,11 @@ export function initTools(ctx) {
           h('li', {}, 'Alben, Favorit, Stichwörter und Sichtbarkeit (Archiv, gesperrt) werden übernommen.'),
           h('li', {}, 'Der Sicherungsordner bleibt unverändert.')),
         xmpBox,
-        h('div', { class: 'imp-album' }, h('label', { class: 'row gap', for: 'imp-album-on' }, albumOn, 'Zusätzlich in Album legen:'), albumName, albumList),
+        mode,
         albumHint,
         h('div', { class: 'actions' }, cancel, go),
       ]);
+      sync();
     },
   };
 
