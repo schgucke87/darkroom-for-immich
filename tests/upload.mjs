@@ -160,6 +160,41 @@ ok(byName(await state(), 'DROP_0001.CR3').length === 1, 'and imported');
 await page.click('#up-edit');
 await page.waitForFunction(() => location.hash.startsWith('#/edit/'));
 ok((await page.evaluate(() => location.hash)).includes(byName(await state(), 'DROP_0001.CR3')[0].id), '"Bearbeiten" opens the imported photo');
+// ---- one album per subfolder: Reise has photos and subfolders (no album), Tag1 and Tag2 one each
+const trip = path.join(out, 'uptrip');
+fs.rmSync(trip, { recursive: true, force: true });
+for (const d of ['Reise/Tag1', 'Reise/Tag2']) fs.mkdirSync(path.join(trip, d), { recursive: true });
+const pic = () => Buffer.concat([JPG, crypto.randomBytes(1500)]);
+put(path.join(trip, 'Reise'), 'TRIP_0.JPG', pic());
+put(path.join(trip, 'Reise/Tag1'), 'TRIP_1.JPG', pic());
+put(path.join(trip, 'Reise/Tag2'), 'TRIP_2.JPG', pic());
+put(path.join(trip, 'Reise/Tag2'), 'TRIP_3.JPG', pic());
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell');
+await page.click('#btn-import');
+await page.waitForSelector('#up-dlg');
+if (await page.isVisible('#up-dlg button:has-text("Weitere importieren")')) await page.click('#up-dlg button:has-text("Weitere importieren")');
+await choose('#up-folder', path.join(trip, 'Reise'));
+await page.waitForSelector('#up-album-mode');
+ok(await page.isVisible('#up-album') && await page.inputValue('#up-album-mode') === 'one', 'folders found: one album for all stays the default');
+await page.selectOption('#up-album-mode', 'folders');
+await page.waitForSelector('.up-falbs .imp-falb');
+const fr = await page.$$eval('.up-falbs .imp-falb', (rs) => rs.map((r) => [r.dataset.path, r.querySelector('input[type=text]').value, r.textContent]));
+ok(fr.length === 2 && fr[0][0] === 'Reise/Tag1' && fr[0][1] === 'Tag1' && fr[1][1] === 'Tag2' && /2 Dateien · neues Album/.test(fr[1][2]), 'leaf folders listed ' + JSON.stringify(fr.map((r) => r.slice(0, 2))));
+ok(/Kein Album für Reise \(Ordner mit Unterordnern\)/.test(await page.textContent('.up-falbs')), 'the folder with subfolders gets none');
+await page.fill('.imp-falb[data-path="Reise/Tag2"] input[type=text]', '');
+ok(await page.isDisabled('#up-go'), 'empty album name: cannot start');
+await page.fill('.imp-falb[data-path="Reise/Tag2"] input[type=text]', 'Kartenimport');
+ok(/vorhandenes Album/.test(await page.textContent('.imp-falb[data-path="Reise/Tag2"]')) && !(await page.isDisabled('#up-go')), 'an existing album is recognised');
+await page.screenshot({ path: `${out}/upload-folderalbums.png` });
+await page.click('#up-go');
+await page.waitForSelector('#up-result', { timeout: 30000 });
+const res = await page.$$eval('.up-albres', (x) => x.map((e) => e.textContent));
+st = await state();
+const al = (n) => byName(st, n)[0]?.albums || [];
+ok(res.length === 2 && /„Tag1“ angelegt/.test(res.join()) && /„Kartenimport“ ergänzt/.test(res.join()), 'albums reported ' + JSON.stringify(res));
+ok(al('TRIP_1.JPG').includes('Tag1') && al('TRIP_2.JPG').includes('Kartenimport') && al('TRIP_3.JPG').includes('Kartenimport') && !al('TRIP_0.JPG').length,
+  'photos in their folder albums, the one in Reise in none ' + JSON.stringify(['TRIP_0.JPG', 'TRIP_1.JPG', 'TRIP_2.JPG'].map(al)));
 ok(errs.length === 0, `no page errors ${JSON.stringify(errs)}`);
 
 // ---- phone: no folder button, the way to the memory card explained, CR3 not hidden by the picker

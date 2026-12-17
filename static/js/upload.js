@@ -23,6 +23,8 @@ export function initUpload(ctx) {
     phase: 'pick',    // pick | run | done
     mode: 'stack',    // RAW+JPEG: stack | raw (only the RAW) | both
     album: '',
+    albumMode: 'one', // or 'folders': one album per folder without subfolders
+    folderAlbums: {}, // path -> { on, name }
     root: null, sent: 0, total: 0, cur: -1, stop: false, wait: '', rate: 0, t0: 0, albumRes: null, notes: [],
   };
   let wake = null;
@@ -163,10 +165,27 @@ export function initUpload(ctx) {
         }
         render();
       }
-      if (!st.stop && st.album.trim()) {
-        const ids = [...new Set(order.filter((it) => it.res && !it.res.trashed && !(it.pair && order.includes(it.pair))).map((it) => it.res.top || it.res.id))];
+      const landed = (list) => [...new Set(list.filter((it) => it.res && !it.res.trashed && !(it.pair && order.includes(it.pair))).map((it) => it.res.top || it.res.id))];
+      if (!st.stop && st.albumMode === 'folders' && folderInfo().leafs.length) {
+        // one album per folder (the same name twice: one album)
+        const groups = new Map();
+        for (const f of folderInfo().leafs) {
+          const c = st.folderAlbums[f.path];
+          if (!c?.on || !c.name.trim()) continue;
+          const k = c.name.trim().toLowerCase();
+          if (!groups.has(k)) groups.set(k, { name: c.name.trim(), items: [] });
+          groups.get(k).items.push(...order.filter((it) => it.path === f.path || (it.pair && it.pair.path === f.path)));
+        }
+        st.albumRes = [];
+        for (const g of groups.values()) {
+          const ids = landed(g.items);
+          if (!ids.length) continue;
+          try { st.albumRes.push(await api('/api/upload/album', { method: 'POST', json: { album: g.name, ids } })); } catch (e) { st.albumRes.push({ name: g.name, error: e.message }); }
+        }
+      } else if (!st.stop && st.album.trim()) {
+        const ids = landed(order);
         if (ids.length) {
-          try { st.albumRes = await api('/api/upload/album', { method: 'POST', json: { album: st.album.trim(), ids } }); } catch (e) { st.albumRes = { error: e.message }; }
+          try { st.albumRes = [await api('/api/upload/album', { method: 'POST', json: { album: st.album.trim(), ids } })]; } catch (e) { st.albumRes = [{ name: st.album.trim(), error: e.message }]; }
         }
       }
     } catch (e) {
@@ -179,6 +198,16 @@ export function initUpload(ctx) {
     ctx.reload?.();
     render();
     if (!st.root?.isConnected) toast(st.stop ? 'Import angehalten' : summary(), { ms: 8000 });
+  }
+
+  // the folders of the chosen files: those without subfolders can each become an album
+  function folderInfo() {
+    const paths = [...new Set(st.items.map((it) => it.path))];
+    const hasSub = (p) => paths.some((x) => x !== p && (p === '' || x.startsWith(p + '/')));
+    const count = (p) => st.items.filter((it) => it.path === p).length;
+    const leafs = paths.filter((p) => p && !hasSub(p)).sort((a, b) => a.localeCompare(b, 'de')).map((p) => ({ path: p, n: count(p) }));
+    const parents = paths.filter((p) => hasSub(p) || !p).map((p) => ({ path: p, n: count(p) })).filter((x) => x.n);
+    return { leafs, parents };
   }
 
   async function one(it) {
@@ -254,7 +283,7 @@ export function initUpload(ctx) {
     if (st.items.length) {
       const parts = [c.raw && `${c.raw} RAW`, c.img && `${c.img} JPEG/Bilder`, c.vid && `${c.vid} Videos`].filter(Boolean).join(', ');
       r.append(h('div', { class: 'up-sum', id: 'up-sum' }, h('b', {}, `${st.items.length} ${st.items.length === 1 ? 'Datei' : 'Dateien'}`), ` · ${fmtBytes(c.bytes)} · ${parts}`,
-        h('button', { class: 'small link', onclick: () => { st.items = []; st.notes = []; render(); } }, 'Leeren')));
+        h('button', { class: 'small link', onclick: () => { st.items = []; st.notes = []; st.folderAlbums = {}; render(); } }, 'Leeren')));
       if (pairs) {
         const sel = h('select', { id: 'up-mode', onchange: () => { st.mode = sel.value; render(); } },
           h('option', { value: 'stack' }, 'Stapeln – JPEG oben, RAW als Original darunter'),
@@ -265,8 +294,40 @@ export function initUpload(ctx) {
       }
       const al = h('input', { id: 'up-album', type: 'text', list: 'up-albums', placeholder: 'kein Album', value: st.album, maxlength: 200,
         oninput: () => { st.album = al.value; } });
-      const dl = h('datalist', { id: 'up-albums' }, ...(ctx.albums?.() || []).map((a) => h('option', { value: a.name })));
-      r.append(h('label', { class: 'up-row' }, h('span', {}, 'Album'), al, dl));
+      const known = ctx.albums?.() || [];
+      const dl = h('datalist', { id: 'up-albums' }, ...known.map((a) => h('option', { value: a.name })));
+      const fi = folderInfo();
+      const folders = fi.leafs.length > 0;
+      if (!folders && st.albumMode === 'folders') st.albumMode = 'one';
+      if (folders) {
+        const ms = h('select', { id: 'up-album-mode', onchange: () => { st.albumMode = ms.value; render(); } },
+          h('option', { value: 'one' }, 'Ein Album für alle'),
+          h('option', { value: 'folders' }, fi.leafs.length > 1 ? `Ein Album je Unterordner (${fi.leafs.length})` : 'Album aus dem Ordner'));
+        ms.value = st.albumMode;
+        r.append(h('label', { class: 'up-row' }, h('span', {}, 'Alben'), ms));
+      }
+      if (st.albumMode === 'folders' && folders) {
+        const rows = fi.leafs.map((f) => {
+          const c = st.folderAlbums[f.path] || (st.folderAlbums[f.path] = { on: true, name: f.path.split('/').pop() });
+          const cb = h('input', { type: 'checkbox', checked: c.on });
+          const nm = h('input', { type: 'text', value: c.name, list: 'up-albums', maxlength: 200, placeholder: 'Albumname', disabled: !c.on });
+          const note = h('span', {});
+          const row = h('div', { class: 'imp-falb' + (c.on ? '' : ' off'), 'data-path': f.path }, cb, h('div', { class: 'imp-falb-main' }, nm,
+            h('div', { class: 'muted small-text', title: f.path }, `${f.path} · ${f.n} ${f.n === 1 ? 'Datei' : 'Dateien'} · `, note)));
+          const upd = () => {
+            c.on = cb.checked; c.name = nm.value; nm.disabled = !c.on; row.classList.toggle('off', !c.on);
+            const v = nm.value.trim(), hit = known.find((a) => (a.name || '').trim().toLowerCase() === v.toLowerCase());
+            note.textContent = !c.on ? 'kein Album' : !v ? 'Name fehlt' : hit ? 'vorhandenes Album' : 'neues Album';
+            const go = st.root?.querySelector('#up-go');
+            if (go) go.disabled = !plan().order.length || fi.leafs.some((x) => st.folderAlbums[x.path].on && !st.folderAlbums[x.path].name.trim());
+          };
+          cb.addEventListener('change', upd); nm.addEventListener('input', upd);
+          queueMicrotask(upd);
+          return row;
+        });
+        r.append(dl, h('div', { class: 'imp-falbs up-falbs' }, h('div', { class: 'imp-falb-list' }, ...rows),
+          fi.parents.length ? h('div', { class: 'hint small-text' }, `Kein Album für ${fi.parents.map((p) => p.path ? p.path : 'einzeln gewählte Dateien').join(', ')} (${fi.parents.some((p) => p.path) ? 'Ordner mit Unterordnern' : 'ohne Ordner'}).`) : null));
+      } else r.append(h('label', { class: 'up-row' }, h('span', {}, 'Album'), al, dl));
       r.append(h('div', { class: 'hint small-text' }, 'Ein neuer Name legt das Album an, ein vorhandener ergänzt es. Was schon in Immich ist, wird übersprungen; ein abgebrochener Import geht weiter, wenn du dieselben Dateien wieder wählst.'));
     }
     for (const n of st.notes) r.append(h('div', { class: 'hint small-text' }, n));
@@ -296,7 +357,7 @@ export function initUpload(ctx) {
       return;
     }
     r.append(h('div', { class: 'up-sum', id: 'up-result' }, summary()));
-    if (st.albumRes) r.append(h('div', { class: 'hint' }, st.albumRes.error ? `Album: ${st.albumRes.error}` : `Album „${st.albumRes.name}“ ${st.albumRes.created ? 'angelegt' : 'ergänzt'}`));
+    for (const a of st.albumRes || []) r.append(h('div', { class: 'hint up-albres' }, a.error ? `Album „${a.name}“: ${a.error}` : `Album „${a.name}“ ${a.created ? 'angelegt' : 'ergänzt'}`));
     const bad = run.filter((it) => it.error || it.skip || it.res?.trashed);
     if (bad.length) {
       r.append(h('ul', { class: 'up-errs' }, ...bad.slice(0, 50).map((it) => h('li', {}, h('b', {}, it.name), ': ',
@@ -304,8 +365,8 @@ export function initUpload(ctx) {
     }
     const first = run.find((it) => it.res && !it.res.trashed);
     r.append(h('div', { class: 'actions' },
-      h('button', { onclick: () => { st.phase = 'pick'; st.items = []; st.notes = []; st.run = null; render(); } }, 'Weitere importieren'),
-      st.albumRes?.id ? h('button', { onclick: () => { modal(null); ctx.openAlbum?.(st.albumRes.id); } }, 'Album öffnen') : null,
+      h('button', { onclick: () => { st.phase = 'pick'; st.items = []; st.notes = []; st.folderAlbums = {}; st.run = null; render(); } }, 'Weitere importieren'),
+      st.albumRes?.length === 1 && st.albumRes[0].id ? h('button', { onclick: () => { modal(null); ctx.openAlbum?.(st.albumRes[0].id); } }, 'Album öffnen') : null,
       first ? h('button', { class: 'primary', id: 'up-edit', onclick: () => { modal(null); ctx.openEdit?.(first.res.top || first.res.id); } }, 'Bearbeiten') : null));
   }
 
