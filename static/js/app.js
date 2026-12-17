@@ -1773,7 +1773,7 @@ function renderViewerVersions() {
   const others = fam.others || [];
   const cur = fam.versions.find((v) => v.editId === S.vid);
   const curOther = others.find((o) => o.id === S.vid);
-  const origLabel = fam.originalLabel || 'Original';
+  const origLabel = fam.originalKind || fam.originalLabel || 'Original';
   const count = others.length ? `${1 + n + others.length} im Stapel` : `${n} ${n === 1 ? 'Version' : 'Versionen'}`;
   $('#v-vers-title').textContent = open ? count : `${cur ? cur.name : curOther ? curOther.label : origLabel} · ${count}`;
   $('#v-vers-head').title = open ? 'Einklappen' : (others.length ? 'Fotos im Stapel zeigen' : 'Versionen zeigen');
@@ -1794,10 +1794,13 @@ function renderViewerVersions() {
     return wrap;
   };
   const topMark = (id) => (fam.top === id ? ' · oben' : '');
-  strip.append(item(fam.original, origLabel, !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null, others.length > 0 && !n));
+  strip.append(item(fam.original, origLabel, fam.originalKind ? `${fam.originalExt || ''}${fam.originalFrom ? ` aus ${fam.originalFrom}` : ''}${others.length ? topMark(fam.original) : ''}` : !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null, others.length > 0 && !n));
   for (const v of fam.versions) strip.append(item(v.editId, v.name, (v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '') + (others.length ? topMark(v.editId) : ''), v));
   for (const o of others) {
-    const el = item(o.id, o.label, o.top ? 'oben im Stapel' : '', null, true);
+    // a version of another photo of the stack (e.g. an older edit of the camera RAW): deleted as a version
+    const ov = o.source ? { editId: o.id, name: o.of ? `${o.label} von ${o.of}` : o.label } : null;
+    const el = item(o.id, o.label, [o.of ? `von ${o.of}` : '', o.from ? `aus ${o.from}` : '', o.top ? (o.of ? 'oben' : 'oben im Stapel') : ''].filter(Boolean).join(' · '), null, !o.versions); // (versions build on it: those go first)
+    if (ov && el.querySelector('.vv-del')) el.querySelector('.vv-del').onclick = (e) => { e.stopPropagation(); viewerDeleteVersion({ original: o.source, versions: [], others: [], foreign: true }, ov); };
     el.querySelector('.vv-item').title = `${o.name || o.label} ansehen`;
     strip.append(el);
   }
@@ -1826,7 +1829,10 @@ async function viewerDeleteVersion(fam, v) {
       replaceHash(`#/view/${next}`);
       return;
     }
-    if (S.vInfo?.family === fam) {
+    if (fam.foreign) { // a version of another photo of the stack: read the picker again
+      const vid = S.vid, r = await api(`/api/exif/${vid}`);
+      if (S.vid === vid) { S.vInfo = r; renderViewerBar(); renderViewerInfo(); }
+    } else if (S.vInfo?.family === fam) {
       fam.versions = fam.versions.filter((x) => x.editId !== v.editId);
       if (!fam.versions.length && !fam.others?.length) S.vInfo.family = null;
       if (S.vInfo.darkroom?.versions) S.vInfo.darkroom.versions = fam.versions.length || null;

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2] || '.';
 const base = process.env.APP || 'http://localhost:8080', mock = process.env.MOCK || 'http://localhost:2283';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const H = { 'x-api-key': 'test-key' }, J = { ...H, 'content-type': 'application/json' };
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const state = () => fetch(mock + '/mock/state', { headers: H }).then((r) => r.json());
@@ -22,6 +23,18 @@ for (const [k, v] of Object.entries({ fileCreatedAt: cr2.fileCreatedAt, fileModi
 const jpg = await (await fetch(`${mock}/api/assets`, { method: 'POST', headers: H, body: fd })).json();
 await fetch(`${mock}/api/assets/${cr2.id}/metadata`, { method: 'PUT', headers: J, body: JSON.stringify({ items: [{ key: 'darkroom', value: { importedFor: jpg.id } }] }) });
 await fetch(`${mock}/api/stacks`, { method: 'POST', headers: J, body: JSON.stringify({ assetIds: [jpg.id, cr2.id] }) });
+const saveVersion = async (id, name) => {
+  const p = await browser.newPage();
+  await p.goto(base + '/');
+  const r = await p.evaluate(async (id) => (await fetch(`/api/export/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ recipe: { exposure: 0.4 }, mode: 'duplicate', stack: true }) })).json(), id);
+  for (let k = 0; k < 60 && !(await byName(name)); k++) await p.waitForTimeout(1000);
+  await p.close();
+  ok(!!(await byName(name)), `version ${name} saved ${JSON.stringify(r).slice(0, 60)}`);
+};
+// an older edit of the camera RAW (its Version 1 lies in the stack too)
+await saveVersion(cr2.id, 'IMG_0001_edit.jpg');
+const cr2v = await byName('IMG_0001_edit.jpg');
 // AI denoise of the RAW
 const job = await (await fetch(base + '/api/denoise', { method: 'POST', headers: J, body: JSON.stringify({ ids: [cr2.id], strength: 50 }) })).json();
 for (let k = 0; k < 120; k++) {
@@ -32,24 +45,17 @@ for (let k = 0; k < 120; k++) {
 const dng = await byName('IMG_0001-Enhanced-NR.dng');
 ok(!!dng, 'denoised DNG made');
 
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-// a version of the DNG, saved like the editor does
-{
-  const p = await browser.newPage();
-  await p.goto(base + '/');
-  const r = await p.evaluate(async (id) => (await fetch(`/api/export/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ recipe: { exposure: 0.4 }, mode: 'duplicate', stack: true }) })).json(), dng.id);
-  for (let k = 0; k < 60 && !(await byName('IMG_0001-Enhanced-NR_edit.jpg')); k++) await p.waitForTimeout(1000);
-  await p.close();
-  ok(!!(await byName('IMG_0001-Enhanced-NR_edit.jpg')), `version saved ${JSON.stringify(r).slice(0, 80)}`);
-}
+// a version of the DNG, saved like the editor does (it goes on top)
+await saveVersion(dng.id, 'IMG_0001-Enhanced-NR_edit.jpg');
 // leftovers in the metadata: the CR2 names a version that is gone, the JPG one saved over itself;
 // neither may make it the 'original' of the stack when it is viewed
 const putMeta = (id, value) => fetch(`${mock}/api/assets/${id}/metadata`, { method: 'PUT', headers: J, body: JSON.stringify({ items: [{ key: 'darkroom', value }] }) });
-await putMeta(cr2.id, { importedFor: jpg.id, versions: [{ editId: '00000000-0000-4000-8000-00000000dead', n: 1 }] });
+const getMeta = (id) => fetch(`${mock}/api/assets/${id}/metadata/darkroom`, { headers: H }).then((r) => r.json()).then((x) => x.value ?? x);
+const cm = await getMeta(cr2.id);
+await putMeta(cr2.id, { ...cm, importedFor: jpg.id, versions: [...cm.versions, { editId: '00000000-0000-4000-8000-00000000dead', n: 2 }] });
 await putMeta(jpg.id, { versions: [{ editId: jpg.id, n: 1 }], editId: jpg.id });
 const st0 = await stackOf(cr2.id);
-ok(st0 && st0.names.length === 4, `stack of 4 ${JSON.stringify(st0?.names)}`);
+ok(st0 && st0.names.length === 5, `stack of 5 ${JSON.stringify(st0?.names)}`);
 
 const ctx = await browser.newContext({ viewport: { width: 790, height: 760 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true,
   userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10 Pro Fold) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36' });
@@ -76,7 +82,7 @@ const top0 = g.stageTop;
 
 // switching between the photos of the stack: stays, viewer does not move
 const items = await p.$$eval('#v-vers .vv-item', (bs) => bs.map((x) => ({ id: x.dataset.id, label: x.querySelector('.vv-label').textContent })));
-ok(items.length === 4, `4 photos in the picker ${JSON.stringify(items.map((i) => i.label))}`);
+ok(items.length === 5 && items[0].id === dng.id && /^Entrauscht.*DNG aus CR2/.test(items[0].label) && items[1].label.startsWith('Version 1') && items.some((i) => i.id === cr2v.id && /von CR2/.test(i.label)), `5 photos in the picker, the denoised DNG first and named so, the RAW's version marked ${JSON.stringify(items.map((i) => i.label))}`);
 for (const it of [...items].reverse()) {
   await p.tap(`#v-vers .vv-item[data-id="${it.id}"]`);
   const seen = new Set(), orders = new Set();
@@ -93,19 +99,24 @@ for (const it of [...items].reverse()) {
 // delete: every photo but the one the version builds on
 const dels = await p.$$eval('#v-vers .vv-cell', (cs) => cs.map((c) => [c.querySelector('.vv-item').dataset.id, !!c.querySelector('.vv-del')]));
 const canDel = Object.fromEntries(dels);
-ok(!canDel[dng.id] && canDel[cr2.id] && canDel[jpg.id] && dels.filter((d) => d[1]).length === 3, `delete offered for version, CR2 and JPG, not the DNG ${JSON.stringify(dels.map((d) => d[1]))}`);
+ok(!canDel[dng.id] && !canDel[cr2.id] && canDel[jpg.id] && canDel[cr2v.id] && dels.filter((d) => d[1]).length === 3, `delete offered for the versions and the JPG, not DNG and CR2 (versions build on them) ${JSON.stringify(dels.map((d) => d[1]))}`);
 const refused = await p.evaluate(async (id) => (await fetch(`/api/stack-member/${id}`, { method: 'DELETE' })).status, dng.id);
 ok(refused === 409, `server refuses deleting the DNG the version builds on (${refused})`);
 // the JPG (viewed): goes to the trash, the viewer goes on with the stack
 await p.tap(`#v-vers .vv-item[data-id="${jpg.id}"]`);
 await p.waitForFunction((id) => window.__darkroom.vid === id, jpg.id);
 await p.tap(`#v-vers .vv-cell:has(.vv-item[data-id="${jpg.id}"]) .vv-del`);
-await p.waitForFunction((id) => window.__darkroom.vid && window.__darkroom.vid !== id && document.querySelectorAll('#v-vers .vv-item').length === 3, jpg.id, { timeout: 15000 });
+await p.waitForFunction((id) => window.__darkroom.vid && window.__darkroom.vid !== id && document.querySelectorAll('#v-vers .vv-item').length === 4, jpg.id, { timeout: 15000 });
 let st = await state();
 let sk = await stackOf(cr2.id);
-ok(st.assets[jpg.id].isTrashed && sk.names.length === 3 && !sk.names.includes('IMG_0001.JPG'), `JPG in the trash, stack of 3 ${JSON.stringify(sk)}`);
-// the CR2 (not viewed): picker updates in place
+ok(st.assets[jpg.id].isTrashed && sk.names.length === 4 && !sk.names.includes('IMG_0001.JPG'), `JPG in the trash, stack of 4 ${JSON.stringify(sk)}`);
+// the RAW's version (not viewed), then the RAW itself: the picker updates in place
 const viewing = await p.evaluate(() => window.__darkroom.vid);
+await p.tap(`#v-vers .vv-cell:has(.vv-item[data-id="${cr2v.id}"]) .vv-del`);
+await p.waitForFunction((id) => document.querySelectorAll('#v-vers .vv-item').length === 3
+  && document.querySelector(`#v-vers .vv-cell:has(.vv-item[data-id="${id}"]) .vv-del`), cr2.id, { timeout: 15000 });
+st = await state();
+ok(st.assets[cr2v.id].isTrashed && (await p.evaluate(() => window.__darkroom.vid)) === viewing, 'the RAW\'s version in the trash, now the RAW can be deleted');
 await p.tap(`#v-vers .vv-cell:has(.vv-item[data-id="${cr2.id}"]) .vv-del`);
 await p.waitForFunction(() => document.querySelectorAll('#v-vers .vv-item').length === 2, null, { timeout: 15000 });
 st = await state(); sk = await stackOf(dng.id);

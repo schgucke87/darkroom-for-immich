@@ -1589,21 +1589,57 @@ async def _stack_family(a: dict, family: dict | None) -> dict | None:
     mem.sort(key=lambda m: m["id"] != top)
     metas = await asyncio.gather(*(immich.get_metadata(m["id"], META_KEY) for m in mem), return_exceptions=True)
     mm = {m["id"]: (x if isinstance(x, dict) else {}) for m, x in zip(mem, metas)}
-    if not family:
-        own = await asyncio.gather(*(_own_versions(mm[m["id"]], m["id"]) for m in mem))
-        ov = {m["id"]: o for m, o in zip(mem, own)}
-        orig = next((m["id"] for m in mem if ov[m["id"]]), None) \
-            or next((mm[m["id"]]["sourceId"] for m in mem if mm[m["id"]].get("sourceId") in mm), None) \
+    # the 'original' of the picker is the same whichever photo of the stack is viewed: the one
+    # whose version is on top, else the one with the newest version (others with versions of
+    # their own, e.g. an older edit of the camera RAW, follow with them)
+    own = await asyncio.gather(*(_own_versions(mm[m["id"]], m["id"]) for m in mem))
+    ov = {m["id"]: o for m, o in zip(mem, own) if o}
+    newest = lambda i: max((v.get("savedAt") or "") for v in ov[i])
+    orig = next((i for i in ov if any(v["editId"] == top for v in ov[i])), None) \
+        or (max(ov, key=newest) if ov else None)
+    if orig:
+        family = {"original": orig, "versions": ov[orig]}
+    elif not family or family["original"] not in mm:
+        orig = next((mm[m["id"]]["sourceId"] for m in mem if mm[m["id"]].get("sourceId") in mm), None) \
             or next((m["id"] for m in mem if mm[m["id"]].get("importedFor")), None)
-        family = {"original": orig or top or mem[0]["id"], "versions": ov.get(orig) or (await _live_versions(mm[orig]) if orig else [])}
+        family = {"original": orig or top or mem[0]["id"], "versions": await _live_versions(mm[orig]) if orig else []}
         if not orig:  # e.g. a burst: no original among them
             family["originalLabel"] = _ext_label(next((m.get("originalFileName") for m in mem if m["id"] == family["original"]), None))
     known = {family["original"], *(v.get("editId") for v in family["versions"])}
     names = {m["id"]: m.get("originalFileName") for m in mem}
     family["originalExt"] = _ext_label(names.get(family["original"]))
     family["top"] = top
-    family["others"] = [{"id": m["id"], "label": _ext_label(m.get("originalFileName")), "name": m.get("originalFileName"),
-                         "top": m["id"] == top} for m in mem if m["id"] not in known]
+
+    # photos made from others (AI denoise, HDR, panorama) are no second 'original': named by what they are
+    def made(i):
+        m = (mm.get(i) or {}).get("merged") or {}
+        kind = {"denoise": "Entrauscht", "hdr": "HDR"}.get(m.get("kind"), "Panorama" if m.get("kind") else None)
+        srcs = [x for x in (m.get("sources") or []) if x in names]
+        return kind, (_ext_label(names[srcs[0]]) if kind and len(srcs) == 1 else None)
+
+    def lab(i):
+        return made(i)[0] or _ext_label(names.get(i))
+    k, frm = made(family["original"])
+    if k:
+        family["originalKind"], family["originalFrom"] = k, frm
+    rest = [m["id"] for m in mem if m["id"] not in known]
+    src = {i: mm[i].get("sourceId") for i in rest if mm[i].get("sourceId")}
+    order = []
+    for i in rest:  # each photo followed by its own versions
+        if src.get(i) in rest:
+            continue
+        order.append(i)
+        order += [k for k in rest if src.get(k) == i]
+
+    def entry(i):
+        kind, frm = made(i)
+        e = {"id": i, "label": kind or _ext_label(names[i]), "name": names[i], "top": i == top, "versions": len(ov.get(i, []))}
+        if kind:
+            e["from"] = frm
+        if i in src:  # a version of another photo of the stack (or of one outside it)
+            e.update(label=f"Version {mm[i].get('version') or 1}", source=src[i], of=lab(src[i]) if src[i] in names else None)
+        return e
+    family["others"] = [entry(i) for i in order]
     return family
 
 

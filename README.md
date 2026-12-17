@@ -452,6 +452,10 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   Handy, Kamera-RAW, entrauschtes DNG …) haben ein 🗑 – nur das Foto, auf dem gespeicherte Versionen
   aufbauen, nicht, solange es diese Versionen gibt. Der Pfeil klappt die Leiste ein – das bleibt
   gespeichert; sie sitzt immer über dem Filmstreifen.
+  Die Reihenfolge ist fest, egal welches Foto des Stapels man gerade ansieht. Vorne steht das Foto, dessen
+  Version oben im Stapel liegt. Ein KI-entrauschtes DNG heißt „Entrauscht“ (z. B. „DNG aus CR2“), ein
+  HDR „HDR“ und ein Panorama „Panorama“, statt als zweites „Original“ zu erscheinen. Ältere Versionen
+  anderer Fotos des Stapels stehen direkt hinter ihrem Foto, als „Version 1 · von CR2“.
   Die Leiste zeigt auch die übrigen Fotos eines Immich-Stapels – etwa das iCloud-JPEG und das per
   *Originale zuordnen* daneben gelegte Kamera-Original (beschriftet mit Dateityp, „oben im Stapel“ markiert
   das Titelbild); sie erscheint daher auch ohne gespeicherte Versionen.
