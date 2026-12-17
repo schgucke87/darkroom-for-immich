@@ -18,7 +18,7 @@ from pathlib import Path
 
 log = logging.getLogger("darkroom.backup")
 
-FILES = ["presets.json", "auto-presets.json", "server_settings.json", "ai_settings.json", "shared_settings.json", "client_settings.json"]
+FILES = ["presets.json", "auto-presets.json", "server_settings.json", "ai_settings.json", "shared_settings.json", "client_settings.json", "start_presets.json"]
 DIRS = ["drafts"]
 NAME_RE = re.compile(r"^darkroom-backup-\d{8}-\d{6}(-[a-z0-9-]{1,24})?\.zip$")
 MAX_IMPORT = 200 << 20          # a backup is small (JSON); refuse anything huge

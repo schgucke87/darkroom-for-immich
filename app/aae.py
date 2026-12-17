@@ -1,0 +1,280 @@
+"""Apple .AAE sidecars (IMG_1234.AAE next to IMG_1234.CR2, as a Photos export
+writes them): the edits made in Photos / iPhoto / Aperture, translated into a
+Darkroom recipe as start settings.
+
+An AAE is a property list; for edits of the "com.apple.photo" format the
+adjustments are raw-deflated JSON in adjustmentData.  Two flavours exist:
+
+* Photos (macOS / iOS): {"identifier": "Crop" | "SmartTone" | "SmartColor" |
+  "Effect" | ..., "settings": {...}}
+* iPhoto / Aperture ("com.apple.OSX.legacy"): {"identifier":
+  "RKExposureOperation" | "RKEnhanceOperation" | ..., "settings":
+  {"inputKeys": {...}}}
+
+Crop and straightening are taken over geometrically, the sliders only
+approximately: Apple's tone mapping is not ours.  Markup (drawings) and other
+formats are recognised but not translated.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import plistlib
+import zlib
+from pathlib import Path
+
+log = logging.getLogger("darkroom.aae")
+
+QUARTERS = {1: 0, 6: 1, 3: 2, 8: 3}  # EXIF orientation -> clockwise quarter turns
+MAX_BYTES = 4 << 20
+
+# effects of Photos (iOS 7+ filter names, "3D..." since iOS 13): German label and the
+# settings that come closest at full intensity
+EFFECTS: dict[str, tuple[str, dict]] = {
+    "Vivid": ("Lebendig", {"vibrance": 30, "contrast": 12}),
+    "VividWarm": ("Lebendig warm", {"vibrance": 30, "contrast": 12, "temp": 12}),
+    "VividCool": ("Lebendig kühl", {"vibrance": 30, "contrast": 12, "temp": -12}),
+    "Dramatic": ("Dramatisch", {"contrast": 25, "highlights": -30, "shadows": 20, "clarity": 20, "saturation": -15}),
+    "DramaticWarm": ("Dramatisch warm", {"contrast": 25, "highlights": -30, "shadows": 20, "clarity": 20, "saturation": -15, "temp": 12}),
+    "DramaticCool": ("Dramatisch kühl", {"contrast": 25, "highlights": -30, "shadows": 20, "clarity": 20, "saturation": -15, "temp": -12}),
+    "Mono": ("Mono", {"saturation": -100}),
+    "Silvertone": ("Silberton", {"saturation": -100, "contrast": 15, "whites": 10}),
+    "Noir": ("Schwarz", {"saturation": -100, "contrast": 45, "blacks": -20}),
+    "Chrome": ("Chrom", {"contrast": 15, "saturation": 15}),
+    "Fade": ("Verblassen", {"contrast": -25, "saturation": -20, "blacks": 25}),
+    "Instant": ("Sofortbild", {"contrast": -10, "temp": 10, "blacks": 15}),
+    "Process": ("Prozess", {"contrast": 10, "temp": -10, "tint": 6, "saturation": -10}),
+    "Transfer": ("Transfer", {"contrast": -10, "temp": 8, "saturation": -15}),
+    "Tonal": ("Tonal", {"saturation": -100, "contrast": -10}),
+}
+LABELS = {  # what is recognised but not translated
+    "Retouch": "Retuschieren", "RedEye": "Rote Augen", "RKRetouchOperation": "Retuschieren",
+    "RKRedEyeOperation": "Rote Augen", "DepthEffect": "Tiefeneffekt", "Portrait": "Porträtlicht",
+    "PortraitVideo": "Porträtvideo", "Mute": "Ton aus", "Trim": "Videoschnitt", "SlowMotion": "Zeitlupe",
+    "LivePhotoKeyFrame": "Live-Foto-Titelbild", "AutoLoop": "Endlosschleife", "HighResolutionFusion": "Fusion",
+    "RKSepiaOperation": "Sepia", "RKLevelsOperation": "Tonwerte", "RKCurvesOperation": "Kurven",
+}
+MONO = {"Schwarz-Weiß"} | {f"Filter „{v[0]}“" for v in EFFECTS.values() if v[1].get("saturation") == -100}
+SILENT = {"RKRawDecodeOperation", "RawNoiseReduction", "Source", "SourceSelect", "RAW", "Orientation"}
+
+
+def read(path: Path) -> dict | None:
+    """the decoded adjustments, {"unsupported": label} for other AAE formats,
+    None for files that are no AAE at all"""
+    try:
+        if path.stat().st_size > MAX_BYTES:
+            return None
+        p = plistlib.loads(path.read_bytes())
+    except Exception as e:
+        log.info("aae %s: %s", path.name, e)
+        return None
+    if not isinstance(p, dict):
+        return None
+    fmt = str(p.get("adjustmentFormatIdentifier") or "")
+    if fmt != "com.apple.photo":
+        return {"unsupported": "Markierungen" if "Markup" in fmt else (fmt or "unbekannt")}
+    try:
+        d = json.loads(zlib.decompress(p["adjustmentData"], -15, MAX_BYTES * 4))
+    except Exception:
+        try:
+            d = json.loads(zlib.decompress(p["adjustmentData"]))
+        except Exception as e:
+            log.info("aae %s: %s", path.name, e)
+            return {"unsupported": "nicht lesbar"}
+    if not isinstance(d, dict):
+        return {"unsupported": "nicht lesbar"}
+    d["editor"] = str(p.get("adjustmentEditorBundleID") or "")
+    return d
+
+
+def _f(s: dict, *keys, default=0.0) -> float:
+    for k in keys:
+        v = s.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+    return default
+
+
+def _crop(x, y, w, h, mw, mh, k: int):
+    """Apple crop in pixels of the oriented master (Core Image: origin at the
+    bottom left) -> Darkroom [x, y, w, h], normalised, top-left origin, then k
+    further clockwise quarter turns"""
+    if mw <= 0 or mh <= 0 or w <= 0 or h <= 0:
+        return None
+    l, r = x / mw, (x + w) / mw
+    tp, b = 1 - (y + h) / mh, 1 - y / mh
+    for _ in range(k % 4):
+        l, tp, r, b = 1 - b, l, 1 - tp, r
+    l, tp, r, b = max(0.0, l), max(0.0, tp), min(1.0, r), min(1.0, b)
+    if r - l < 0.01 or b - tp < 0.01 or (l < 1e-3 and tp < 1e-3 and r > 1 - 1e-3 and b > 1 - 1e-3):
+        return None
+    return [round(l, 6), round(tp, 6), round(r - l, 6), round(b - tp, 6)]
+
+
+def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: float | None = None) -> tuple[dict, list[str]]:
+    """adjustments -> partial Darkroom recipe and short German notes (what was
+    taken over; things that were not end in "nicht übernommen")"""
+    if not d or d.get("unsupported") or not isinstance(d.get("adjustments"), list):
+        return {}, []
+    clamp = lambda v, lo=-100, hi=100: max(lo, min(hi, v))  # noqa: E731
+    acc: dict[str, float] = {}
+    notes: list[str] = []
+    skipped: list[str] = []
+    geo: dict = {}
+    md = d.get("metadata") or {}
+    mw, mh = _f(md, "masterWidth"), _f(md, "masterHeight")
+    o_meta = int(_f(md, "orientation", default=1)) or 1
+    o_final = o_meta
+    crop_px = None
+    extra: dict = {}
+
+    def add(key, v):
+        acc[key] = acc.get(key, 0.0) + v
+
+    def note(n):
+        if n not in notes:
+            notes.append(n)
+
+    for a in d["adjustments"]:
+        if not isinstance(a, dict) or a.get("enabled") is False:
+            continue
+        ident = str(a.get("identifier") or "")
+        s = a.get("settings") or {}
+        if not isinstance(s, dict):
+            continue
+        if s.get("enabled") is False:
+            continue
+        k = s.get("inputKeys") if isinstance(s.get("inputKeys"), dict) else s
+        if ident in ("Orientation",):
+            o_final = int(_f(s, "value", default=o_final)) or o_final
+        elif ident in ("Crop", "RKCropOperation", "RKStraightenCropOperation"):
+            w, h = _f(k, "width", "inputWidth"), _f(k, "height", "inputHeight")
+            if w > 0 and h > 0:
+                crop_px = (_f(k, "xOrigin", "inputXOrigin"), _f(k, "yOrigin", "inputYOrigin"), w, h)
+            ang = _f(k, "straightenAngle", "inputStraightenAngle", "inputAngle", "inputRotation")
+            if abs(ang) > 0.01:
+                geo["angle"] = round(max(-45.0, min(45.0, -ang)), 3)
+                note("Ausrichten")
+            if abs(_f(k, "pitch")) > 1e-3 or abs(_f(k, "yaw")) > 1e-3:
+                skipped.append("Perspektive")
+        elif ident == "SmartTone":
+            L = _f(k, "inputLight")
+            add("exposure", 0.8 * L + _f(k, "offsetExposure") + 0.5 * _f(k, "offsetBrightness"))
+            add("shadows", 25 * L + 100 * _f(k, "offsetShadows"))
+            add("contrast", 60 * _f(k, "offsetContrast"))
+            add("highlights", 100 * _f(k, "offsetHighlights"))
+            add("blacks", -100 * _f(k, "offsetBlackPoint"))
+            ll = _f(k, "offsetLocalLight")
+            add("shadows", 30 * ll), add("highlights", -30 * ll), add("clarity", 15 * ll)
+            note("Licht")
+        elif ident == "SmartColor":
+            c = _f(k, "inputColor")
+            if c <= -0.99:
+                add("saturation", -100)
+            else:
+                add("saturation", 50 * c + 100 * _f(k, "offsetSaturation"))
+                add("vibrance", 30 * c + 100 * _f(k, "offsetContrast"))
+            add("temp", 30 * _f(k, "offsetCast"))
+            note("Farbe")
+        elif ident in ("SmartBlackAndWhite", "RKBlackAndWhiteOperation"):
+            add("saturation", -200)
+            add("contrast", 40 * _f(k, "inputTone", "offsetTone"))
+            g = _f(k, "inputGrain", "offsetGrain")
+            if g > 0:
+                extra["grain"] = {"amount": round(clamp(100 * g, 0, 100)), "size": 25}
+            note("Schwarz-Weiß")
+        elif ident in ("WhiteBalance", "RKWhiteBalanceOperation"):
+            kel = _f(k, "warmTemp", "inputTemperature")
+            tint = _f(k, "warmTint", "inputTint", "tint")
+            if kel > 1000 and as_shot_kelvin and as_shot_kelvin > 1000:
+                add("temp", 0.6 * (1e6 / as_shot_kelvin - 1e6 / kel))
+            if abs(tint) > 1e-3:
+                add("tint", 0.6 * tint if abs(tint) > 1.5 else 60 * tint)
+            if kel > 1000 or abs(tint) > 1e-3:
+                note("Weißabgleich")
+            else:
+                skipped.append("Weißabgleich (Hautton/Grau)")
+        elif ident in ("Vignette", "RKVignetteOperation"):
+            i = _f(k, "inputIntensity", "inputStrength")
+            if abs(i) > 1e-3:
+                extra["vignette"] = {"amount": round(clamp(-100 * i)), "midpoint": 50, "feather": 50}
+                note("Vignette")
+        elif ident in ("Definition", "RKDefinitionOperation"):
+            add("clarity", 50 * _f(k, "inputIntensity", "inputDefinition"))
+            note("Definition")
+        elif ident in ("SharpenV2", "Sharpen", "RKSharpenOperation", "RKEdgeSharpenOperation"):
+            i = _f(k, "inputIntensity", "inputSharpness", "inputAmount")
+            if i > 0:
+                extra["sharpen"] = {"amount": round(clamp(100 * i if i <= 1.5 else i, 0, 150))}
+                note("Schärfen")
+        elif ident in ("NoiseReduction", "RKNoiseReductionOperation"):
+            i = _f(k, "inputAmount", "inputRadius", "inputDetailAmount")
+            if i > 0:
+                extra["nr"] = {"luma": round(clamp(100 * i if i <= 1.5 else i, 0, 100))}
+                note("Rauschreduzierung")
+        elif ident == "Effect":
+            name = str(k.get("effectName") or "").removeprefix("3D")
+            amt = _f(k, "effectIntensity", default=1.0)
+            if name in EFFECTS:
+                label, vals = EFFECTS[name]
+                for key, v in vals.items():
+                    add(key, v * amt)
+                note(f"Filter „{label}“")
+            elif name:
+                skipped.append(f"Filter „{name}“")
+        elif ident == "RKExposureOperation":
+            add("exposure", _f(k, "inputEV") + 0.5 * _f(k, "inputBrightness"))
+            add("highlights", -60 * _f(k, "inputRecoveryEV", "inputRecovery"))
+            add("blacks", -200 * _f(k, "inputBlackPoint"))
+            note("Belichtung")
+        elif ident == "RKEnhanceOperation":
+            add("contrast", 100 * _f(k, "inputContrast"))
+            add("clarity", 50 * _f(k, "inputDefinition"))
+            sat = _f(k, "inputSaturation", default=1.0)
+            add("saturation", 100 * (sat - 1))
+            add("vibrance", 100 * _f(k, "inputVibrancy"))
+            note("Kontrast/Sättigung")
+        elif ident == "RKHighlightsAndShadowsOperation":
+            hi, sh = _f(k, "inputHighlights"), _f(k, "inputShadows")
+            add("highlights", -(hi if abs(hi) > 1.5 else 100 * hi))
+            add("shadows", sh if abs(sh) > 1.5 else 100 * sh)
+            note("Lichter/Schatten")
+        elif ident in SILENT:
+            continue
+        else:
+            skipped.append(LABELS.get(ident, ident.removeprefix("RK").removesuffix("Operation") or "?"))
+
+    r: dict = {}
+    for key, v in acc.items():
+        v = clamp(v, -5, 5) if key == "exposure" else clamp(v)
+        if abs(v) >= (0.01 if key == "exposure" else 0.5):
+            r[key] = round(v, 2 if key == "exposure" else 1)
+    if acc.get("saturation", 0) <= -99 or any(n in notes for n in MONO):
+        r["saturation"] = -100  # black and white: no colour left to boost
+        r.pop("vibrance", None)
+    r |= extra
+    # the master's orientation is the camera's; only a turn made in Photos counts
+    k_meta, k_fin = QUARTERS.get(o_meta, 0), QUARTERS.get(o_final, 0)
+    if (k_fin - k_meta) % 4:
+        geo["rot"] = (k_fin - k_meta) % 4
+        note("Drehung")
+    if crop_px:
+        c = _crop(*crop_px, mw, mh, k_fin - k_meta)
+        if c:
+            geo["crop"] = c
+            notes.insert(0, "Zuschnitt")
+    if geo:
+        r["geometry"] = geo
+    if not r:
+        notes = []
+    for s in dict.fromkeys(skipped):
+        notes.append(f"{s} nicht übernommen")
+    return r, notes
+
+
+def summary(d: dict | None, raw_orientation: int | None = 1) -> dict:
+    """short info for the list: what the AAE would bring"""
+    if d and d.get("unsupported"):
+        return {"develop": [], "unsupported": d["unsupported"]}
+    _, notes = to_recipe(d, raw_orientation)
+    return {"develop": notes}

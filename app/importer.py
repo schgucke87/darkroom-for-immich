@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 
 from . import engine as E
+from . import aae as AAE
 from . import xmpimport as XI
 
 log = logging.getLogger("darkroom.import")
@@ -207,19 +208,24 @@ class Importer:
                         "orient": row.get("Orientation") or 1}
         return out
 
-    def _sidecars(self, rels: list[str]) -> dict[str, tuple[str, float]]:
-        """file -> (its XMP sidecar, mtime): IMG_1.xmp or IMG_1.CR2.xmp in the same folder"""
+    def _sidecars(self, rels: list[str], ext: str = ".xmp") -> dict[str, tuple[str, float]]:
+        """file -> (its sidecar, mtime): IMG_1.xmp or IMG_1.CR2.xmp in the same folder;
+        for ".aae" also IMG_O1.AAE (a Photos export's name for some edits)"""
         by_dir: dict[str, dict[str, str]] = {}
         out = {}
         for r in rels:
             d, _, name = r.rpartition("/")
             if d not in by_dir:
                 try:
-                    by_dir[d] = {n.lower(): n for n in os.listdir(self.dir / d) if n.lower().endswith(".xmp")}
+                    by_dir[d] = {n.lower(): n for n in os.listdir(self.dir / d) if n.lower().endswith(ext)}
                 except OSError:
                     by_dir[d] = {}
             names = by_dir[d]
-            for cand in (name.rsplit(".", 1)[0] + ".xmp", name + ".xmp"):
+            stem = name.rsplit(".", 1)[0]
+            cands = [stem + ext, name + ext]
+            if ext == ".aae" and re.match(r"(?i)img_\d", stem):
+                cands.append(stem[:4] + "O" + stem[4:] + ext)
+            for cand in cands:
                 if cand.lower() in names:
                     rx = f"{d}/{names[cand.lower()]}" if d else names[cand.lower()]
                     try:
@@ -281,6 +287,26 @@ class Importer:
                 for r in part:
                     tg = tags.get(str(self.dir / side[r][0])) or {}
                     self.exif[r]["xmp"] = {"file": side[r][0], "mtime": side[r][1], "sum": XI.summary(tg, self.exif[r].get("orient"))}
+                st["done"] += len(part)
+            # Apple AAE sidecars (edits from Photos / iPhoto / Aperture)
+            st |= {"phase": "AAE-Dateien lesen", "done": 0}
+            side = await run_in_thread(self._sidecars, [r for r, _, _ in files], ".aae")
+            atodo = []
+            for r, _, _ in files:
+                c = self.exif[r]
+                if r not in side:
+                    c.pop("aae", None)
+                elif (c.get("aae") or {}).get("file") != side[r][0] or c["aae"].get("mtime") != side[r][1]:
+                    atodo.append(r)
+            st["total"] = len(atodo)
+
+            def read_aae(part):
+                return {r: AAE.summary(AAE.read(self.dir / side[r][0]), self.exif[r].get("orient")) for r in part}
+            for i in range(0, len(atodo), CHUNK):
+                part = atodo[i:i + CHUNK]
+                got = await run_in_thread(read_aae, part)
+                for r in part:
+                    self.exif[r]["aae"] = {"file": side[r][0], "mtime": side[r][1], "sum": got[r]}
                 st["done"] += len(part)
             # forget files that are gone from the scanned folder (other folders keep theirs)
             pre = rel + "/" if rel else ""
@@ -389,7 +415,8 @@ class Importer:
             item = {"file": rel, "name": name, "size": ex.get("size"), "time": t.isoformat() if t else None,
                     "camera": cam_label(ex.get("make"), ex.get("model")),
                     "status": "none", "reason": "Kein passendes Foto in Immich", "kind": "nomatch" if t else "notime", "target": None,
-                    "xmp": ({**ex["xmp"]["sum"], "file": ex["xmp"]["file"]} if ex.get("xmp") else None)}
+                    "xmp": ({**ex["xmp"]["sum"], "file": ex["xmp"]["file"]} if ex.get("xmp") else None),
+                    "aae": ({**ex["aae"]["sum"], "file": ex["aae"]["file"]} if ex.get("aae") else None)}
             out.append(item)
             if (name.lower(), ex.get("size")) in by_name_size:
                 item |= {"status": "present", "reason": "Datei ist schon in Immich", "kind": "present"}

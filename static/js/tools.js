@@ -503,7 +503,7 @@ export function initTools(ctx) {
           const al = a.album;
           const np = a.ok.filter((x) => x.preset).length;
           toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
-            (np ? ` ${np} mit XMP-Voreinstellungen.` : '') +
+            (np ? ` ${np} mit ${a.ok.some((x) => x.preset === 'AAE' || x.preset === 'XMP+AAE') ? 'XMP/AAE' : 'XMP'}-Voreinstellungen.` : '') +
             (al ? (al.error ? ` Album „${al.name}“ fehlgeschlagen: ${al.error}` : ` Im Album „${al.name}“${al.created ? ' (neu angelegt)' : ''}.`) : '') +
             (a.albums?.length ? ` ${a.albums.filter((x) => !x.error).length} ${a.albums.length === 1 ? 'Album' : 'Alben'} aus Ordnern (${a.albums.filter((x) => x.created).length} neu).` +
               (a.albums.some((x) => x.error) ? ` Fehlgeschlagen: ${a.albums.filter((x) => x.error).map((x) => `„${x.name}“`).join(', ')} – ${a.albums.find((x) => x.error).error}` : '') : '') +
@@ -699,7 +699,8 @@ export function initTools(ctx) {
           h('div', { class: 'name', title: it.file }, it.name),
           h('div', { class: 'muted' }, [fmtTime(it.time), fmtBytes(it.size)].join(' · ')),
           h('div', { class: 'muted small-text' }, [it.camera, it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : ''].filter(Boolean).join(' · ')),
-          it.xmp ? h('div', { class: 'small-text imp-xmp', title: it.xmp.file }, 'XMP: ' + xmpText(it.xmp)) : null)),
+          it.xmp ? h('div', { class: 'small-text imp-xmp', title: it.xmp.file }, 'XMP: ' + xmpText(it.xmp)) : null,
+          it.aae ? h('div', { class: 'small-text imp-xmp imp-aae', title: it.aae.file }, 'AAE: ' + (it.aae.unsupported ? `nicht übernehmbar (${it.aae.unsupported})` : (it.aae.develop || []).join(', ') || 'keine Änderungen')) : null)),
         h('span', { class: 'arrow' }, t ? '→' : ''),
         t ? h('div', { class: 'pa' }, h('img', { src: `/api/thumb/${t.id}`, loading: 'lazy', alt: '' }), h('div', {},
           h('div', { class: 'name' }, t.name),
@@ -842,13 +843,16 @@ export function initTools(ctx) {
         radio('folders', leafs.length > 1 ? `Ein Album je Unterordner (${leafs.length})` : 'Album aus dem Ordner'), fBox);
       // XMP sidecars: metadata into Immich, develop settings as start settings of the original
       const withXmp = sel.filter((it) => it.xmp);
+      const withAae = sel.filter((it) => it.aae?.develop?.some((n) => !/nicht übernommen$/.test(n)));
       const xMeta = h('input', { type: 'checkbox', id: 'imp-xmp-meta', checked: this.state.xmpMeta !== false });
       const xDev = h('input', { type: 'checkbox', id: 'imp-xmp-dev', checked: this.state.xmpDevelop !== false });
       const nDev = withXmp.filter((it) => it.xmp.develop?.length).length;
-      const xmpBox = withXmp.length ? h('div', { class: 'imp-xmp-box' },
-        h('div', {}, `${withXmp.length} ${withXmp.length === 1 ? 'Original hat' : 'Originale haben'} eine XMP-Datei:`),
-        h('label', { class: 'row gap' }, xMeta, 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)'),
-        h('label', { class: 'row gap' }, xDev, `Entwicklung als Voreinstellung übernehmen (${nDev} mit Zuschnitt/Reglern) – gilt beim Öffnen im Editor, kein Entwurf`)) : null;
+      const nSide = new Set([...withXmp, ...withAae]).size;
+      const xmpBox = nSide ? h('div', { class: 'imp-xmp-box' },
+        h('div', {}, [withXmp.length ? `${withXmp.length} ${withXmp.length === 1 ? 'Original hat' : 'Originale haben'} eine XMP-Datei` : '',
+          withAae.length ? `${withAae.length} ${withAae.length === 1 ? 'Original hat' : 'Originale haben'} eine AAE-Datei (Bearbeitung aus Apple Fotos)` : ''].filter(Boolean).join(', ') + ':'),
+        withXmp.length ? h('label', { class: 'row gap' }, xMeta, 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)') : null,
+        h('label', { class: 'row gap' }, xDev, `Entwicklung als Voreinstellung übernehmen (${new Set([...withXmp.filter((it) => it.xmp.develop?.length), ...withAae]).size} mit Zuschnitt/Reglern${withAae.length ? '; AAE: Zuschnitt genau, Licht/Farbe/Filter angenähert' : ''}) – gilt beim Öffnen im Editor, kein Entwurf`)) : null;
       api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); sync(); }).catch(() => {});
       go.addEventListener('click', async () => {
         go.disabled = true; cancel.disabled = true;

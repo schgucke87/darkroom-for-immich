@@ -759,6 +759,19 @@ Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gele
   der XMP) werden nicht gelesen. Andere Masken (Verlauf, Pinsel, Farbbereich …) und
   Bereichsreparaturen werden nicht übernommen; der Hinweis nennt, wie viele es sind.
 
+**AAE-Dateien (Apple Fotos):** Ein Export aus Apple Fotos (z. B. mit `osxphotos … --export-aae`)
+legt Bearbeitungen aus Fotos, iPhoto oder Aperture als `IMG_1234.AAE` (manchmal `IMG_O1234.AAE`)
+neben das Original. Die Liste zeigt, was drinsteckt („AAE: Zuschnitt, Filter „Schwarz“, Licht“), und
+„Entwicklung als Voreinstellung übernehmen“ macht daraus die Voreinstellung des Originals – wie bei
+XMP, mit Abzeichen **AAE** (beides vorhanden: **XMP+AAE**, die AAE-Werte gehen dann vor). Zuschnitt,
+Drehung und Ausrichten werden geometrisch übernommen; Licht, Farbe, Schwarz-Weiß, Weißabgleich,
+Vignette, Definition, Schärfen und die Filter (Lebendig, Dramatisch, Mono, Silberton, Schwarz …)
+bzw. Belichtung, Kontrast, Sättigung, Lichter/Schatten aus iPhoto/Aperture nur angenähert, da Apple
+anders rechnet. Retuschen, rote Augen, Porträt-/Tiefeneffekte und Markierungen werden nicht
+übernommen; der Hinweis nennt sie. Die Kennzeichen, welches Original Voreinstellungen hat, liegen
+in `/data/start_presets.json` (früher fälschlich in `presets.json` bei den Editor-Vorgaben; sie
+werden beim Start herausgelöst).
+
 Tipp: Falsche RAWs aus iCloud (siehe oben) vorher korrigieren – sonst heißen Foto und Original beide
 `IMG_8853.CR3`.
 

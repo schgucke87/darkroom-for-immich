@@ -42,6 +42,7 @@ from . import accel as AC
 from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
+from . import aae as AAE
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -877,7 +878,7 @@ async def search(body: dict = Body(...)):
     smap = await stack_map(force=page == 1)
     drafts = {f.stem for f in (DATA / "drafts").glob("*.json")}
     draft_stacks = {smap[d][0] for d in drafts if d in smap}
-    preset_shown = presets.ids | {smap[p][0] for p in presets.ids if p in smap}
+    preset_shown = dict(presets.ids) | {smap[p][0]: v for p, v in presets.ids.items() if p in smap}
     items, next_page = [], page
     # filters checked here can thin out a page: read on until it is reasonably full
     for _ in range(12 if post else 1):
@@ -908,7 +909,7 @@ async def search(body: dict = Body(...)):
             if a["id"] in drafts or a["id"] in draft_stacks:
                 it["draft"] = True  # unsaved changes waiting in Darkroom
             if a["id"] in preset_shown:
-                it["preset"] = True  # start settings from an XMP (in the stack)
+                it["preset"] = preset_shown[a["id"]]  # start settings from an XMP (in the stack)
             items.append(it)
         nxt = assets.get("nextPage")
         next_page = int(nxt) if nxt else None
@@ -1727,6 +1728,7 @@ async def asset_info(asset_id: str):
         "preset": meta.get("presetRecipe") if not versions else None,
         "presetNotes": meta.get("presetNotes") if not versions else None,
         "presetFrom": meta.get("presetFrom") if not versions else None,
+        "presetKind": (meta.get("presetKind") or "XMP") if not versions and meta.get("presetRecipe") else None,
     }
 
 
@@ -2101,7 +2103,8 @@ async def put_draft(asset_id: str, body: dict = Body(...)):
 @app.get("/api/presets")
 async def get_presets():
     p = DATA / "presets.json"
-    return json.loads(p.read_text()) if p.exists() else []
+    d = json.loads(p.read_text()) if p.exists() else []
+    return [x for x in d if isinstance(x, dict)] if isinstance(d, list) else []  # (older files also held asset ids)
 
 
 @app.put("/api/presets")
@@ -3403,27 +3406,44 @@ def _is_derived(a: dict) -> bool:
 
 
 class _Presets:
-    """Originals with start settings from an XMP sidecar (for the badge in the
-    library; the settings themselves are in the Immich metadata)."""
+    """Originals with start settings from an XMP / AAE sidecar (for the badge in
+    the library; the settings themselves are in the Immich metadata):
+    asset id -> "XMP" | "AAE" | "XMP+AAE"."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, old: Path | None = None):
         self.path = path
+        self.ids: dict[str, str] = {}
         try:
-            self.ids = set(json.loads(path.read_text()))
+            d = json.loads(path.read_text())
+            self.ids = {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {str(i): "XMP" for i in d}
         except Exception:
-            self.ids = set()
+            pass
+        # before 2026-12 the ids went into presets.json - the file of the editor's presets:
+        # move them out again, the presets (objects) stay
+        try:
+            if old and old.exists():
+                d = json.loads(old.read_text())
+                if isinstance(d, list) and any(isinstance(x, str) for x in d):
+                    self.ids |= {x: self.ids.get(x, "XMP") for x in d if isinstance(x, str)}
+                    self._save()
+                    old.write_text(json.dumps([x for x in d if not isinstance(x, str)]))
+        except Exception as e:
+            log.warning("presets: %s", e)
 
-    def add(self, i: str):
-        self.ids.add(i)
-        self.path.write_text(json.dumps(sorted(self.ids)))
+    def _save(self):
+        self.path.write_text(json.dumps(self.ids, sort_keys=True))
+
+    def add(self, i: str, label: str = "XMP"):
+        self.ids[i] = label
+        self._save()
 
     def discard(self, i: str):
         if i in self.ids:
-            self.ids.discard(i)
-            self.path.write_text(json.dumps(sorted(self.ids)))
+            self.ids.pop(i)
+            self._save()
 
 
-presets = _Presets(DATA / "presets.json")
+presets = _Presets(DATA / "start_presets.json", DATA / "presets.json")
 
 
 def _as_shot_kelvin(path: Path) -> float | None:
@@ -3465,7 +3485,22 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
                     rec["masks"] = masks
                 notes += mnotes
                 if notes:
-                    value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name}
+                    value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name, "presetKind": "XMP"}
+        if cached.get("aae") and xmp_develop:
+            # edits from Apple Photos: over what an XMP brought (they are the later edit)
+            ap = importer.resolve(cached["aae"]["file"])
+            kelvin = await run_in_threadpool(_as_shot_kelvin, path)
+            rec, notes = AAE.to_recipe(await run_in_threadpool(AAE.read, ap), cached.get("orient") or 1, kelvin)
+            if rec:
+                base = value.get("presetRecipe") or {}
+                merged = {**base, **rec}
+                for k in ("geometry", "sharpen", "nr"):
+                    if isinstance(base.get(k), dict) and isinstance(rec.get(k), dict):
+                        merged[k] = {**base[k], **rec[k]}
+                value |= {"presetRecipe": merged,
+                          "presetNotes": (value.get("presetNotes") or []) + notes,
+                          "presetFrom": " + ".join(filter(None, [value.get("presetFrom"), ap.name])),
+                          "presetKind": "XMP+AAE" if value.get("presetKind") else "AAE"}
         up = await immich.upload(path, name, IM.mime_of(name), file_created_at=a.get("fileCreatedAt") or now,
                                  file_modified_at=a.get("fileModifiedAt") or now,
                                  metadata=[{"key": META_KEY, "value": value}], sidecar=sidecar)
@@ -3481,7 +3516,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
                 if not _versions(old):
                     await immich.put_metadata(new_id, META_KEY, {**old, **value})
         if "presetRecipe" in value:
-            presets.add(new_id)
+            presets.add(new_id, value.get("presetKind") or "XMP")
         warnings = []
 
         async def step(what, coro):
@@ -3526,7 +3561,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
             KINDS.put(new_id, "raw")
         log.info("imported %s -> %s (stack of %s)", rel, new_id, target_id)
         return {"file": rel, "id": new_id, "target": target_id, "top": ids[0], "duplicate": up.get("status") == "duplicate", "warnings": warnings,
-                "preset": "presetRecipe" in value, "xmpMeta": bool(xm)}
+                "preset": value.get("presetKind") or False, "xmpMeta": bool(xm)}
 
 
 async def _album_for(name: str, ids: list[str]) -> dict:

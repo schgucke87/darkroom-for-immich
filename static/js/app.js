@@ -616,7 +616,7 @@ function cell(a) {
     a.video ? h('span', { class: 'media-badge', title: 'Video' }, h('span', { class: 'play-ico' }), fmtDur(a.duration)) : a.live ? h('span', { class: 'media-badge live', title: 'Live-Foto' }, 'LIVE') : null,
     h('div', { class: 'tags' }, a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
       a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎ Entwurf') : null,
-      a.preset ? h('span', { class: 'tag preset', title: 'Voreinstellungen aus einer XMP-Datei liegen vor (Original im Stapel) – sie gelten beim Öffnen im Editor' }, 'XMP') : null,
+      a.preset ? h('span', { class: 'tag preset', title: `Voreinstellungen aus ${a.preset === 'AAE' ? 'Apple Fotos (AAE-Datei)' : a.preset === 'XMP+AAE' ? 'XMP- und AAE-Datei' : 'einer XMP-Datei'} liegen vor (Original im Stapel) – sie gelten beim Öffnen im Editor` }, a.preset === true ? 'XMP' : a.preset) : null,
       gpsTag(a.gps)),
     a.favorite ? h('span', { class: 'fav', title: 'Favorit' }, '♥') : null,
     ratingTag(a.rating));
@@ -1456,7 +1456,7 @@ async function openAsset(id) {
       h('span', {}, [ex.focalLength ? `${Math.round(ex.focalLength)} mm` : '', ex.fNumber ? `f/${ex.fNumber}` : '', ex.exposureTime ? `${ex.exposureTime}s` : '', ex.iso ? `ISO ${ex.iso}` : ''].filter(Boolean).join(' · ')),
     );
     if (info.preset && !(info.versions || []).length) {
-      $('#exif').append(h('span', { class: 'fake-raw preset-badge', title: `Startet mit den Einstellungen aus ${info.presetFrom || 'der XMP-Datei'}${info.presetNotes?.length ? ` (${info.presetNotes.join(', ')})` : ''}. Erst Änderungen werden ein Entwurf.` }, 'XMP-Voreinstellungen'));
+      $('#exif').append(h('span', { class: 'fake-raw preset-badge', title: `Startet mit den Einstellungen aus ${info.presetFrom || `der ${presetLabel()}-Datei`}${info.presetNotes?.length ? ` (${info.presetNotes.join(', ')})` : ''}. Erst Änderungen werden ein Entwurf.` }, `${presetLabel()}-Voreinstellungen`));
     }
     if (info.asset.fake) {
       const ext = (info.asset.name || '').split('.').pop().toUpperCase();
@@ -1513,7 +1513,7 @@ async function openAsset(id) {
     else if (info.saved) { recipe = info.saved; note = vs.length > 1 ? `${targetVersion()?.name || 'Bearbeitung'} geladen (${vs.length} Versionen).` : 'Gespeicherte Bearbeitung geladen.'; }
     else if (info.preset) { // start settings from an XMP sidecar: a starting point, no draft until changed
       recipe = info.preset;
-      note = `Voreinstellungen aus ${info.presetFrom || 'XMP'} übernommen${info.presetNotes?.length ? `: ${info.presetNotes.join(', ')}` : ''}. „Zurücksetzen“ stellt den Standard her.`;
+      note = `Voreinstellungen aus ${info.presetFrom || presetLabel()} übernommen${info.presetNotes?.length ? `: ${info.presetNotes.join(', ')}` : ''}. „Zurücksetzen“ stellt den Standard her.`;
     }
     S.recipe = mergeRecipe(recipe, S.mode);
     if (info.draft) {
@@ -1528,7 +1528,7 @@ async function openAsset(id) {
     }
     S.history = []; S.hIndex = -1;
     rememberCrop();
-    pushHistory(recipe ? (info.draft ? 'Entwurf' : targetVersion()?.name || (info.saved ? 'Gespeicherte Bearbeitung' : 'XMP-Voreinstellungen')) : 'Geöffnet');
+    pushHistory(recipe ? (info.draft ? 'Entwurf' : targetVersion()?.name || (info.saved ? 'Gespeicherte Bearbeitung' : `${presetLabel()}-Voreinstellungen`)) : 'Geöffnet');
     renderVersions();
     refreshControls();
     updateSaveInfo();
@@ -2885,6 +2885,8 @@ $('#btn-undo').addEventListener('click', () => gotoHistory(S.hIndex - 1));
 $('#btn-redo').addEventListener('click', () => gotoHistory(S.hIndex + 1));
 
 // what the photo is without unsaved changes: the saved version, else XMP start settings, else defaults
+// the label of start settings from a sidecar: XMP, AAE (Apple Photos) or both
+const presetLabel = (i = S.info) => ({ AAE: 'AAE', 'XMP+AAE': 'XMP/AAE' }[i?.presetKind] || 'XMP');
 function baseRecipe() {
   return targetVersion()?.recipe || (!(S.info?.versions || []).length && S.info?.preset) || null;
 }
@@ -4987,7 +4989,7 @@ function openDiscardMenu() {
     b.disabled = disabled;
     menu.append(b);
   };
-  item('Änderungen verwerfen', v ? `Zurück zu ${v.name}, wie gespeichert` : baseRecipe() ? 'Zurück zu den XMP-Voreinstellungen' : 'Zurück zum unbearbeiteten Foto', discardChanges, { disabled: isUnchanged() });
+  item('Änderungen verwerfen', v ? `Zurück zu ${v.name}, wie gespeichert` : baseRecipe() ? `Zurück zu den ${presetLabel()}-Voreinstellungen` : 'Zurück zum unbearbeiteten Foto', discardChanges, { disabled: isUnchanged() });
   const atOriginal = !S.target && JSON.stringify(S.recipe) === JSON.stringify(defaultRecipe(S.mode));
   item('Zurück zum Original', 'Alle Regler auf Standard – Speichern legt eine neue Version an. Die gespeicherten Versionen bleiben.',
     () => { switchTarget(null, 'Zurück zum Original'); toast('Original – Speichern legt eine neue Version an. Rückgängig mit ↶.'); },
@@ -5341,7 +5343,7 @@ function backupSettingsBox() {
       try {
         const r = await send(mode.value);
         const n = r.restored;
-        toast(`Wiederhergestellt: ${n.drafts} ${n.drafts === 1 ? 'Entwurf' : 'Entwürfe'}${n.files.length ? ', ' + n.files.map((f) => ({ 'presets.json': 'Vorgaben', 'auto-presets.json': 'Auto-Profile', 'server_settings.json': 'Servereinstellungen', 'ai_settings.json': 'KI-Einstellungen', 'shared_settings.json': 'geteilte Einstellungen', 'client_settings.json': 'Geräte-Einstellungen' }[f] || f)).join(', ') : ''}. Der Stand davor ist als „${r.before}“ gesichert.`, { ms: 9000 });
+        toast(`Wiederhergestellt: ${n.drafts} ${n.drafts === 1 ? 'Entwurf' : 'Entwürfe'}${n.files.length ? ', ' + n.files.map((f) => ({ 'presets.json': 'Vorgaben', 'auto-presets.json': 'Auto-Profile', 'server_settings.json': 'Servereinstellungen', 'ai_settings.json': 'KI-Einstellungen', 'shared_settings.json': 'geteilte Einstellungen', 'client_settings.json': 'Geräte-Einstellungen', 'start_presets.json': 'XMP/AAE-Kennzeichen' }[f] || f)).join(', ') : ''}. Der Stand davor ist als „${r.before}“ gesichert.`, { ms: 9000 });
         if (cl.checked && r.client && typeof r.client === 'object') {
           localStorage.setItem('darkroom-settings', JSON.stringify(r.client));
         }
