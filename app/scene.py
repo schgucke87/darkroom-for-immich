@@ -120,11 +120,11 @@ async def model_name(immich) -> str:
     return _model
 
 
-async def _text_embeddings(url: str, model: str) -> dict[str, np.ndarray]:
+async def _text_embeddings(url: str, model: str, extra: list[str] | None = None) -> dict[str, np.ndarray]:
     async with _lock:
         cache = _text.setdefault(model, {})
         changed = False
-        for _, _, prompts in SCENES:
+        for prompts in [ps for _, _, ps in SCENES] + [extra or []]:
             for p in prompts:
                 if p not in cache:
                     res = await _predict(url, {"clip": {"textual": {"modelName": model, "options": {"language": "en"}}}}, text=p)

@@ -813,7 +813,162 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, geoTool, fakeTool, importTool, stackAlbumTool];
+  // ------------------------------------------------------------------ tool: photos not the right way up
+  const ROT_LABEL = { 0: 'so lassen', 1: '↻ 90°', 2: '180°', 3: '↺ 90°' };
+  const ROT_LOSSLESS = new Set(['jpg', 'jpeg', 'tif', 'tiff', 'dng']);
+  const rotateTool = {
+    id: 'rotation',
+    title: 'Falsch gedreht',
+    state: { data: null, selected: new Set(), choice: {}, timer: null, album: '', tab: 'sure', albums: null },
+
+    async load(refresh) {
+      const st = this.state;
+      try {
+        if (!st.albums) api('/api/albums').then((a) => { st.albums = a; this.render(); }).catch(() => {});
+        st.data = await api(refresh ? '/api/rotation/scan' : '/api/rotation', refresh ? { method: 'POST', json: { album: st.album || null } } : undefined);
+        if (refresh || !st.selected.size) this.preselect();
+      } catch (e) {
+        toast('Falsch gedreht: ' + e.message, { error: true, ms: 8000 });
+      }
+      this.render();
+      this.poll();
+    },
+
+    // sure ones that can be turned without loss are selected right away
+    preselect() {
+      const st = this.state;
+      st.selected = new Set((st.data?.scan?.items || []).filter((it) => it.status === 'sure' && ROT_LOSSLESS.has(it.ext)).map((it) => it.id));
+    },
+
+    poll() {
+      const st = this.state;
+      clearTimeout(st.timer);
+      if (!st.data || !(st.data.scan.running || st.data.fix.running)) return;
+      st.timer = setTimeout(async () => {
+        if (!this.el?.isConnected) return;
+        const was = { scan: st.data.scan.running, fix: st.data.fix.running };
+        try { st.data = await api('/api/rotation'); } catch { /* next try */ }
+        if (was.scan && !st.data.scan.running) this.preselect();
+        if (was.fix && !st.data.fix.running) {
+          const f = st.data.fix;
+          f.fixed.forEach((x) => st.selected.delete(x.id));
+          toast(`${f.fixed.length} ${f.fixed.length === 1 ? 'Foto' : 'Fotos'} gedreht (verlustfrei, alte Datei im Immich-Papierkorb).` +
+            (f.failed.length ? ` ${f.failed.length} nicht möglich: ${f.failed[0].error}` : ''), { error: !!f.failed.length, ms: 9000 });
+        }
+        this.render();
+        this.poll();
+      }, 800);
+    },
+
+    rotOf(it) { return this.state.choice[it.id] ?? it.rot; },
+
+    render() {
+      const el = this.el;
+      if (!el) return;
+      const st = this.state;
+      const scan = st.data?.scan, fix = st.data?.fix;
+      const all = scan?.items || [];
+      const items = all.filter((it) => (st.tab === 'sure' ? it.status === 'sure' : it.status !== 'sure'));
+      const can = (it) => ROT_LOSSLESS.has(it.ext) && this.rotOf(it) !== 0;
+      const sel = all.filter((it) => can(it) && st.selected.has(it.id));
+      el.innerHTML = '';
+      const head = h('div', { class: 'tool-head' },
+        h('h2', {}, this.title),
+        h('p', { class: 'muted' }, 'Findet Fotos, die nicht richtig herum stehen – etwa Hochformat-Fotos älterer Kameras ohne Lagesensor, die liegend gespeichert sind. ',
+          'Jedes Foto wird der Immich-KI (CLIP, wie bei der KI-Automatik) in vier Drehungen gezeigt; die natürlichste gewinnt. Von Immich erkannte Gesichter sprechen für „steht schon richtig“. ',
+          'Gedreht wird verlustfrei: nur die Drehangabe der Datei ändert sich (JPEG, TIFF, DNG). Die neue Datei übernimmt Alben, Favorit, Stichwörter, Stapel …, die alte kommt in den Immich-Papierkorb.'),
+        h('p', { class: 'muted' }, h('b', {}, 'Sicher'), ': die KI ist sich deutlich einig. ', h('b', {}, 'Prüfen'), ': eher gedreht – bitte anhand der Vorschau entscheiden. RAW und HEIC bitte im Editor drehen und als Version speichern.'));
+      if (st.data && !st.data.ml) {
+        el.append(head, h('div', { class: 'empty', style: 'text-align:left' },
+          h('p', {}, 'Dafür braucht Darkroom die Immich-KI (Machine Learning).'),
+          h('p', { class: 'muted' }, 'Unter Einstellungen → KI die Adresse eintragen, z. B. http://192.168.1.20:3003.')));
+        return;
+      }
+      const busy = scan?.running || fix?.running;
+      const scope = h('select', { id: 'rot-album', disabled: busy, title: 'Welche Fotos' }, h('option', { value: '' }, 'Alle Fotos'),
+        ...(st.albums || []).map((a) => h('option', { value: a.id }, `Album: ${a.name}`)));
+      scope.value = st.album;
+      scope.addEventListener('change', () => { st.album = scope.value; });
+      const scanBtn = h('button', { disabled: busy, class: scan?.scannedAt ? '' : 'primary', id: 'rot-scan' },
+        scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : (scan?.scannedAt ? 'Neu suchen' : 'Fotos prüfen'));
+      scanBtn.addEventListener('click', () => this.load(true));
+      const stop = scan?.running ? h('button', { onclick: async () => { st.data = await api('/api/rotation/stop', { method: 'POST' }); this.render(); } }, 'Anhalten') : null;
+      const go = h('button', { class: 'primary', id: 'rot-go', disabled: !sel.length || busy }, fix?.running ? `Dreht… ${fix.done}/${fix.total}` : `${sel.length} drehen`);
+      go.addEventListener('click', () => this.confirm(sel));
+      const nSure = all.filter((it) => it.status === 'sure').length;
+      const tabs = h('div', { class: 'imp-tabs' }, ...[['sure', `Sicher (${nSure})`], ['unsure', `Prüfen (${all.length - nSure})`]].map(([k, label]) => {
+        const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, label);
+        b.addEventListener('click', () => { st.tab = k; this.render(); });
+        return b;
+      }));
+      const bar = h('div', { class: 'tool-bar' }, scope, scanBtn, stop, tabs, h('span', { class: 'grow' }),
+        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.photos} Fotos geprüft · ausgewählt: `, h('b', {}, String(sel.length))) : null, go);
+      const list = h('div', { class: 'pair-list rot-list' });
+      if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
+      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${scan.done} von ${scan.total}` : ''}`));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine Fotos in dieser Gruppe.' : 'Noch nicht geprüft.'));
+      else for (const it of items.slice(0, 300)) list.append(this.row(it, can));
+      if (items.length > 300) list.append(h('div', { class: 'muted', style: 'padding:10px' }, `… und ${items.length - 300} weitere (erst diese drehen oder abhaken).`));
+      el.append(head, bar, list);
+    },
+
+    row(it, can) {
+      const st = this.state;
+      const rot = this.rotOf(it);
+      const lossless = ROT_LOSSLESS.has(it.ext);
+      const cb = h('input', { type: 'checkbox', disabled: !can(it), checked: can(it) && st.selected.has(it.id) });
+      cb.addEventListener('change', () => { cb.checked ? st.selected.add(it.id) : st.selected.delete(it.id); this.render(); });
+      const img = (r) => h('div', { class: 'rot-thumb' }, h('img', { src: `/api/thumb/${it.id}`, loading: 'lazy', alt: '', style: r ? `transform:rotate(${r * 90}deg)` : '' }));
+      const choose = h('div', { class: 'rot-choose' }, ...[1, 2, 3, 0].map((r) => {
+        const b = h('button', { class: 'small' + (rot === r ? ' active' : ''), 'data-rot': r, title: r ? `So drehen: ${ROT_LABEL[r]}` : 'Steht richtig – nicht mehr vorschlagen' }, ROT_LABEL[r]);
+        b.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          if (r === 0) { // steht richtig: remembered
+            try { st.data = await api('/api/rotation/mark', { method: 'POST', json: { id: it.id, rot: 0 } }); st.selected.delete(it.id); } catch (e) { toast(e.message, { error: true }); }
+          } else { st.choice[it.id] = r; if (lossless) st.selected.add(it.id); }
+          this.render();
+        });
+        return b;
+      }));
+      const p = Math.round(Math.max(...it.p) * 100);
+      const row = h('div', { class: 'pair rot-row' + (st.selected.has(it.id) && can(it) ? ' selected' : ''), 'data-id': it.id },
+        cb, img(0), h('span', { class: 'arrow' }, '→'), img(rot),
+        h('div', { class: 'rot-info' },
+          h('div', { class: 'name', title: it.name }, it.name),
+          h('div', { class: 'muted small-text' }, [it.time ? fmtDate(it.time) : '', `KI: ${it.label} (${p} %)`, it.faces ? `${it.faces} Gesicht${it.faces === 1 ? '' : 'er'}` : ''].filter(Boolean).join(' · ')),
+          lossless ? null : h('div', { class: 'warn small-text' }, `${it.ext.toUpperCase() || 'Format'}: nicht verlustfrei drehbar – im Editor drehen und als Version speichern`),
+          choose),
+        h('a', { href: `#/edit/${it.id}`, class: 'open', title: 'In Darkroom öffnen' }, 'Öffnen'));
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('a, input, button') || !can(it)) return;
+        cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
+      });
+      return row;
+    },
+
+    confirm(sel) {
+      const go = h('button', { class: 'primary' }, `${sel.length} drehen`);
+      const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
+      go.addEventListener('click', async () => {
+        go.disabled = cancel.disabled = true;
+        try {
+          this.state.data = await api('/api/rotation/fix', { method: 'POST', json: { items: sel.map((it) => ({ id: it.id, rot: this.rotOf(it) })) } });
+          modal(null); this.render(); this.poll();
+        } catch (e) { toast('Fehler: ' + e.message, { error: true }); go.disabled = cancel.disabled = false; }
+      });
+      modal([
+        h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Foto' : 'Fotos'} drehen?`),
+        h('ul', { class: 'hint' },
+          h('li', {}, 'Verlustfrei: nur die Drehangabe der Datei ändert sich, die Bilddaten bleiben gleich.'),
+          h('li', {}, 'Die gedrehte Datei ersetzt das Original in Immich und übernimmt Alben, Favorit, Freigaben, Stichwörter, Bewertung, Beschreibung, Ort und Stapel.'),
+          h('li', {}, 'Die alte Datei kommt in den Immich-Papierkorb und lässt sich dort wiederherstellen. Gesichter erkennt Immich neu.'),
+          h('li', {}, 'Fotos mit gespeicherten Darkroom-Versionen werden übersprungen.')),
+        h('div', { class: 'actions' }, cancel, go),
+      ]);
+    },
+  };
+
+  const TOOLS = [cleanupTool, geoTool, fakeTool, importTool, stackAlbumTool, rotateTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;

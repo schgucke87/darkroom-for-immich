@@ -41,6 +41,7 @@ from . import retouch as RT
 from . import accel as AC
 from . import gpuinfo as GI
 from . import scene as SC
+from . import rotation as RO
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -3883,6 +3884,89 @@ async def backup_restore(name: str, drafts: str = "merge"):
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "Sicherung nicht gefunden")
     return await _restore(data, drafts)
+
+
+# ---------------------------------------------------------------- tool "Falsch gedreht"
+rot_scan = RO.RotationScan(DATA)
+_rotfix: dict = {"running": False, "done": 0, "total": 0, "fixed": [], "failed": []}
+
+
+async def _rot_assets(album: str | None) -> list[dict]:
+    out, page = [], 1
+    while page:
+        b = {"type": "IMAGE", "page": page, "size": 1000}
+        if album:
+            b["albumIds"] = [album]
+        res = (await immich.search_metadata(b)).get("assets") or {}
+        out += [a for a in res.get("items") or [] if not a.get("isTrashed") and not _is_derived(a)]
+        page = page + 1 if res.get("nextPage") else None
+    return out
+
+
+@app.get("/api/rotation")
+async def rotation_state():
+    return {"scan": rot_scan.state, "fix": _rotfix, "ml": bool(server_cfg().get("mlUrl"))}
+
+
+@app.post("/api/rotation/scan")
+async def rotation_scan(body: dict = Body(default={})):
+    try:
+        rot_scan.start(_rot_assets, server_cfg().get("mlUrl"), immich, body.get("album") or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return await rotation_state()
+
+
+@app.post("/api/rotation/stop")
+async def rotation_stop():
+    rot_scan.state["stop"] = True
+    return await rotation_state()
+
+
+@app.post("/api/rotation/mark")
+async def rotation_mark(body: dict = Body(...)):
+    rot = int(body.get("rot") or 0)
+    if rot not in (0, 1, 2, 3):
+        raise HTTPException(400, "rot: 0-3")
+    rot_scan.mark(str(body["id"]), rot)
+    return await rotation_state()
+
+
+@app.post("/api/rotation/fix")
+async def rotation_fix(body: dict = Body(...)):
+    """turn the chosen photos for good (lossless, the original is replaced) - in the background"""
+    if _rotfix["running"]:
+        raise HTTPException(409, "Läuft schon")
+    items = [(str(it["id"]), int(it["rot"])) for it in body.get("items") or [] if int(it.get("rot") or 0) in (1, 2, 3)]
+    if not items:
+        raise HTTPException(400, "Keine Fotos gewählt")
+    names = {it["id"]: it for it in rot_scan.state.get("items") or []}
+    _rotfix.update(running=True, done=0, total=len(items), fixed=[], failed=[])
+
+    async def run():
+        try:
+            for aid, rot in items:
+                try:
+                    ext = (names.get(aid) or {}).get("ext")
+                    if ext is None:
+                        n = (await immich.asset(aid)).get("originalFileName") or ""
+                        ext = n.rsplit(".", 1)[-1].lower() if "." in n else ""
+                    if ext not in _LOSSLESS_EXT or not shutil.which("exiftool"):
+                        raise HTTPException(400, "Nicht verlustfrei drehbar (RAW/HEIC): im Editor drehen und als Version speichern")
+                    r = await replace_original(aid, {"recipe": {"geometry": {"rot": rot}}})
+                    _rotfix["fixed"].append({"id": aid, "newId": r.get("id") if isinstance(r, dict) else None})
+                    rot_scan.drop([aid])
+                except HTTPException as e:
+                    _rotfix["failed"].append({"id": aid, "error": str(e.detail)})
+                except Exception as e:
+                    log.exception("rotation fix %s", aid)
+                    _rotfix["failed"].append({"id": aid, "error": str(e)[:200]})
+                _rotfix["done"] += 1
+        finally:
+            _rotfix["running"] = False
+
+    asyncio.create_task(run())
+    return await rotation_state()
 
 
 @app.get("/api/shared-settings")

@@ -18,7 +18,7 @@ from app.scene import SCENES  # noqa: E402
 
 app = FastAPI()
 DIM = 512
-STATE = {"scene": "landscape", "delay": 0.0, "calls": {"text": 0, "image": 0}, "models": []}
+STATE = {"scene": "landscape", "orient": False, "delay": 0.0, "calls": {"text": 0, "image": 0}, "models": []}
 
 
 def text_vec(t: str) -> np.ndarray:
@@ -37,6 +37,7 @@ async def set_scene(req: Request):
     b = await req.json()
     STATE["scene"] = b["scene"]
     STATE["delay"] = float(b.get("delay", 0))  # a slow recognition (seconds per photo)
+    STATE["orient"] = bool(b.get("orient", False))  # photos are upright when their bright part is on top
     return STATE
 
 
@@ -62,6 +63,17 @@ async def predict(entries: str = Form(...), text: str | None = Form(None), image
         STATE["calls"]["image"] += 1
         STATE["models"].append(clip["visual"].get("modelName"))
         prompts = next(p for k, _, p in SCENES if k == STATE["scene"])
+        if STATE["orient"]:
+            # test photos have a bright "sky": on top = an ordinary photo, else one lying on its side
+            import cv2
+            a = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE).astype(np.float32)
+            h, w = a.shape
+            sides = {"top": a[: h // 4].mean(), "bottom": a[-h // 4:].mean(), "left": a[:, : w // 4].mean(), "right": a[:, -w // 4:].mean()}
+            where = max(sides, key=sides.get)
+            t = prompts[0] if where == "top" else "an upside down photo" if where == "bottom" else "a photo rotated by 90 degrees, lying on its side"
+            v = text_vec(t) + 0.3 * text_vec(prompts[-1])
+            v /= np.linalg.norm(v)
+            return {"clip": json.dumps(v.tolist()), "imageHeight": h, "imageWidth": w}
         rng = np.random.default_rng(len(data))
         v = text_vec(prompts[0]) + 0.6 * text_vec(prompts[-1]) + 0.15 * rng.standard_normal(DIM).astype(np.float32) / np.sqrt(DIM) * 8
         v /= np.linalg.norm(v)
