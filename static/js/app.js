@@ -5069,12 +5069,41 @@ const settings = (() => {
   ['darkroom-q', 'darkroom-fmt', 'darkroom-stack'].forEach((k) => localStorage.removeItem(k));
   return d;
 })();
+// settings for every device (kept on the server): editing, effects, saving. The view, thumbnail
+// size, preview size and the prefetching stay per device (phone and computer differ there).
+const SHARED_SETTINGS = ['openIn', 'autoDefault', 'mSheet', 'source', 'aiFx', 'fxContour', 'fxPulse', 'fxFade', 'format', 'quality', 'stack', 'autosave'];
+const sharedOf = (o) => JSON.stringify(Object.fromEntries(SHARED_SETTINGS.filter((k) => k in o).map((k) => [k, o[k]])));
+let sharedSent = null;
+const SYNC_KEY = 'darkroom-shared-synced'; // what this device last had in common with the server
+function sendShared(sh) {
+  sharedSent = sh;
+  localStorage.setItem(SYNC_KEY, sh);
+  return api('/api/shared-settings', { method: 'PUT', json: JSON.parse(sh) });
+}
 function storeSettings() {
   localStorage.setItem('darkroom-settings', JSON.stringify(settings));
   // a copy on the server, so that backups have them too
   clearTimeout(storeSettings.t);
   storeSettings.t = setTimeout(() => api('/api/client-settings', { method: 'PUT', json: settings }).catch(() => {}), 3000);
+  const sh = sharedOf(settings);
+  if (sharedSent !== null && sh !== sharedSent) {
+    sendShared(sh).catch((e) => toast('Einstellungen nicht auf dem Server gespeichert: ' + e.message, { error: true }));
+  }
 }
+// the shared ones from the server. Changed here while the server was out of reach: this
+// device's values win; the first device puts its own there; otherwise the server's count.
+const sharedReady = api('/api/shared-settings').then((srv) => {
+  const mine = sharedOf(settings);
+  const synced = localStorage.getItem(SYNC_KEY);
+  if (!srv || !Object.keys(srv).length || (synced !== null && synced !== mine)) {
+    sendShared(mine).catch(() => {});
+  } else {
+    for (const k of SHARED_SETTINGS) if (k in srv) settings[k] = srv[k];
+    sharedSent = sharedOf(settings);
+    localStorage.setItem(SYNC_KEY, sharedSent);
+    localStorage.setItem('darkroom-settings', JSON.stringify(settings));
+  }
+}).catch(() => { /* offline: this device's values */ });
 
 // ---------------------------------------------------------------- size of the thumbnails (photos and albums separately)
 const THUMB_STEPS = [0.55, 0.7, 0.85, 1, 1.25, 1.55, 1.9, 2.4];
@@ -5250,7 +5279,7 @@ function openSettings() {
       group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
         backupSettingsBox()),
       group('about', 'Über', `Version ${updates.version || '?'}`,
-        h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Server“ und „KI“: die gelten für den Server).`),
+        h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · „Bearbeiten“ (außer Vorschaugröße und nächstes Foto), „Effekte“, „Speichern“, „KI“ und „Server“ gelten für alle Geräte; Ansicht, Kachel- und Vorschaugröße für dieses Gerät.`),
         h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
           h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
           h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
@@ -5312,9 +5341,12 @@ function backupSettingsBox() {
       try {
         const r = await send(mode.value);
         const n = r.restored;
-        toast(`Wiederhergestellt: ${n.drafts} ${n.drafts === 1 ? 'Entwurf' : 'Entwürfe'}${n.files.length ? ', ' + n.files.map((f) => ({ 'presets.json': 'Vorgaben', 'auto-presets.json': 'Auto-Profile', 'server_settings.json': 'Servereinstellungen', 'ai_settings.json': 'KI-Einstellungen', 'client_settings.json': 'Geräte-Einstellungen' }[f] || f)).join(', ') : ''}. Der Stand davor ist als „${r.before}“ gesichert.`, { ms: 9000 });
+        toast(`Wiederhergestellt: ${n.drafts} ${n.drafts === 1 ? 'Entwurf' : 'Entwürfe'}${n.files.length ? ', ' + n.files.map((f) => ({ 'presets.json': 'Vorgaben', 'auto-presets.json': 'Auto-Profile', 'server_settings.json': 'Servereinstellungen', 'ai_settings.json': 'KI-Einstellungen', 'shared_settings.json': 'geteilte Einstellungen', 'client_settings.json': 'Geräte-Einstellungen' }[f] || f)).join(', ') : ''}. Der Stand davor ist als „${r.before}“ gesichert.`, { ms: 9000 });
         if (cl.checked && r.client && typeof r.client === 'object') {
           localStorage.setItem('darkroom-settings', JSON.stringify(r.client));
+        }
+        if ((cl.checked && r.client && typeof r.client === 'object') || n.files.includes('shared_settings.json')) {
+          localStorage.removeItem(SYNC_KEY); // the restored shared settings count
           setTimeout(() => location.reload(), 1500);
           return;
         }

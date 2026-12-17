@@ -3885,6 +3885,27 @@ async def backup_restore(name: str, drafts: str = "merge"):
     return await _restore(data, drafts)
 
 
+@app.get("/api/shared-settings")
+async def shared_settings_get():
+    """settings for every device (editing, effects, saving) - the browser keeps the rest"""
+    try:
+        return json.loads((DATA / "shared_settings.json").read_text())
+    except Exception:
+        return {}
+
+
+@app.put("/api/shared-settings")
+async def shared_settings_put(body: dict = Body(...)):
+    raw = json.dumps(body)
+    if len(raw) > 64 << 10:
+        raise HTTPException(413, "zu groß")
+    p = DATA / "shared_settings.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(raw)
+    tmp.replace(p)
+    return {"ok": True}
+
+
 @app.put("/api/client-settings")
 async def client_settings(body: dict = Body(...)):
     """the browser's settings, kept so that backups have them too"""

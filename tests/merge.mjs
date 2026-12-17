@@ -56,7 +56,7 @@ ok(await page.evaluate(() => window.__darkroom.mode === 'raw'), 'HDR DNG opens i
 // highlight headroom: the window (x10) is clipped in the middle bracket but not in the HDR
 const hdrMax = await page.evaluate(() => { const d = window.__darkroom; return d.px.w * d.px.h > 0; });
 ok(hdrMax, 'preview decoded');
-ok(await page.evaluate(() => window.__darkroom.history.some((x) => x.label === 'Auto-Tonwert') && window.__darkroom.recipe.highlights < 0), 'auto tone applied on first open (highlights pulled down)');
+ok(await page.evaluate(() => window.__darkroom.history.some((x) => /^Auto/.test(x.label)) && window.__darkroom.recipe.highlights < 0), 'auto tone (or the KI-Automatik) applied on first open (highlights pulled down) ' + await page.evaluate(() => JSON.stringify([window.__darkroom.history.map((x) => x.label), window.__darkroom.recipe.highlights])));
 await page.screenshot({ path: `${out}/merge-hdr-develop.png` });
 
 // ---- panorama

@@ -68,8 +68,10 @@ const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#b
 await fc.setFiles(exp);
 await page.waitForSelector('#modal-box h3:has-text("wiederherstellen")');
 await page.uncheck('#modal-box input[type=checkbox]'); // keep this device's settings for now
-await page.click('#modal-box .actions .primary');
-await page.waitForFunction(() => /Wiederhergestellt: 1 Entwurf/.test(document.body.textContent), null, { timeout: 15000 });
+// the backup has the shared settings: the page reloads to use them
+await Promise.all([page.waitForEvent('load', { timeout: 15000 }), page.click('#modal-box .actions .primary').then(() =>
+  page.waitForFunction(() => /Wiederhergestellt: 1 Entwurf/.test(document.body.textContent), null, { timeout: 15000 }))]);
+await page.waitForSelector('#grid .cell');
 const d1 = await api(`/api/drafts`);
 const pr = (await api('/api/presets')).body;
 st = (await api('/api/backup')).body;
@@ -87,6 +89,7 @@ ok(slip === 404, 'no files outside the backup folder (' + slip + ')');
 // ---- restore from the list, replacing drafts, with the device settings
 await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-settings') || '{}'); s.aiFx = 'off'; localStorage.setItem('darkroom-settings', JSON.stringify(s)); });
 const manual = st.backups.find((b) => !b.auto && !b.label);
+await page.click('#btn-settings');
 await page.click(`.bk-item[data-name="${manual.name}"] button:has-text("Wiederherstellen")`);
 await page.selectOption('#modal-box select', 'replace');
 await Promise.all([page.waitForEvent('load', { timeout: 15000 }), page.click('#modal-box .actions .primary')]);
@@ -109,5 +112,19 @@ const n0 = await page.$$eval('.bk-item', (x) => x.length);
 await page.click('.bk-item button[title=Löschen]');
 await page.waitForFunction((n) => document.querySelectorAll('.bk-item').length === n - 1, n0);
 ok(true, 'a backup deleted from the list');
+
+// ---- shared settings: changed on one device, the next device (another browser) has them; the view stays per device
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell');
+await page.click('#btn-settings');
+await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; }));
+await Promise.all([page.waitForResponse((r) => r.url().endsWith('/api/shared-settings') && r.request().method() === 'PUT'), page.selectOption('#set-aifx', 'wave')]);
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-settings')); s.thumbSize = 6; localStorage.setItem('darkroom-settings', JSON.stringify(s)); });
+const other = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await other.goto(base + '/');
+await other.waitForSelector('#grid .cell');
+await other.waitForFunction(() => JSON.parse(localStorage.getItem('darkroom-settings') || '{}').aiFx === 'wave', null, { timeout: 5000 }).catch(() => {});
+const os = await other.evaluate(() => JSON.parse(localStorage.getItem('darkroom-settings') || '{}'));
+ok(os.aiFx === 'wave' && os.thumbSize !== 6, 'shared setting on the other device, its view its own ' + JSON.stringify([os.aiFx, os.thumbSize]));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

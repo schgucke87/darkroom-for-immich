@@ -101,6 +101,8 @@ const shown = (page) => page.waitForFunction(() => document.body.dataset.view ==
   await page.waitForFunction(() => document.body.dataset.view === 'develop');
   ok(true, 'setting "Editor": click opens the editor directly');
   await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-settings')); s.openIn = 'viewer'; localStorage.setItem('darkroom-settings', JSON.stringify(s)); });
+  // changed here: the next load hands it to the server (the setting is shared by every device)
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith('/api/shared-settings') && r.request().method() === 'PUT'), page.reload()]);
   await page.close();
 }
 

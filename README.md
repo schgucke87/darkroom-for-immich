@@ -496,7 +496,13 @@ API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch` /
 Über das **Zahnrad** oben rechts (oder „Einstellungen …“ im Speichern-Menü): Exportformat
 (JPEG/16-Bit-TIFF), JPEG-Qualität, ob neue Versionen standardmäßig mit dem Original gestapelt
 werden, und das Vorladen (Automatisch / Komplett im Browser / Nur Server / Aus).
-Die Einstellungen werden im Browser gespeichert.
+Was das Bearbeiten betrifft, gilt auf **allen Geräten** gleich und liegt auf dem Server
+(`/data/shared_settings.json`): Öffnen in (Ansicht/Editor), Auto-Profil beim Öffnen, Bedienfeld
+auf dem Handy, Bildquelle, KI-Effekte, Format, Qualität, Stapeln und automatisches Speichern.
+**Pro Gerät** (im Browser) bleiben die Ansicht der Bibliothek, die Größe der Vorschaubilder,
+die Vorschaugröße im Editor und das Vorladen – Handy und Computer brauchen da oft anderes.
+Ändert ein Gerät etwas, während der Server nicht erreichbar ist, gibt es seinen Stand beim
+nächsten Öffnen weiter.
 
 ## So wird gespeichert
 
@@ -592,7 +598,7 @@ jeweils den Grund. Externe Bibliotheken bleiben ebenfalls unangetastet.
 Fotos, Versionen und ihre Bearbeitungsschritte speichert Darkroom in Immich (als Fotos bzw. als
 Metadaten in Immichs Datenbank – deren Sicherung deckt sie ab). Nur in Darkroom liegen: **Entwürfe**
 (nicht gespeicherte Bearbeitungen), **eigene Vorgaben**, **Auto-Profile**, **Server- und
-KI-Einstellungen** und eine Kopie der **Geräte-Einstellungen** (des zuletzt geänderten Geräts).
+KI-Einstellungen**, die **geteilten Einstellungen** und eine Kopie der **Geräte-Einstellungen** (des zuletzt geänderten Geräts).
 
 Unter *Einstellungen → Sicherung*:
 - **Automatisch sichern** alle *N* Tage (Standard 7), die letzten *K* automatischen Sicherungen bleiben
