@@ -17,4 +17,5 @@ services:
       SESSION_DAYS: "30"                        # how long "stay logged in" lasts
     volumes:
       - ./data:/data
+      # - ./backups:/backups                  # optional: automatic backups elsewhere (default: data/backups)
     restart: unless-stopped

@@ -1,6 +1,6 @@
 import { Renderer, parseProxy } from './shader.js';
 import { buildQuickProxy, loadImage } from './quickproxy.js';
-import { initTools } from './tools.js';
+import { initTools, fmtBytes } from './tools.js';
 import { initUpload } from './upload.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
@@ -5069,7 +5069,12 @@ const settings = (() => {
   ['darkroom-q', 'darkroom-fmt', 'darkroom-stack'].forEach((k) => localStorage.removeItem(k));
   return d;
 })();
-function storeSettings() { localStorage.setItem('darkroom-settings', JSON.stringify(settings)); }
+function storeSettings() {
+  localStorage.setItem('darkroom-settings', JSON.stringify(settings));
+  // a copy on the server, so that backups have them too
+  clearTimeout(storeSettings.t);
+  storeSettings.t = setTimeout(() => api('/api/client-settings', { method: 'PUT', json: settings }).catch(() => {}), 3000);
+}
 
 // ---------------------------------------------------------------- size of the thumbnails (photos and albums separately)
 const THUMB_STEPS = [0.55, 0.7, 0.85, 1, 1.25, 1.55, 1.9, 2.4];
@@ -5242,6 +5247,8 @@ function openSettings() {
         aiSettingsBox()),
       group('server', 'Server', 'Arbeitsspeicher',
         serverSettingsBox()),
+      group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
+        backupSettingsBox()),
       group('about', 'Über', `Version ${updates.version || '?'}`,
         h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · Einstellungen gelten für dieses Gerät (außer „Server“ und „KI“: die gelten für den Server).`),
         h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
@@ -5286,6 +5293,99 @@ function mlSettingsBox() {
     if (c.mlUrl) run();
   };
   api('/api/server/settings').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
+
+/** settings: backups of what only Darkroom keeps (the rest is in Immich) */
+function backupSettingsBox() {
+  const box = h('div', { id: 'backup-settings' }, h('div', { class: 'hint' }, 'Wird geladen …'));
+  const when = (t) => new Date(t * 1000).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const fileIn = h('input', { type: 'file', accept: '.zip,application/zip', style: 'display:none' });
+  // restore: from a file or a backup on the server; what is there now is saved first
+  const restore = async (label, send, hasClient) => {
+    const mode = h('select', {}, h('option', { value: 'merge' }, 'zusammenführen (gleiches Foto: aus der Sicherung)'), h('option', { value: 'replace' }, 'ersetzen (heutige Entwürfe ohne Gegenstück entfallen)'));
+    const cl = h('input', { type: 'checkbox', checked: hasClient !== false });
+    const go = h('button', { class: 'primary' }, 'Wiederherstellen');
+    const cancel = h('button', { onclick: () => { modal(null); openSettings(); } }, 'Abbrechen');
+    go.addEventListener('click', async () => {
+      go.disabled = cancel.disabled = true; go.textContent = 'Stellt wieder her …';
+      try {
+        const r = await send(mode.value);
+        const n = r.restored;
+        toast(`Wiederhergestellt: ${n.drafts} ${n.drafts === 1 ? 'Entwurf' : 'Entwürfe'}${n.files.length ? ', ' + n.files.map((f) => ({ 'presets.json': 'Vorgaben', 'auto-presets.json': 'Auto-Profile', 'server_settings.json': 'Servereinstellungen', 'ai_settings.json': 'KI-Einstellungen', 'client_settings.json': 'Geräte-Einstellungen' }[f] || f)).join(', ') : ''}. Der Stand davor ist als „${r.before}“ gesichert.`, { ms: 9000 });
+        if (cl.checked && r.client && typeof r.client === 'object') {
+          localStorage.setItem('darkroom-settings', JSON.stringify(r.client));
+          setTimeout(() => location.reload(), 1500);
+          return;
+        }
+        modal(null); openSettings();
+      } catch (e) { toast('Wiederherstellen fehlgeschlagen: ' + e.message, { error: true, ms: 8000 }); go.disabled = cancel.disabled = false; go.textContent = 'Wiederherstellen'; }
+    });
+    modal([h('h3', {}, 'Sicherung wiederherstellen?'), h('p', {}, label),
+      h('ul', { class: 'hint' },
+        h('li', {}, 'Vorgaben, Auto-Profile, Server- und KI-Einstellungen werden durch die aus der Sicherung ersetzt.'),
+        h('li', {}, 'Vorher wird der heutige Stand automatisch gesichert („vor-import“) – du kannst also zurück.'),
+        h('li', {}, 'Fotos, Versionen und Bearbeitungsschritte liegen in Immich und bleiben unberührt.')),
+      h('div', { class: 'field' }, h('span', {}, 'Entwürfe'), mode),
+      h('label', { class: 'check' }, cl, h('span', {}, h('b', {}, 'Geräte-Einstellungen übernehmen'), h('br'), h('span', { class: 'muted' }, 'Ansicht, Effekte, Speichern … aus der Sicherung für dieses Gerät (die Seite lädt neu).'))),
+      h('div', { class: 'actions' }, cancel, go)]);
+  };
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files[0];
+    fileIn.value = '';
+    if (!f) return;
+    restore(`Datei „${f.name}“ (${fmtBytes(f.size)})`, async (mode) => {
+      const r = await fetch(`/api/backup/import?drafts=${mode}`, { method: 'POST', headers: { 'content-type': 'application/zip' }, body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || r.statusText);
+      return j;
+    });
+  });
+  const fill = (d) => {
+    const c = d.settings;
+    box.replaceChildren();
+    const on = h('input', { type: 'checkbox', id: 'bk-on', checked: c.enabled });
+    const days = h('input', { type: 'number', id: 'bk-days', min: 1, max: 365, value: c.days, style: 'width:70px' });
+    const keep = h('input', { type: 'number', id: 'bk-keep', min: 1, max: 100, value: c.keep, style: 'width:70px' });
+    const save = async () => {
+      const body = { enabled: on.checked, days: Math.round(+days.value), keep: Math.round(+keep.value) };
+      try { fill(await api('/api/backup/settings', { method: 'PUT', json: body })); toast('Sicherung: Einstellungen gespeichert', { ms: 1500 }); } catch (e) { toast('Sicherung: ' + e.message, { error: true }); fill(d); }
+    };
+    [on, days, keep].forEach((x) => x.addEventListener('change', save));
+    days.disabled = keep.disabled = !c.enabled;
+    const now = h('button', { id: 'bk-now' }, 'Jetzt sichern');
+    now.addEventListener('click', async () => {
+      now.disabled = true;
+      try { const r = await api('/api/backup', { method: 'POST' }); fill(r); toast(`Gesichert: ${r.made.drafts} ${r.made.drafts === 1 ? 'Entwurf' : 'Entwürfe'} und ${r.made.files.length} Einstellungsdateien.`, { ms: 4000 }); } catch (e) { toast('Sichern fehlgeschlagen: ' + e.message, { error: true }); now.disabled = false; }
+    });
+    const exp = h('a', { class: 'btn', id: 'bk-export', href: '/api/backup/export', download: '' }, 'Exportieren');
+    const imp = h('button', { id: 'bk-import', onclick: () => fileIn.click() }, 'Importieren …');
+    const list = h('div', { class: 'bk-list' });
+    for (const b of d.backups) {
+      const kind = b.auto ? 'automatisch' : b.label === 'vor-import' ? 'vor Wiederherstellen' : 'von Hand';
+      const del = h('button', { class: 'small', title: 'Löschen' }, '🗑');
+      del.addEventListener('click', async () => {
+        if (!confirm(`Sicherung vom ${when(b.time)} löschen?`)) return;
+        try { fill(await api(`/api/backup/file/${encodeURIComponent(b.name)}`, { method: 'DELETE' })); } catch (e) { toast(e.message, { error: true }); }
+      });
+      const rs = h('button', { class: 'small' }, 'Wiederherstellen');
+      rs.addEventListener('click', () => restore(`Sicherung vom ${when(b.time)} (${kind})`, (mode) => api(`/api/backup/restore/${encodeURIComponent(b.name)}?drafts=${mode}`, { method: 'POST' })));
+      list.append(h('div', { class: 'bk-item', 'data-name': b.name },
+        h('span', { class: 'bk-when' }, when(b.time)), h('span', { class: 'muted small-text' }, `${kind} · ${fmtBytes(b.size)}`), h('span', { class: 'grow' }),
+        h('a', { class: 'btn small', href: `/api/backup/file/${encodeURIComponent(b.name)}`, download: b.name, title: 'Herunterladen' }, '⇩'), rs, del));
+    }
+    if (!d.backups.length) list.append(h('div', { class: 'hint' }, 'Noch keine Sicherung.'));
+    box.append(
+      h('div', { class: 'hint' }, 'Fotos, Versionen und ihre Bearbeitungsschritte liegen in Immich (dessen Datenbank-Sicherung deckt sie ab). Nur in Darkroom liegen: Entwürfe (nicht gespeicherte Bearbeitungen), eigene Vorgaben und Auto-Profile, Server-, KI- und Geräte-Einstellungen – das sichert diese Funktion.'),
+      h('label', { class: 'check' }, on, h('span', {}, h('b', {}, 'Automatisch sichern'), h('br'), h('span', { class: 'muted' }, `Ablage: ${d.dir}`))),
+      h('div', { class: 'field' }, h('span', {}, 'Alle'), h('span', { class: 'row gap' }, days, 'Tage')),
+      h('div', { class: 'field' }, h('span', {}, 'Behalten'), h('span', { class: 'row gap' }, keep, 'automatische Sicherungen')),
+      h('div', { class: 'hint' }, c.lastError ? `Letzte automatische Sicherung fehlgeschlagen: ${c.lastError}` : c.last ? `Letzte automatische Sicherung: ${when(c.last)} · nächste ab ${when(c.last + c.days * 86400)}` : 'Die erste automatische Sicherung folgt kurz nach dem Start des Servers.'),
+      h('div', { class: 'row gap bk-actions' }, now, exp, imp, fileIn),
+      h('div', { class: 'hint small-text' }, 'Von Hand gemachte Sicherungen und die vor einem Wiederherstellen bleiben, bis du sie löschst. Exportieren lädt eine frische Sicherung herunter; Importieren stellt eine solche Datei wieder her.'),
+      list);
+  };
+  api('/api/backup').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
   return box;
 }
 

@@ -1159,3 +1159,12 @@ body.mobile .v-stage .v-vbar, body.mobile .v-stage .v-vers { bottom: calc(10px +
 .up-errs { max-height: 180px; overflow: auto; margin: 0; padding-left: 18px; font-size: 12px; }
 .up-pill { background: none; }
 @media (max-width: 700px) { .up-row { flex-direction: column; align-items: stretch; gap: 4px; } .up-row > span { flex: none; } }
+/* settings: backup */
+a.btn { display: inline-flex; align-items: center; font: inherit; color: var(--fg); background: var(--bg3); border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; text-decoration: none; cursor: pointer; }
+a.btn:hover { border-color: #3d4a5e; }
+a.btn.small { padding: 2px 8px; }
+.bk-actions { flex-wrap: wrap; margin: 8px 0 4px; }
+.bk-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 260px; overflow-y: auto; }
+.bk-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255,255,255,.02); flex-wrap: wrap; }
+.bk-item .grow { flex: 1; }
+.bk-when { font-variant-numeric: tabular-nums; }

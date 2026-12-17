@@ -45,6 +45,7 @@ from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
 from . import xmpimport as XI
+from . import backup as BK
 from . import upload as UP
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
@@ -90,6 +91,9 @@ SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/dark
 KINDS = FR.init(DATA)  # what RAW-named files really hold (fake RAWs)
 AC.configure(DATA)
 SC.configure(DATA)
+# backups: BACKUP_DIR, else a folder mounted at /backups (e.g. another disk/share), else DATA/backups
+_bdir = os.environ.get("BACKUP_DIR") or ("/backups" if os.path.ismount("/backups") else None)
+backups = BK.Backups(DATA, Path(_bdir) if _bdir else None, APP_VERSION)
 
 app = FastAPI(title="Darkroom for Immich")
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
@@ -101,6 +105,7 @@ async def _startup():
     global immich
     immich = from_env()
     geotag.start()
+    backups.start(run_in_threadpool)
 
 
 @app.on_event("shutdown")
@@ -3789,6 +3794,108 @@ async def upload_album(body: dict = Body(...)):
     for i in ids:
         _draft_path(i)  # validates the id
     return await _album_for(name, list(dict.fromkeys(ids)))
+
+
+# ---------------------------------------------------------------- backup of what only Darkroom keeps
+def _backup_view():
+    return {"settings": backups.settings(), "backups": backups.list(), "dir": str(backups.dir)}
+
+
+@app.get("/api/backup")
+async def backup_state():
+    return _backup_view()
+
+
+@app.put("/api/backup/settings")
+async def backup_settings(body: dict = Body(...)):
+    try:
+        backups.set_settings(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _backup_view()
+
+
+@app.post("/api/backup")
+async def backup_now():
+    res = await run_in_threadpool(backups.create)
+    return {**_backup_view(), "made": res}
+
+
+@app.get("/api/backup/export")
+async def backup_export():
+    """a fresh backup straight to the browser (not kept on the server)"""
+    data, _ = await run_in_threadpool(backups.build)
+    name = f"darkroom-backup-{datetime.now():%Y%m%d-%H%M%S}.zip"
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"', **_NO_STORE})
+
+
+@app.get("/api/backup/file/{name}")
+async def backup_file(name: str):
+    try:
+        p = backups.path(name)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Sicherung nicht gefunden")
+    return FileResponse(p, media_type="application/zip", filename=name)
+
+
+@app.delete("/api/backup/file/{name}")
+async def backup_delete(name: str):
+    try:
+        backups.delete(name)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Sicherung nicht gefunden")
+    return _backup_view()
+
+
+async def _restore(data: bytes, drafts: str):
+    global _server_cfg
+    try:
+        await run_in_threadpool(backups.check, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    before = await run_in_threadpool(backups.create, "vor-import")  # the state before, to go back
+    try:
+        res = await run_in_threadpool(backups.restore, data, "replace" if drafts == "replace" else "merge")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _server_cfg = None
+    AC.configure(DATA)
+    _evict_mem()
+    _edited_cache["t"] = 0.0  # the drafts changed: list them again
+    client = None
+    try:
+        client = json.loads((DATA / "client_settings.json").read_text()) if "client_settings.json" in res["files"] else None
+    except Exception:
+        pass
+    return {**_backup_view(), "restored": res, "before": before["name"], "client": client}
+
+
+@app.post("/api/backup/import")
+async def backup_import(request: Request, drafts: str = "merge"):
+    data = await request.body()
+    return await _restore(data, drafts)
+
+
+@app.post("/api/backup/restore/{name}")
+async def backup_restore(name: str, drafts: str = "merge"):
+    try:
+        data = backups.path(name).read_bytes()
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Sicherung nicht gefunden")
+    return await _restore(data, drafts)
+
+
+@app.put("/api/client-settings")
+async def client_settings(body: dict = Body(...)):
+    """the browser's settings, kept so that backups have them too"""
+    raw = json.dumps(body)
+    if len(raw) > 256 << 10:
+        raise HTTPException(413, "zu groß")
+    p = DATA / "client_settings.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(raw)
+    tmp.replace(p)
+    return {"ok": True}
 
 
 @app.get("/api/geotag")
