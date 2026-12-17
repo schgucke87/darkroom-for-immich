@@ -1758,7 +1758,11 @@ function centerIn(strip, el, behavior = 'auto') {
 // ---- version picker: the original and its saved versions as thumbnails (collapsible)
 function renderViewerVersions() {
   const box = $('#v-vers');
-  const fam = S.vid && S.vInfo && S.vInfo.asset?.id === S.vid ? S.vInfo.family : null;
+  const famOf = (f) => (f ? [f.original, ...f.versions.map((v) => v.editId), ...(f.others || []).map((o) => o.id)] : []);
+  let fam = S.vid && S.vInfo && S.vInfo.asset?.id === S.vid ? S.vInfo.family : null;
+  if (fam) S.vFam = fam;
+  // picked another photo of the stack: the picker stays (same family) while its details load
+  else if (S.vid && !S.vInfo && famOf(S.vFam).includes(S.vid)) fam = S.vFam;
   const on = !!fam && !S.vAsset?.video;
   box.classList.toggle('hidden', !on);
   if (!on) return;

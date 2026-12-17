@@ -43,6 +43,11 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
   await p.close();
   ok(!!(await byName('IMG_0001-Enhanced-NR_edit.jpg')), `version saved ${JSON.stringify(r).slice(0, 80)}`);
 }
+// leftovers in the metadata: the CR2 names a version that is gone, the JPG one saved over itself;
+// neither may make it the 'original' of the stack when it is viewed
+const putMeta = (id, value) => fetch(`${mock}/api/assets/${id}/metadata`, { method: 'PUT', headers: J, body: JSON.stringify({ items: [{ key: 'darkroom', value }] }) });
+await putMeta(cr2.id, { importedFor: jpg.id, versions: [{ editId: '00000000-0000-4000-8000-00000000dead', n: 1 }] });
+await putMeta(jpg.id, { versions: [{ editId: jpg.id, n: 1 }], editId: jpg.id });
 const st0 = await stackOf(cr2.id);
 ok(st0 && st0.names.length === 4, `stack of 4 ${JSON.stringify(st0?.names)}`);
 
@@ -74,10 +79,14 @@ const items = await p.$$eval('#v-vers .vv-item', (bs) => bs.map((x) => ({ id: x.
 ok(items.length === 4, `4 photos in the picker ${JSON.stringify(items.map((i) => i.label))}`);
 for (const it of [...items].reverse()) {
   await p.tap(`#v-vers .vv-item[data-id="${it.id}"]`);
-  const seen = new Set();
-  for (let k = 0; k < 6; k++) { await p.waitForTimeout(300); seen.add(await p.evaluate(() => window.__darkroom.vid + '|' + document.querySelector('#v-vers .vv-item.current')?.dataset.id)); }
+  const seen = new Set(), orders = new Set();
+  for (let k = 0; k < 8; k++) {
+    await p.waitForTimeout(250);
+    seen.add(await p.evaluate(() => window.__darkroom.vid + '|' + document.querySelector('#v-vers .vv-item.current')?.dataset.id));
+    orders.add(await p.$$eval('#v-vers .vv-item', (bs) => bs.map((x) => x.dataset.id).join()));
+  }
   g = await geo();
-  ok(seen.size === 1 && [...seen][0] === `${it.id}|${it.id}` && Math.abs(g.stageTop - top0) < 1 && !g.scrolled.length && !g.win,
+  ok(seen.size === 1 && [...seen][0] === `${it.id}|${it.id}` && orders.size === 1 && [...orders][0] === items.map((x) => x.id).join() && Math.abs(g.stageTop - top0) < 1 && !g.scrolled.length && !g.win,
     `tap ${it.label}: shown and stays, viewer in place ${JSON.stringify({ seen: [...seen].map((s) => s.slice(0, 6)), g })}`);
 }
 

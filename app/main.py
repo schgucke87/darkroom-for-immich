@@ -1276,7 +1276,7 @@ async def delete_stack_member(asset_id: str):
         meta = await immich.get_metadata(asset_id, META_KEY) or {}
         if meta.get("sourceId"):
             raise HTTPException(400, "Das ist eine gespeicherte Version")
-        if _versions(meta) and await _live_versions(meta):
+        if await _own_versions(meta, asset_id):
             raise HTTPException(409, "Auf diesem Foto bauen gespeicherte Versionen auf – erst die Versionen löschen.")
         warnings, top = [], None
         stack = a.get("stack")
@@ -1562,6 +1562,15 @@ def _ext_label(name: str | None) -> str:
     return (name or "").rsplit(".", 1)[-1].upper() if "." in (name or "") else "Foto"
 
 
+async def _own_versions(meta: dict, asset_id: str) -> list[dict]:
+    """Versions that really exist as their own photo: not trashed or deleted, not the photo
+    itself (a version saved over the original). Leftovers of these in the metadata must not
+    make a photo the 'original' of its stack."""
+    if not [v for v in _versions(meta) if v["editId"] != asset_id]:
+        return []
+    return [v for v in await _live_versions(meta) if v["editId"] != asset_id]
+
+
 async def _stack_family(a: dict, family: dict | None) -> dict | None:
     """The viewer's picker also shows the other photos of the stack - e.g. the
     iCloud JPEG and the camera original put next to it by 'Originale zuordnen'.
@@ -1581,10 +1590,12 @@ async def _stack_family(a: dict, family: dict | None) -> dict | None:
     metas = await asyncio.gather(*(immich.get_metadata(m["id"], META_KEY) for m in mem), return_exceptions=True)
     mm = {m["id"]: (x if isinstance(x, dict) else {}) for m, x in zip(mem, metas)}
     if not family:
-        orig = next((m["id"] for m in mem if _versions(mm[m["id"]])), None) \
+        own = await asyncio.gather(*(_own_versions(mm[m["id"]], m["id"]) for m in mem))
+        ov = {m["id"]: o for m, o in zip(mem, own)}
+        orig = next((m["id"] for m in mem if ov[m["id"]]), None) \
             or next((mm[m["id"]]["sourceId"] for m in mem if mm[m["id"]].get("sourceId") in mm), None) \
             or next((m["id"] for m in mem if mm[m["id"]].get("importedFor")), None)
-        family = {"original": orig or top or mem[0]["id"], "versions": await _live_versions(mm[orig]) if orig else []}
+        family = {"original": orig or top or mem[0]["id"], "versions": ov.get(orig) or (await _live_versions(mm[orig]) if orig else [])}
         if not orig:  # e.g. a burst: no original among them
             family["originalLabel"] = _ext_label(next((m.get("originalFileName") for m in mem if m["id"] == family["original"]), None))
     known = {family["original"], *(v.get("editId") for v in family["versions"])}
@@ -1613,8 +1624,9 @@ async def exif_details(asset_id: str, full: int = 0):
             log.info("original of %s not readable: %s", asset_id, e)
     elif _versions(meta):
         vs = await _live_versions(meta)
-        dr = {"versions": len(vs)}
-        family = {"original": asset_id, "versions": vs}
+        dr = {"versions": len(vs)} if vs else None
+        if any(v["editId"] != asset_id for v in vs):  # (only versions saved over it: no picker of its own)
+            family = {"original": asset_id, "versions": vs}
     family = await _stack_family(a, family)
     if family:
         vs = sorted((v for v in family["versions"] if v.get("editId") and v["editId"] != family["original"]), key=lambda v: v.get("n") or 1)
