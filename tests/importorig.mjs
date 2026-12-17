@@ -205,5 +205,15 @@ const st5 = await state();
 const inAlb = (id) => st5.assets[id].albums;
 ok(inAlb(tG).includes('Hochzeit') && inAlb(tH).includes('Party 2025') && inAlb(tI).includes('Party 2025') && !inAlb(tF).some((a) => a === 'Hochzeit' || a === 'Party 2025' || a === '2025'),
   'Hochzeit and Party 2025 made, the 2025 photo in none ' + JSON.stringify([inAlb(tF), inAlb(tG), inAlb(tH)]));
+// ---------------------------------------------------------------- same file name, other file (recompressed copy in Immich)
+const tJ = await target('DSC00346.JPG', '2021-10-23T13:55:06.000Z');
+{ // the camera's JPEG: same picture, other bytes than the copy in Immich
+  const f = join(dir, '2021/DSC00346.JPG'); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, Buffer.concat([jpgBytes, Buffer.alloc(50000, 7)]));
+  exif('-DateTimeOriginal=2021:10:23 13:55:06', '-Make=Canon', '-Model=Canon EOS 5D', f);
+}
+await api('/api/import/scan', { path: '2021' });
+for (let k = 0; k < 60 && (await api('/api/import')).body.scan.running; k++) await page.waitForTimeout(500);
+const sj = (await api('/api/import')).body.scan.items.find((i) => i.name === 'DSC00346.JPG');
+ok(sj?.status === 'sure' && sj.target?.id === tJ && /andere Datei/.test(sj.reason), 'same name, same time, other file: sure ' + JSON.stringify(sj && [sj.status, sj.reason]));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

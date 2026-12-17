@@ -327,8 +327,14 @@ class Importer:
             if (name.lower(), ex.get("size")) in by_name_size:
                 item |= {"status": "present", "reason": "Datei ist schon in Immich"}
                 continue
-            # candidates with the same name stem (not the file itself in another format of it)
-            cands = [c for c in by_stem.get(stem_key(name), []) if (c[0].get("originalFileName") or "").lower() != name.lower() or fake_of and fake_of(c[0])]
+            # candidates with the same name stem; the exact same name only when it is another file
+            # (other size: e.g. a recompressed copy from the phone/iCloud) - not the file itself
+            def other_file(c):
+                if (c[0].get("originalFileName") or "").lower() != name.lower() or fake_of and fake_of(c[0]):
+                    return True
+                sz = (c[0].get("exifInfo") or {}).get("fileSizeInByte")
+                return bool(sz) and bool(ex.get("size")) and sz != ex.get("size")
+            cands = [c for c in by_stem.get(stem_key(name), []) if other_file(c)]
             cam_ok = lambda c: not cam or not c[2] or c[2] == cam  # noqa: E731
 
             def dt(c):
@@ -336,7 +342,9 @@ class Importer:
 
             sure = [c for c in cands if dt(c) is not None and dt(c) <= TOL and cam_ok(c)]
             if len(sure) == 1:
-                item |= {"status": "sure", "reason": "Name und Aufnahmezeit passen", "target": self.asset_info(sure[0][0], fake_of)}
+                same = (sure[0][0].get("originalFileName") or "").lower() == name.lower()
+                item |= {"status": "sure", "target": self.asset_info(sure[0][0], fake_of),
+                         "reason": "Name und Aufnahmezeit passen" + (" – in Immich als andere Datei (z. B. neu komprimiert)" if same else "")}
                 continue
             if len(sure) > 1:
                 best = min(sure, key=lambda c: (0 if fake_of and fake_of(c[0]) else 1, dt(c)))
@@ -356,7 +364,9 @@ class Importer:
                 s = int(t.timestamp())
                 timed = [c for k in range(s - int(TOL), s + int(TOL) + 1) for c in by_sec.get(k, []) if c[2] == cam]
                 if len(timed) == 1:
-                    item |= {"status": "unsure", "reason": "Aufnahmezeit und Kamera passen, Name anders",
+                    same = (timed[0][0].get("originalFileName") or "").lower() == name.lower()
+                    item |= {"status": "unsure", "reason": "Name, Aufnahmezeit und Kamera passen – Dateigröße in Immich unbekannt, vielleicht dieselbe Datei"
+                             if same else "Aufnahmezeit und Kamera passen, Name anders",
                              "target": self.asset_info(timed[0][0], fake_of)}
                 elif len(timed) > 1:
                     item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig"}
