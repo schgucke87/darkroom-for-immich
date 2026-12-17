@@ -45,8 +45,15 @@ const upload = async (name, file, created) => {
   return (await (await fetch(`${mock}/api/assets`, { method: 'POST', headers: { 'x-api-key': 'test-key' }, body: fd })).json()).id;
 };
 // an iCloud-like JPEG in Immich (Canon camera in its EXIF)
-const target = async (name, created) => {
-  const f = join(tmp, name); writeFileSync(f, jpgBytes);
+// another picture than the test photos (those all show the CR2's picture)
+const other = Buffer.from(await page.evaluate(async () => {
+  const c = document.createElement('canvas'); c.width = 300; c.height = 200;
+  const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 300, 0); g.addColorStop(0, '#102030'); g.addColorStop(1, '#f0e0a0');
+  x.fillStyle = g; x.fillRect(0, 0, 300, 200); x.fillStyle = '#802020'; x.beginPath(); x.arc(220, 60, 40, 0, 7); x.fill();
+  return Array.from(new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9))).arrayBuffer()));
+}));
+const target = async (name, created, bytes = jpgBytes) => {
+  const f = join(tmp, name); writeFileSync(f, bytes);
   exif('-Make=Canon', '-Model=Canon EOS 5D', `-Comment=${name}`, f);
   return upload(name, f, created);
 };
@@ -56,8 +63,8 @@ const original = (rel, time) => {
   exif(`-DateTimeOriginal=${time}`, '-Model=Canon EOS 5D', f);
 };
 const tA = await target('IMG_5000.jpg', '2024-03-01T12:00:01.000Z');
-const tB = await target('IMG_5001.jpg', '2024-03-02T10:00:00.000Z');
-const tC = await target('Bearbeitet.jpg', '2024-03-03T15:30:00.000Z');
+const tB = await target('IMG_5001.jpg', '2024-03-02T10:00:00.000Z', other); // another picture: stays unsure
+const tC = await target('Bearbeitet.jpg', '2024-03-03T15:30:00.000Z', other);
 original('2024/IMG_5000.CR2', '2024:03:01 12:00:00'); // sure
 original('2024/IMG_5001.CR2', '2024:03:02 09:00:00'); // unsure: clock corrected later (+1 h)
 original('2024/IMG_5002.CR2', '2024:03:03 15:30:00'); // unsure: time + camera, other name
@@ -232,5 +239,49 @@ await api('/api/import/scan', { path: '2021' });
 for (let k = 0; k < 60 && (await api('/api/import')).body.scan.running; k++) await page.waitForTimeout(500);
 const sj = (await api('/api/import')).body.scan.items.find((i) => i.name === 'DSC00346.JPG');
 ok(sj?.status === 'sure' && sj.target?.id === tJ && /andere Datei/.test(sj.reason), 'same name, same time, other file: sure ' + JSON.stringify(sj && [sj.status, sj.reason]));
+// ---------------------------------------------------------------- image comparison for unsure ones
+const preview = execFileSync('exiftool', ['-b', '-PreviewImage', join(dir, '2024/IMG_5000.CR2')], { maxBuffer: 1 << 26 });
+const other2 = Buffer.from(await page.evaluate(async () => {
+  const c = document.createElement('canvas'); c.width = 300; c.height = 200;
+  const x = c.getContext('2d'); x.fillStyle = '#e0e0e0'; x.fillRect(0, 0, 300, 200); x.fillStyle = '#203080'; x.fillRect(30, 120, 240, 60);
+  return Array.from(new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9))).arrayBuffer()));
+}));
+const targetOf = async (name, bytes, created, pad) => {
+  const f = join(tmp, `${pad || 0}-${name}`); writeFileSync(f, pad ? Buffer.concat([bytes, Buffer.alloc(pad, 1)]) : bytes);
+  exif('-Make=Canon', '-Model=Canon EOS 5D', f);
+  return upload(name, f, created);
+};
+// K: the same picture 2 days off, another picture nearer in time -> the same picture, sure
+const kSame = await targetOf('IMG_7100.jpg', preview, '2019-01-03T10:00:00.000Z');
+await targetOf('IMG_7100.jpg', other, '2019-01-01T10:30:00.000Z');
+original('2019/IMG_7100.CR2', '2019:01:01 10:00:00');
+// L: two other pictures -> stays unsure, the user picks
+const l1 = await targetOf('IMG_7200.jpg', other, '2019-02-01T11:00:00.000Z', 10);
+const l2 = await targetOf('IMG_7200.jpg', other2, '2019-02-02T10:00:00.000Z', 20);
+original('2019/IMG_7200.CR2', '2019:02:01 10:00:00');
+// M: the same picture twice in Immich (uploaded twice) -> sure, the nearer one
+const m1 = await targetOf('IMG_7300.jpg', preview, '2019-03-01T15:00:00.000Z', 30);
+await targetOf('IMG_7300.jpg', preview, '2019-03-02T10:00:00.000Z', 40);
+original('2019/IMG_7300.CR2', '2019:03:01 10:00:00');
+await page.goto(base + '/#/tools/import');
+await page.waitForSelector('.tool h2');
+await api('/api/import/scan', { path: '2019' });
+for (let k = 0; k < 60 && (await api('/api/import')).body.scan.running; k++) await page.waitForTimeout(500);
+const s19 = Object.fromEntries((await api('/api/import')).body.scan.items.map((i) => [i.name, i]));
+const K = s19['IMG_7100.CR2'], L = s19['IMG_7200.CR2'], M = s19['IMG_7300.CR2'];
+ok(K?.status === 'sure' && K.kind === 'image' && K.target.id === kSame && /dasselbe Foto/.test(K.reason), 'same picture wins over nearer time: sure ' + JSON.stringify(K && [K.status, K.reason, K.cands?.map((c) => c.sim)]));
+ok(L?.status === 'unsure' && L.cands?.length === 2 && L.cands.every((c) => c.sim < 0.5) && /Bild weicht ab/.test(L.reason), 'other pictures: unsure, says so ' + JSON.stringify(L && [L.status, L.reason, L.cands?.map((c) => c.sim)]));
+ok(M?.status === 'sure' && M.kind === 'duplicates' && M.target.id === m1 && /2× in Immich/.test(M.reason), 'the same picture twice in Immich: sure, the nearer ' + JSON.stringify(M && [M.status, M.reason, M.cands?.map((c) => c.sim)]));
+// the user picks the other candidate of L
+await page.reload();
+await page.click('.imp-tabs button[data-tab=unsure]');
+await page.waitForSelector('.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand');
+const pick = L.target.id === l1 ? l2 : l1;
+ok((await page.$$('.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand')).length === 2, 'candidates shown with their likeness');
+await page.click(`.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand[data-id="${pick}"]`);
+await page.waitForSelector(`.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand.active[data-id="${pick}"]`);
+ok((await api('/api/import')).body.scan.items.find((i) => i.name === 'IMG_7200.CR2').target.id === pick, 'picked candidate is the target now');
+ok((await api('/api/import/choose', { file: '2019/IMG_7200.CR2', target: tA })).status === 400, 'only its own candidates can be picked');
+await page.screenshot({ path: `${out}/import_cands.png` });
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

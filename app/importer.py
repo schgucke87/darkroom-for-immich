@@ -24,6 +24,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from . import engine as E
 from . import xmpimport as XI
 
@@ -31,6 +34,11 @@ log = logging.getLogger("darkroom.import")
 
 EXTS = E.RAW_EXTENSIONS | {"jpg", "jpeg", "heic", "heif", "tif", "tiff", "png"}
 TOL = 2.0  # seconds
+MAX_CANDS = 8
+ORDER = {"sure": 0, "unsure": 1, "none": 2, "present": 3}
+SIM_SURE = 0.9    # image comparison: this similar = the same photo ...
+SIM_GAP = 0.08    # ... and clearly more than the next candidate
+SIM_LOW = 0.5     # below: rather another photo
 CHUNK = 200  # files per exiftool call
 
 
@@ -282,6 +290,13 @@ class Importer:
             assets = [a for a in await self._index() if not is_edit(a)]
             st["phase"] = "Zuordnen"
             items = self.match([(r, self.exif[r]) for r, _, _ in files], assets, fake_of)
+            # unsure ones: compare the pictures (the original's preview with each candidate)
+            unsure = [it for it in items if it["status"] == "unsure" and it.get("cands")]
+            if unsure:
+                st |= {"phase": "Bilder vergleichen", "done": 0, "total": len(unsure)}
+                await self._compare(unsure, run_in_thread)
+                self.cache_path.write_text(json.dumps(self.exif))
+                items.sort(key=lambda i: (ORDER[i["status"]], i["time"] or "", i["file"]))
             counts = {}
             for it in items:
                 counts[it["status"]] = counts.get(it["status"], 0) + 1
@@ -293,6 +308,58 @@ class Importer:
         finally:
             st |= {"running": False, "phase": None}
             self.save()
+
+    async def _compare(self, items: list[dict], run_in_thread):
+        st = self.state
+        sem = asyncio.Semaphore(4)
+
+        async def immich_thumb(aid):
+            r = await self.immich.stream_thumbnail(aid, "thumbnail")
+            try:
+                if r.status_code >= 400:
+                    raise RuntimeError(f"Vorschau {r.status_code}")
+                return await r.aread()
+            finally:
+                await r.aclose()
+
+        async def one(it):
+            async with sem:
+                try:
+                    c = self.exif.get(it["file"]) or {}
+                    sims = c.setdefault("sims", {})
+                    need = [x for x in it["cands"] if x["id"] not in sims]
+                    if need:
+                        orig = await run_in_thread(self.thumb, it["file"])
+                        if not orig:
+                            raise RuntimeError("keine Vorschau im Original")
+                        for x in need:
+                            try:
+                                sims[x["id"]] = round(await run_in_thread(image_sim, orig, await immich_thumb(x["id"])), 3)
+                            except Exception as e:
+                                log.info("import compare %s ~ %s: %s", it["file"], x["id"], e)
+                    for x in it["cands"]:
+                        x["sim"] = sims.get(x["id"])
+                    decide_by_image(it)
+                except Exception as e:
+                    log.info("import compare %s: %s", it["file"], e)
+                st["done"] += 1
+
+        await asyncio.gather(*(one(it) for it in items))
+
+    def choose(self, rel: str, target_id: str) -> dict:
+        """the user picks another of the candidates as the partner"""
+        it = next((x for x in self.state.get("items") or [] if x["file"] == rel), None)
+        c = next((x for x in (it or {}).get("cands") or [] if x["id"] == target_id), None)
+        if not it or not c or it["status"] not in ("sure", "unsure"):
+            raise ValueError("Kein Kandidat dieser Datei")
+        it["target"] = {k: v for k, v in c.items() if k not in ("delta", "sim")}
+        d, sim = c.get("delta"), c.get("sim")
+        it["reason"] = " · ".join(x for x in ("Von Hand gewählt",
+                                              f"Zeit weicht um {fmt_delta(d)} ab" if d is not None and d > TOL else None,
+                                              f"Bildvergleich {round(max(0.0, sim) * 100)} %" if sim is not None else None) if x)
+        it["chosen"] = True
+        self.save()
+        return it
 
     @staticmethod
     def asset_info(a: dict, fake_of=None) -> dict:
@@ -340,6 +407,10 @@ class Importer:
             def dt(c):
                 return abs((c[1] - t).total_seconds()) if (t and c[1]) else None
 
+            def cand_list(cs):  # the photos it could be, nearest in time first (for the image comparison)
+                cs = sorted(cs, key=lambda c: dt(c) if dt(c) is not None else 1e12)[:MAX_CANDS]
+                return [self.asset_info(c[0], fake_of) | {"delta": dt(c)} for c in cs]
+
             sure = [c for c in cands if dt(c) is not None and dt(c) <= TOL and cam_ok(c)]
             if len(sure) == 1:
                 same = (sure[0][0].get("originalFileName") or "").lower() == name.lower()
@@ -349,7 +420,7 @@ class Importer:
             if len(sure) > 1:
                 best = min(sure, key=lambda c: (0 if fake_of and fake_of(c[0]) else 1, dt(c)))
                 item |= {"status": "unsure", "reason": f"{len(sure)} Fotos mit gleichem Namen und gleicher Zeit", "kind": "several",
-                         "target": self.asset_info(best[0], fake_of)}
+                         "target": self.asset_info(best[0], fake_of), "cands": cand_list(sure)}
                 continue
             # the same name from another camera is another photo (Canon and iPhone both count IMG_0001 ...)
             named = [c for c in cands if cam_ok(c)]
@@ -362,7 +433,7 @@ class Importer:
                     why += f" ({len(named)} Fotos mit diesem Namen)"
                 # whole hours off: mostly the camera clock in another time zone
                 kind = "nametime_unknown" if d is None else "timezone" if d >= 1800 and abs(d - round(d / 3600) * 3600) <= TOL else "timeoff"
-                item |= {"status": "unsure", "reason": why, "kind": kind, "target": self.asset_info(best[0], fake_of)}
+                item |= {"status": "unsure", "reason": why, "kind": kind, "target": self.asset_info(best[0], fake_of), "cands": cand_list(named)}
                 continue
             if t and cam:
                 s = int(t.timestamp())
@@ -371,7 +442,7 @@ class Importer:
                     same = (timed[0][0].get("originalFileName") or "").lower() == name.lower()
                     item |= {"status": "unsure", "reason": "Name, Aufnahmezeit und Kamera passen – Dateigröße in Immich unbekannt, vielleicht dieselbe Datei"
                              if same else "Aufnahmezeit und Kamera passen, Name anders", "kind": "sizeunknown" if same else "othername",
-                             "target": self.asset_info(timed[0][0], fake_of)}
+                             "target": self.asset_info(timed[0][0], fake_of), "cands": cand_list(timed)}
                     continue
                 elif len(timed) > 1:
                     item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig", "kind": "ambiguous"}
@@ -381,8 +452,7 @@ class Importer:
                 item |= {"reason": f"Kein passendes Foto – nur {other_cam} gleichnamige{'s' if other_cam == 1 else ''} Foto{'' if other_cam == 1 else 's'} "
                                    f"einer anderen Kamera ({', '.join(cams[:3])})",
                          "kind": "othercam"}
-        order = {"sure": 0, "unsure": 1, "none": 2, "present": 3}
-        out.sort(key=lambda i: (order[i["status"]], i["time"] or "", i["file"]))
+        out.sort(key=lambda i: (ORDER[i["status"]], i["time"] or "", i["file"]))
         return out
 
     def drop(self, files):
@@ -435,6 +505,51 @@ class Importer:
             return None
         cp.write_bytes(buf.getvalue())
         return buf.getvalue()
+
+
+def _sig(g: np.ndarray) -> np.ndarray:
+    a = cv2.resize(g, (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32)
+    a = cv2.GaussianBlur(a, (3, 3), 0)
+    a -= a.mean()
+    return a / (a.std() + 1e-6)
+
+
+def _gray(data: bytes) -> np.ndarray:
+    g = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if g is None:  # e.g. a format this OpenCV cannot read
+        from PIL import Image
+        import io
+        g = np.asarray(Image.open(io.BytesIO(data)).convert("L"))
+    return g
+
+
+def image_sim(a: bytes, b: bytes) -> float:
+    """how alike two pictures are (correlation of tiny grey versions, -1..1), the first
+    turned whichever way fits best - tone edits and sizes hardly matter, other photos do"""
+    ga, sb = _gray(a), _sig(_gray(b))
+    return float(max((_sig(np.rot90(ga, k)) * sb).mean() for k in range(4)))
+
+
+def decide_by_image(it: dict):
+    cs = sorted((c for c in it.get("cands") or [] if c.get("sim") is not None), key=lambda c: -c["sim"])
+    if not cs:
+        return
+    b = cs[0]
+    pct = f"{round(max(0.0, b['sim']) * 100)} %"
+    target = {k: v for k, v in b.items() if k not in ("delta", "sim")}
+    it["sim"] = b["sim"]
+    alike = [c for c in cs if c["sim"] >= SIM_SURE]
+    if b["sim"] >= SIM_SURE and len(alike) == 1:
+        it |= {"status": "sure", "target": target, "kind": "image", "reason": f"Bildvergleich: dasselbe Foto ({pct}) – {it['reason']}"}
+    elif len(alike) > 1:
+        # the same picture several times in Immich (uploaded twice): any is right - the nearest in time
+        near = min(alike, key=lambda c: c["delta"] if c.get("delta") is not None else 1e12)
+        it |= {"status": "sure", "kind": "duplicates", "target": {k: v for k, v in near.items() if k not in ("delta", "sim")},
+               "reason": f"Bildvergleich: dasselbe Foto liegt {len(alike)}× in Immich (Duplikat) – das zeitlich nächste gewählt"}
+    elif b["sim"] < SIM_LOW:
+        it |= {"target": target, "lowsim": True, "reason": f"Bild weicht ab (Bildvergleich {pct}) – {it['reason']}"}
+    else:
+        it |= {"target": target, "reason": f"{it['reason']} · Bildvergleich {pct}"}
 
 
 def mime_of(name: str) -> str:

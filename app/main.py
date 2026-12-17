@@ -3644,6 +3644,16 @@ async def import_apply(body: dict = Body(...)):
     return _import_view()
 
 
+@app.post("/api/import/choose")
+async def import_choose(body: dict = Body(...)):
+    """another candidate as the partner (for unsure ones with several photos of that name)"""
+    try:
+        it = importer.choose(str(body.get("file")), str(body.get("target")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"item": it}
+
+
 @app.get("/api/import/thumb")
 async def import_thumb(f: str):
     try:

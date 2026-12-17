@@ -695,6 +695,14 @@ Ortszeit):
   Vorschaubildern nebeneinander prüfen und einzeln anhaken.
 - **Ohne Partner** und **Schon in Immich** (gleicher Name und gleiche Größe) werden nur angezeigt.
 - Darkrooms eigene Ergebnisse (`_edit`, HDR, Pano, Entrauscht) gelten nicht als Partner.
+- **Bildvergleich** bei unsicheren: Das Vorschaubild des Originals (die im RAW eingebettete Vorschau)
+  wird mit jedem in Frage kommenden Foto in Immich verglichen (kleine Graustufenfassung, jede Drehung –
+  Bearbeitungen an Helligkeit und Farbe stören kaum). Ist genau eines praktisch gleich (ab 90 %), wird
+  die Datei **sicher**, auch wenn die Zeit abweicht oder es mehrere gleichnamige gibt. Liegt dasselbe
+  Foto mehrfach in Immich (doppelt hochgeladen), wird das zeitlich nächste gewählt und der Grund nennt
+  das Duplikat. Unter 50 % steht „Bild weicht ab“ – vermutlich ein anderes Foto. Bleibt es unsicher,
+  zeigt die Zeile alle Kandidaten mit ihrer Ähnlichkeit; ein Tipp wählt den Partner. Die Ergebnisse
+  werden gemerkt, ein neuer Scan vergleicht nur neue Paare.
 - Gleicher Name, aber **andere Kamera** (Canon und iPhone zählen beide `IMG_0001` …) ist ein anderes
   Foto und kein Partner; die Datei landet unter „Ohne Partner“ mit diesem Grund.
 - **Grund** (Auswahl neben den Gruppen): zeigt nur Dateien mit einem bestimmten Grund, mit Anzahl –

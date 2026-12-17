@@ -450,6 +450,8 @@ export function initTools(ctx) {
     nomatch: 'Kein passendes Foto in Immich',
     notime: 'Keine Aufnahmezeit lesbar',
     ambiguous: 'Mehrere Fotos mit gleicher Zeit',
+    image: 'Bildvergleich: dasselbe Foto',
+    duplicates: 'Dasselbe Foto mehrfach in Immich',
     othercam: 'Gleicher Name, aber andere Kamera',
     present: 'Datei ist schon in Immich',
     uploaded: 'Zugeordnet und hochgeladen',
@@ -536,7 +538,8 @@ export function initTools(ctx) {
           'Der Ordner wird nur gelesen.'),
         h('p', { class: 'muted' },
           h('b', {}, 'Sicher'), ': gleicher Dateiname und gleiche Aufnahmezeit (±2 s). ',
-          h('b', {}, 'Unsicher'), ': Name passt, Zeit nicht (z. B. nachträglich korrigierte Kamerazeit) – oder Zeit und Kamera passen bei anderem Namen. Bitte mit den Vorschaubildern prüfen.'));
+          h('b', {}, 'Unsicher'), ': Name passt, Zeit nicht (z. B. nachträglich korrigierte Kamerazeit) – oder Zeit und Kamera passen bei anderem Namen. Bitte mit den Vorschaubildern prüfen. ',
+          h('b', {}, 'Bildvergleich'), ': Bei unsicheren wird das Bild mit jedem gleichnamigen Foto verglichen – ist eines eindeutig dasselbe Foto, wird es sicher; sonst lässt sich der Kandidat antippen.'));
       if (st.data && !st.data.available) {
         el.append(head, h('div', { class: 'empty', style: 'text-align:left' },
           h('p', {}, `Der Import-Ordner ${st.data.dir} ist nicht eingebunden.`),
@@ -596,6 +599,27 @@ export function initTools(ctx) {
       el.append(head, bar, list);
     },
 
+    // several photos it could be: pick one (with how alike each is to the original)
+    candStrip(it) {
+      const cs = it.cands || [];
+      if (cs.length < 2 || !(it.status === 'unsure' || it.chosen || it.kind === 'duplicates')) return null;
+      return h('div', { class: 'imp-cands' }, h('span', { class: 'muted small-text' }, 'Kandidaten (Ähnlichkeit):'), ...cs.map((c) => {
+        const b = h('button', { class: 'imp-cand' + (c.id === it.target?.id ? ' active' : ''), 'data-id': c.id,
+          title: `${c.name} · ${fmtTime(c.time)}${c.camera ? ' · ' + c.camera : ''}` },
+        h('img', { src: `/api/thumb/${c.id}`, loading: 'lazy', alt: '' }),
+        h('span', {}, c.sim == null ? '–' : `${Math.round(Math.max(0, c.sim) * 100)} %`));
+        b.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          try {
+            const r = await api('/api/import/choose', { method: 'POST', json: { file: it.file, target: c.id } });
+            Object.assign(it, r.item);
+            this.render();
+          } catch (e) { toast(e.message, { error: true }); }
+        });
+        return b;
+      }));
+    },
+
     row(it, pickable) {
       const st = this.state;
       const cb = h('input', { type: 'checkbox', disabled: !pickable, checked: pickable && st.selected.has(it.file) });
@@ -613,7 +637,8 @@ export function initTools(ctx) {
           h('div', { class: 'name' }, t.name),
           h('div', { class: 'muted' }, fmtTime(t.time)),
           h('div', { class: it.status === 'unsure' ? 'warn small-text' : 'muted small-text' }, it.reason),
-          t.fake ? h('div', { class: 'muted small-text' }, 'Ziel ist ein falsches RAW – Tipp: vorher unter „Falsche RAWs“ korrigieren') : null))
+          t.fake ? h('div', { class: 'muted small-text' }, 'Ziel ist ein falsches RAW – Tipp: vorher unter „Falsche RAWs“ korrigieren') : null,
+          this.candStrip(it)))
           : h('div', { class: 'muted' }, it.reason),
         t ? h('a', { href: `#/edit/${t.id}`, class: 'open', title: 'Foto in Darkroom öffnen' }, 'Öffnen') : h('span', {}));
       row.addEventListener('click', (ev) => {

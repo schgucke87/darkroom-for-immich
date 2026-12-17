@@ -1182,3 +1182,9 @@ a.btn.small { padding: 2px 8px; }
   .rot-thumb { width: 64px; height: 64px; }
   .rot-thumb img { max-width: 64px; max-height: 64px; }
 }
+
+/* "Originale zuordnen": the candidates of an unsure one, with their likeness */
+.imp-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.imp-cand { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; font-size: 10px; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; }
+.pair .pa .imp-cand img, .imp-cand img { width: 44px; height: 44px; object-fit: cover; border-radius: 2px; }
+.imp-cand.active { border-color: var(--accent2); background: var(--sel2); }
