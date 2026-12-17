@@ -465,7 +465,7 @@ export function initTools(ctx) {
   const importTool = {
     id: 'import',
     title: 'Originale zuordnen',
-    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null, kind: '' },
+    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null, kind: '', multi: '', simOp: 'ge', simVal: 0 },
 
     async load(refresh) {
       const st = this.state;
@@ -525,7 +525,13 @@ export function initTools(ctx) {
       const kinds = new Map();
       for (const it of inTab) kinds.set(importKind(it), (kinds.get(importKind(it)) || 0) + 1);
       if (st.kind && !kinds.has(st.kind)) st.kind = '';
-      const items = st.kind ? inTab.filter((it) => importKind(it) === st.kind) : inTab;
+      // further filters: one or several photos it could be; how alike the best one is (image comparison)
+      const nCands = (it) => (it.cands?.length || (it.target ? 1 : 0));
+      const simPct = (it) => (it.sim == null ? null : Math.round(Math.max(0, it.sim) * 100));
+      const simOn = st.simVal > 0 || st.simOp === 'lt';
+      const items = inTab.filter((it) => (!st.kind || importKind(it) === st.kind)
+        && (!st.multi || (st.multi === 'multi' ? nCands(it) > 1 : nCands(it) === 1))
+        && (!simOn || (simPct(it) != null && (st.simOp === 'ge' ? simPct(it) >= st.simVal : simPct(it) < st.simVal))));
       const pickable = (it) => (it.status === 'sure' || it.status === 'unsure') && it.target;
       const sel = all.filter((it) => pickable(it) && st.selected.has(it.file));
       el.innerHTML = '';
@@ -561,7 +567,7 @@ export function initTools(ctx) {
       const counts = scan?.counts || {};
       const tabs = h('div', { class: 'imp-tabs' }, ...IMPORT_TABS.map(([k, label]) => {
         const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, `${label} (${counts[k] || 0})`);
-        b.addEventListener('click', () => { st.tab = k; st.shown = 200; st.kind = ''; this.render(); });
+        b.addEventListener('click', () => { st.tab = k; st.shown = 200; st.kind = ''; st.multi = ''; this.render(); });
         return b;
       }));
       // filter by the reason, with how many files each has
@@ -572,7 +578,31 @@ export function initTools(ctx) {
         kindSel.value = st.kind;
         kindSel.addEventListener('change', () => { st.kind = kindSel.value; st.shown = 200; this.render(); });
       }
-      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, kindSel, h('span', { class: 'grow' }),
+      let multiSel = null, simBox = null;
+      if (inTab.some((it) => nCands(it) > 1) || st.multi) {
+        const nm = inTab.filter((it) => nCands(it) > 1).length;
+        multiSel = h('select', { id: 'imp-multi', title: 'Nach Anzahl der Kandidaten filtern' },
+          h('option', { value: '' }, 'Kandidaten: alle'),
+          h('option', { value: 'multi' }, `mehrere Fotos (${nm})`),
+          h('option', { value: 'single' }, `ein Foto (${inTab.filter((it) => nCands(it) === 1).length})`));
+        multiSel.value = st.multi;
+        multiSel.addEventListener('change', () => { st.multi = multiSel.value; st.shown = 200; this.render(); });
+      }
+      if (inTab.some((it) => it.sim != null) || simOn) {
+        const op = h('select', { id: 'imp-sim-op', title: 'Ähnlichkeit (Bildvergleich)' },
+          h('option', { value: 'ge' }, 'Ähnlichkeit ab'), h('option', { value: 'lt' }, 'Ähnlichkeit unter'));
+        op.value = st.simOp;
+        const val = h('input', { type: 'range', id: 'imp-sim', min: 0, max: 100, step: 5, value: st.simVal });
+        const lbl = h('span', { class: 'imp-sim-val' }, `${st.simVal} %`);
+        const apply = () => { st.simOp = op.value; st.simVal = +val.value; st.shown = 200; this.render(); };
+        val.addEventListener('input', () => { lbl.textContent = `${val.value} %`; });
+        val.addEventListener('change', apply);
+        op.addEventListener('change', apply);
+        simBox = h('span', { class: 'imp-simf' }, op, val, lbl,
+          simOn ? h('button', { class: 'small', title: 'Schwelle aus', onclick: () => { st.simOp = 'ge'; st.simVal = 0; this.render(); } }, '✕') : null);
+      }
+      const filtered = items.length !== inTab.length ? h('span', { class: 'muted', id: 'imp-filtered' }, `${items.length} von ${inTab.length}`) : null;
+      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, kindSel, multiSel, simBox, filtered, h('span', { class: 'grow' }),
         scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
 
       const list = h('div', { class: 'pair-list' });

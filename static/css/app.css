@@ -1188,3 +1188,6 @@ a.btn.small { padding: 2px 8px; }
 .imp-cand { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; font-size: 10px; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; }
 .pair .pa .imp-cand img, .imp-cand img { width: 44px; height: 44px; object-fit: cover; border-radius: 2px; }
 .imp-cand.active { border-color: var(--accent2); background: var(--sel2); }
+.imp-simf { display: inline-flex; align-items: center; gap: 6px; }
+.imp-simf input[type=range] { width: 110px; }
+.imp-sim-val { min-width: 3.2em; font-variant-numeric: tabular-nums; }

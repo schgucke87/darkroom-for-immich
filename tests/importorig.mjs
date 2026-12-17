@@ -276,6 +276,20 @@ ok(M?.status === 'sure' && M.kind === 'duplicates' && M.target.id === m1 && /2×
 await page.reload();
 await page.click('.imp-tabs button[data-tab=unsure]');
 await page.waitForSelector('.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand');
+// filters: several candidates, threshold of the likeness
+const rowsNow = () => page.$$eval('.imp-row', (r) => r.length);
+await page.selectOption('#imp-multi', 'single');
+ok(await rowsNow() === 0 && /0 von 1/.test(await page.textContent('#imp-filtered')), 'filter "ein Foto": none');
+await page.selectOption('#imp-multi', 'multi');
+ok(await rowsNow() === 1, 'filter "mehrere Fotos": the one with 2 candidates');
+const setSim = (v) => page.$eval('#imp-sim', (e, v) => { e.value = v; e.dispatchEvent(new Event('change')); }, v);
+await setSim(50);
+ok(await rowsNow() === 0, 'likeness from 50 %: none (best is low)');
+await page.selectOption('#imp-sim-op', 'lt');
+ok(await rowsNow() === 1 && /unter/.test(await page.$eval('#imp-sim-op', (e) => e.selectedOptions[0].textContent)), 'likeness under 50 %: the one');
+await page.click('.imp-simf button');
+await page.selectOption('#imp-multi', '');
+ok(await rowsNow() === 1 && !(await page.$('#imp-filtered')), 'filters off again');
 const pick = L.target.id === l1 ? l2 : l1;
 ok((await page.$$('.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand')).length === 2, 'candidates shown with their likeness');
 await page.click(`.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand[data-id="${pick}"]`);

@@ -708,6 +708,9 @@ Ortszeit):
 - **Grund** (Auswahl neben den Gruppen): zeigt nur Dateien mit einem bestimmten Grund, mit Anzahl –
   z. B. „Zeit weicht um volle Stunden ab (Zeitzone?)“, „Name passt, Zeit weicht ab“, „Zeit und Kamera
   passen, Name anders“, „Keine Aufnahmezeit lesbar“. „Alle auswählen“ gilt dann nur für die gefilterten.
+- **Kandidaten** (mehrere Fotos / ein Foto) und **Ähnlichkeit ab / unter** *X* % (Schieberegler, aus
+  dem Bildvergleich) filtern weiter, z. B. alle Unsicheren mit mehreren Kandidaten ab 80 % zum
+  gemeinsamen Anhaken.
 
 **Album aus dem Ordner:** Ist der Sicherungsordner nach Alben sortiert, kannst du beim Zuordnen
 „Zusätzlich in Album legen“ anhaken. Vorgeschlagen wird der Name des gewählten Ordners, vorhandene
