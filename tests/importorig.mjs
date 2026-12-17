@@ -100,6 +100,16 @@ await page.screenshot({ path: `${out}/import_sure.png` });
 await page.click('.imp-tabs button[data-tab=unsure]');
 await page.waitForSelector('.imp-row.unsure');
 await page.screenshot({ path: `${out}/import_unsure.png` });
+// filter by the reason: B is off by whole hours (time zone), C has another name
+ok(it['IMG_5001.CR2'].kind === 'timezone' && it['IMG_5002.CR2'].kind === 'othername', 'reasons as kinds: ' + [it['IMG_5001.CR2'].kind, it['IMG_5002.CR2'].kind]);
+const kOpts = await page.$$eval('#imp-kind option', (o) => o.map((x) => [x.value, x.textContent]));
+ok(kOpts.length === 3 && /Zeitzone/.test(kOpts.find((o) => o[0] === 'timezone')?.[1]) && /Name anders \(1\)/.test(kOpts.find((o) => o[0] === 'othername')?.[1]), 'filter offers the reasons with counts ' + JSON.stringify(kOpts));
+await page.selectOption('#imp-kind', 'othername');
+const kRows = await page.$$eval('.imp-row', (r) => r.map((x) => x.dataset.file));
+ok(kRows.length === 1 && kRows[0].endsWith('IMG_5002.CR2'), 'filtered: only the one with another name ' + kRows);
+await page.screenshot({ path: `${out}/import_kind.png` });
+await page.selectOption('#imp-kind', '');
+ok((await page.$$('.imp-row')).length === 2, 'filter off: all unsure again');
 await page.click('.imp-row[data-file="2024/IMG_5001.CR2"]');
 ok(/2 zuordnen/.test(await page.textContent('.tool-bar button.primary')), 'two selected');
 

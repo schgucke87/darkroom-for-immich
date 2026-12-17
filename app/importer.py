@@ -321,11 +321,11 @@ class Importer:
             cam = _norm_cam(ex.get("make"), ex.get("model"))
             item = {"file": rel, "name": name, "size": ex.get("size"), "time": t.isoformat() if t else None,
                     "camera": cam_label(ex.get("make"), ex.get("model")),
-                    "status": "none", "reason": "Kein passendes Foto in Immich", "target": None,
+                    "status": "none", "reason": "Kein passendes Foto in Immich", "kind": "nomatch" if t else "notime", "target": None,
                     "xmp": ({**ex["xmp"]["sum"], "file": ex["xmp"]["file"]} if ex.get("xmp") else None)}
             out.append(item)
             if (name.lower(), ex.get("size")) in by_name_size:
-                item |= {"status": "present", "reason": "Datei ist schon in Immich"}
+                item |= {"status": "present", "reason": "Datei ist schon in Immich", "kind": "present"}
                 continue
             # candidates with the same name stem; the exact same name only when it is another file
             # (other size: e.g. a recompressed copy from the phone/iCloud) - not the file itself
@@ -343,12 +343,12 @@ class Importer:
             sure = [c for c in cands if dt(c) is not None and dt(c) <= TOL and cam_ok(c)]
             if len(sure) == 1:
                 same = (sure[0][0].get("originalFileName") or "").lower() == name.lower()
-                item |= {"status": "sure", "target": self.asset_info(sure[0][0], fake_of),
+                item |= {"status": "sure", "target": self.asset_info(sure[0][0], fake_of), "kind": "recompressed" if same else "nametime",
                          "reason": "Name und Aufnahmezeit passen" + (" – in Immich als andere Datei (z. B. neu komprimiert)" if same else "")}
                 continue
             if len(sure) > 1:
                 best = min(sure, key=lambda c: (0 if fake_of and fake_of(c[0]) else 1, dt(c)))
-                item |= {"status": "unsure", "reason": f"{len(sure)} Fotos mit gleichem Namen und gleicher Zeit",
+                item |= {"status": "unsure", "reason": f"{len(sure)} Fotos mit gleichem Namen und gleicher Zeit", "kind": "several",
                          "target": self.asset_info(best[0], fake_of)}
                 continue
             named = [c for c in cands if cam_ok(c)] or cands
@@ -358,7 +358,9 @@ class Importer:
                 why = f"Name passt, Zeit weicht um {fmt_delta(d)} ab" if d is not None else "Name passt, Aufnahmezeit unbekannt"
                 if len(named) > 1:
                     why += f" ({len(named)} Fotos mit diesem Namen)"
-                item |= {"status": "unsure", "reason": why, "target": self.asset_info(best[0], fake_of)}
+                # whole hours off: mostly the camera clock in another time zone
+                kind = "nametime_unknown" if d is None else "timezone" if d >= 1800 and abs(d - round(d / 3600) * 3600) <= TOL else "timeoff"
+                item |= {"status": "unsure", "reason": why, "kind": kind, "target": self.asset_info(best[0], fake_of)}
                 continue
             if t and cam:
                 s = int(t.timestamp())
@@ -366,10 +368,10 @@ class Importer:
                 if len(timed) == 1:
                     same = (timed[0][0].get("originalFileName") or "").lower() == name.lower()
                     item |= {"status": "unsure", "reason": "Name, Aufnahmezeit und Kamera passen – Dateigröße in Immich unbekannt, vielleicht dieselbe Datei"
-                             if same else "Aufnahmezeit und Kamera passen, Name anders",
+                             if same else "Aufnahmezeit und Kamera passen, Name anders", "kind": "sizeunknown" if same else "othername",
                              "target": self.asset_info(timed[0][0], fake_of)}
                 elif len(timed) > 1:
-                    item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig"}
+                    item |= {"reason": f"{len(timed)} Fotos mit gleicher Zeit – nicht eindeutig", "kind": "ambiguous"}
         order = {"sure": 0, "unsure": 1, "none": 2, "present": 3}
         out.sort(key=lambda i: (order[i["status"]], i["time"] or "", i["file"]))
         return out
@@ -378,7 +380,7 @@ class Importer:
         files = set(files)
         for it in self.state["items"]:
             if it["file"] in files:
-                it |= {"status": "present", "reason": "Zugeordnet und hochgeladen"}
+                it |= {"status": "present", "reason": "Zugeordnet und hochgeladen", "kind": "uploaded"}
         counts = {}
         for it in self.state["items"]:
             counts[it["status"]] = counts.get(it["status"], 0) + 1

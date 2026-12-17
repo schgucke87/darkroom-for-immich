@@ -695,6 +695,9 @@ Ortszeit):
   Vorschaubildern nebeneinander prüfen und einzeln anhaken.
 - **Ohne Partner** und **Schon in Immich** (gleicher Name und gleiche Größe) werden nur angezeigt.
 - Darkrooms eigene Ergebnisse (`_edit`, HDR, Pano, Entrauscht) gelten nicht als Partner.
+- **Grund** (Auswahl neben den Gruppen): zeigt nur Dateien mit einem bestimmten Grund, mit Anzahl –
+  z. B. „Zeit weicht um volle Stunden ab (Zeitzone?)“, „Name passt, Zeit weicht ab“, „Zeit und Kamera
+  passen, Name anders“, „Keine Aufnahmezeit lesbar“. „Alle auswählen“ gilt dann nur für die gefilterten.
 
 **Album aus dem Ordner:** Ist der Sicherungsordner nach Alben sortiert, kannst du beim Zuordnen
 „Zusätzlich in Album legen“ anhaken. Vorgeschlagen wird der Name des gewählten Ordners, vorhandene

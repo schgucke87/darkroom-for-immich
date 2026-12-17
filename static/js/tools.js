@@ -437,13 +437,32 @@ export function initTools(ctx) {
 
   // ------------------------------------------------------------------ tool: camera originals from a backup folder into their stacks
   const IMPORT_TABS = [['sure', 'Sicher'], ['unsure', 'Unsicher'], ['none', 'Ohne Partner'], ['present', 'Schon in Immich']];
+  // why a file landed in its group (filter "Grund")
+  const IMPORT_KINDS = {
+    nametime: 'Name und Aufnahmezeit passen',
+    recompressed: 'Gleicher Name, in Immich als andere Datei',
+    several: 'Mehrere Fotos mit gleichem Namen und Zeit',
+    timezone: 'Zeit weicht um volle Stunden ab (Zeitzone?)',
+    timeoff: 'Name passt, Zeit weicht ab',
+    nametime_unknown: 'Name passt, Aufnahmezeit unbekannt',
+    othername: 'Zeit und Kamera passen, Name anders',
+    sizeunknown: 'Name, Zeit und Kamera passen, Größe unbekannt',
+    nomatch: 'Kein passendes Foto in Immich',
+    notime: 'Keine Aufnahmezeit lesbar',
+    ambiguous: 'Mehrere Fotos mit gleicher Zeit',
+    present: 'Datei ist schon in Immich',
+    uploaded: 'Zugeordnet und hochgeladen',
+  };
+  // older scans have no kind: the reason without its numbers
+  const importKind = (it) => it.kind || (it.reason || '').replace(/\d+([.,]\d+)?\s*(s|min|h|Tage)?/g, '…');
+  const kindLabel = (k) => IMPORT_KINDS[k] || k;
   const fmtTime = (s) => (s ? new Date(s.replace(/Z$/, '')).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Zeit unbekannt');
   const xmpText = (x) => [...(x.develop || []), x.rating ? '★'.repeat(x.rating) : '', x.keywords ? `${x.keywords} ${x.keywords === 1 ? 'Stichwort' : 'Stichwörter'}` : '',
     x.description ? 'Beschreibung' : ''].filter(Boolean).join(', ') || 'keine Änderungen';
   const importTool = {
     id: 'import',
     title: 'Originale zuordnen',
-    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null },
+    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null, kind: '' },
 
     async load(refresh) {
       const st = this.state;
@@ -499,7 +518,11 @@ export function initTools(ctx) {
       const st = this.state;
       const scan = st.data?.scan, ap = st.data?.apply;
       const all = scan?.items || [];
-      const items = all.filter((it) => it.status === st.tab);
+      const inTab = all.filter((it) => it.status === st.tab);
+      const kinds = new Map();
+      for (const it of inTab) kinds.set(importKind(it), (kinds.get(importKind(it)) || 0) + 1);
+      if (st.kind && !kinds.has(st.kind)) st.kind = '';
+      const items = st.kind ? inTab.filter((it) => importKind(it) === st.kind) : inTab;
       const pickable = (it) => (it.status === 'sure' || it.status === 'unsure') && it.target;
       const sel = all.filter((it) => pickable(it) && st.selected.has(it.file));
       el.innerHTML = '';
@@ -534,10 +557,18 @@ export function initTools(ctx) {
       const counts = scan?.counts || {};
       const tabs = h('div', { class: 'imp-tabs' }, ...IMPORT_TABS.map(([k, label]) => {
         const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, `${label} (${counts[k] || 0})`);
-        b.addEventListener('click', () => { st.tab = k; st.shown = 200; this.render(); });
+        b.addEventListener('click', () => { st.tab = k; st.shown = 200; st.kind = ''; this.render(); });
         return b;
       }));
-      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, h('span', { class: 'grow' }),
+      // filter by the reason, with how many files each has
+      const kindSel = kinds.size > 1 || st.kind ? h('select', { id: 'imp-kind', title: 'Nach Grund filtern' },
+        h('option', { value: '' }, `Grund: alle (${inTab.length})`),
+        ...[...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => h('option', { value: k }, `${kindLabel(k)} (${n})`))) : null;
+      if (kindSel) {
+        kindSel.value = st.kind;
+        kindSel.addEventListener('change', () => { st.kind = kindSel.value; st.shown = 200; this.render(); });
+      }
+      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, kindSel, h('span', { class: 'grow' }),
         scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
 
       const list = h('div', { class: 'pair-list' });
