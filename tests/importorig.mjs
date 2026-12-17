@@ -263,6 +263,8 @@ original('2019/IMG_7200.CR2', '2019:02:01 10:00:00');
 const m1 = await targetOf('IMG_7300.jpg', preview, '2019-03-01T15:00:00.000Z', 30);
 await targetOf('IMG_7300.jpg', preview, '2019-03-02T10:00:00.000Z', 40);
 original('2019/IMG_7300.CR2', '2019:03:01 10:00:00');
+// a folder that never went to Immich
+for (const n of [1, 2, 3]) original(`2019/Nie hochgeladen/IMG_900${n}.CR2`, `2017:07:0${n} 08:11:0${n}`);
 await page.goto(base + '/#/tools/import');
 await page.waitForSelector('.tool h2');
 await api('/api/import/scan', { path: '2019' });
@@ -272,8 +274,20 @@ const K = s19['IMG_7100.CR2'], L = s19['IMG_7200.CR2'], M = s19['IMG_7300.CR2'];
 ok(K?.status === 'sure' && K.kind === 'image' && K.target.id === kSame && /dasselbe Foto/.test(K.reason), 'same picture wins over nearer time: sure ' + JSON.stringify(K && [K.status, K.reason, K.cands?.map((c) => c.sim)]));
 ok(L?.status === 'unsure' && L.cands?.length === 2 && L.cands.every((c) => c.sim < 0.5) && /Bild weicht ab/.test(L.reason), 'other pictures: unsure, says so ' + JSON.stringify(L && [L.status, L.reason, L.cands?.map((c) => c.sim)]));
 ok(M?.status === 'sure' && M.kind === 'duplicates' && M.target.id === m1 && /2× in Immich/.test(M.reason), 'the same picture twice in Immich: sure, the nearer ' + JSON.stringify(M && [M.status, M.reason, M.cands?.map((c) => c.sim)]));
-// the user picks the other candidate of L
+// the folders: the one without any partners on top, flagged; a click filters
 await page.reload();
+await page.click('#imp-dirs summary');
+const drows = await page.$$eval('#imp-dirs tbody tr', (r) => r.map((x) => [x.dataset.dir, x.className, [...x.cells].slice(1, 6).map((c) => c.textContent).join(',')]));
+ok(drows.length === 2 && drows[0][0] === '2019/Nie hochgeladen' && /never/.test(drows[0][1]) && drows[0][2] === '3,–,–,3,–' && drows[1][2] === '3,2,1,–,–',
+  'folders with their groups, the never uploaded one first ' + JSON.stringify(drows));
+ok(/1 Ordner fast ohne Partner/.test(await page.textContent('#imp-dirs summary')), 'summary names it');
+await page.screenshot({ path: `${out}/import_dirs.png` });
+await page.click('#imp-dirs tr[data-dir="2019/Nie hochgeladen"]');
+ok(/Ohne Partner \(3\)/.test(await page.textContent('.imp-tabs')) && /Sicher \(0\)/.test(await page.textContent('.imp-tabs')), 'folder filter: counts of that folder');
+await page.click('#imp-dirs tr[data-dir="2019/Nie hochgeladen"]');
+ok(/Sicher \(2\)/.test(await page.textContent('.imp-tabs')), 'second click: all folders again');
+await page.click('#imp-dirs summary');
+// the user picks the other candidate of L
 await page.click('.imp-tabs button[data-tab=unsure]');
 await page.waitForSelector('.imp-row[data-file="2019/IMG_7200.CR2"] .imp-cand');
 // filters: several candidates, threshold of the likeness

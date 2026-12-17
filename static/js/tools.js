@@ -465,7 +465,7 @@ export function initTools(ctx) {
   const importTool = {
     id: 'import',
     title: 'Originale zuordnen',
-    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null, kind: '', multi: '', simOp: 'ge', simVal: 0 },
+    state: { data: null, selected: new Set(), tab: 'sure', timer: null, shown: 200, folder: null, kind: '', multi: '', simOp: 'ge', simVal: 0, dir: null, dirsOpen: false },
 
     async load(refresh) {
       const st = this.state;
@@ -520,7 +520,10 @@ export function initTools(ctx) {
       if (!el) return;
       const st = this.state;
       const scan = st.data?.scan, ap = st.data?.apply;
-      const all = scan?.items || [];
+      const allScan = scan?.items || [];
+      const dirOf = (it) => (it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : '');
+      if (st.dir != null && !allScan.some((it) => dirOf(it) === st.dir)) st.dir = null;
+      const all = st.dir != null ? allScan.filter((it) => dirOf(it) === st.dir) : allScan;
       const inTab = all.filter((it) => it.status === st.tab);
       const kinds = new Map();
       for (const it of inTab) kinds.set(importKind(it), (kinds.get(importKind(it)) || 0) + 1);
@@ -533,7 +536,7 @@ export function initTools(ctx) {
         && (!st.multi || (st.multi === 'multi' ? nCands(it) > 1 : nCands(it) === 1))
         && (!simOn || (simPct(it) != null && (st.simOp === 'ge' ? simPct(it) >= st.simVal : simPct(it) < st.simVal))));
       const pickable = (it) => (it.status === 'sure' || it.status === 'unsure') && it.target;
-      const sel = all.filter((it) => pickable(it) && st.selected.has(it.file));
+      const sel = allScan.filter((it) => pickable(it) && st.selected.has(it.file));
       el.innerHTML = '';
 
       const head = h('div', { class: 'tool-head' },
@@ -564,7 +567,8 @@ export function initTools(ctx) {
       const goBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
         ap?.running ? `Lade hoch… ${ap.done}/${ap.total}` : `${sel.length} zuordnen`);
       goBtn.addEventListener('click', () => this.confirm(sel));
-      const counts = scan?.counts || {};
+      const counts = {};
+      for (const it of all) counts[it.status] = (counts[it.status] || 0) + 1;
       const tabs = h('div', { class: 'imp-tabs' }, ...IMPORT_TABS.map(([k, label]) => {
         const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, `${label} (${counts[k] || 0})`);
         b.addEventListener('click', () => { st.tab = k; st.shown = 200; st.kind = ''; st.multi = ''; this.render(); });
@@ -626,7 +630,41 @@ export function initTools(ctx) {
         }
       }
       if (scan?.scannedAt) list.append(h('div', { class: 'muted small-text', style: 'padding:10px 4px' }, `Stand: ${new Date(scan.scannedAt * 1000).toLocaleString('de-DE')}`));
-      el.append(head, bar, list);
+      el.append(head, bar, this.dirPanel(allScan, dirOf), list);
+    },
+
+    // the folders with how many files in each group - shows e.g. a folder that never went to Immich
+    dirPanel(allScan, dirOf) {
+      const st = this.state;
+      if (!allScan.length) return null;
+      const dirs = new Map();
+      for (const it of allScan) {
+        const d = dirOf(it);
+        const c = dirs.get(d) || { sure: 0, unsure: 0, none: 0, present: 0, n: 0 };
+        c[it.status]++; c.n++;
+        dirs.set(d, c);
+      }
+      const never = (c) => c.n >= 3 && c.none / c.n >= 0.8;
+      const rows = [...dirs].sort((a, b) => (never(b[1]) - never(a[1])) || (b[1].none / b[1].n - a[1].none / a[1].n) || a[0].localeCompare(b[0], 'de'));
+      const nNever = rows.filter(([, c]) => never(c)).length;
+      const pct = (v, c) => `${(100 * v / c.n).toFixed(1)}%`;
+      const det = h('details', { class: 'imp-dirs', id: 'imp-dirs' },
+        h('summary', {}, `Ordner (${dirs.size})`, nNever ? h('span', { class: 'warn' }, ` · ${nNever} ${nNever === 1 ? 'Ordner' : 'Ordner'} fast ohne Partner – vielleicht nie in Immich hochgeladen`) : null,
+          st.dir != null ? h('span', { class: 'muted' }, ` · gefiltert: /${st.dir}`) : null),
+        h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Ordner'), h('th', {}, 'Dateien'), h('th', {}, 'Sicher'), h('th', {}, 'Unsicher'), h('th', {}, 'Ohne Partner'), h('th', {}, 'Schon in Immich'), h('th', {}, ''))),
+          h('tbody', {}, ...rows.map(([d, c]) => {
+            const tr = h('tr', { class: (never(c) ? 'never' : '') + (st.dir === d ? ' active' : ''), 'data-dir': d, title: st.dir === d ? 'Filter aufheben' : 'Nur diesen Ordner zeigen' },
+              h('td', { class: 'name' }, '/' + d, never(c) ? h('span', { class: 'warn small-text' }, ' nie hochgeladen?') : null),
+              h('td', {}, String(c.n)), h('td', {}, c.sure || '–'), h('td', {}, c.unsure || '–'), h('td', {}, c.none || '–'), h('td', {}, c.present || '–'),
+              h('td', {}, h('span', { class: 'imp-dirbar' },
+                ...['sure', 'unsure', 'none', 'present'].map((k) => (c[k] ? h('i', { class: k, style: `width:${pct(c[k], c)}` }) : null)))));
+            tr.addEventListener('click', () => { st.dir = st.dir === d ? null : d; st.shown = 200; this.render(); });
+            return tr;
+          }))));
+      det.open = st.dirsOpen;
+      det.addEventListener('toggle', () => { st.dirsOpen = det.open; });
+      return det;
     },
 
     // several photos it could be: pick one (with how alike each is to the original)

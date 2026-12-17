@@ -711,6 +711,11 @@ Ortszeit):
 - **Kandidaten** (mehrere Fotos / ein Foto) und **Ähnlichkeit ab / unter** *X* % (Schieberegler, aus
   dem Bildvergleich) filtern weiter, z. B. alle Unsicheren mit mehreren Kandidaten ab 80 % zum
   gemeinsamen Anhaken.
+- **Ordner** (aufklappbar über der Liste): je Ordner die Zahl der Dateien und wie viele sicher, unsicher,
+  ohne Partner oder schon in Immich sind, mit Balken. Ordner mit mindestens 3 Dateien, die zu 80 % ohne
+  Partner sind, stehen oben und sind als „nie hochgeladen?“ markiert – dort fehlen die Fotos wohl ganz
+  in Immich. Ein Klick auf einen Ordner zeigt nur dessen Dateien (Gruppen-Zähler inklusive), ein
+  zweiter hebt den Filter auf.
 
 **Album aus dem Ordner:** Ist der Sicherungsordner nach Alben sortiert, kannst du beim Zuordnen
 „Zusätzlich in Album legen“ anhaken. Vorgeschlagen wird der Name des gewählten Ordners, vorhandene

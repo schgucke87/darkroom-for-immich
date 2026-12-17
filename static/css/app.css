@@ -1191,3 +1191,22 @@ a.btn.small { padding: 2px 8px; }
 .imp-simf { display: inline-flex; align-items: center; gap: 6px; }
 .imp-simf input[type=range] { width: 110px; }
 .imp-sim-val { min-width: 3.2em; font-variant-numeric: tabular-nums; }
+
+/* "Originale zuordnen": folders with their groups */
+.imp-dirs { margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.imp-dirs summary { cursor: pointer; }
+.imp-dirs table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
+.imp-dirs th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; }
+.imp-dirs td { padding: 4px 6px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.imp-dirs td.name { word-break: break-all; }
+.imp-dirs tbody tr { cursor: pointer; }
+.imp-dirs tbody tr:hover { background: var(--bg2); }
+.imp-dirs tr.active { background: var(--sel2); }
+.imp-dirs tr.never td.name { color: var(--danger); }
+.imp-dirbar { display: flex; width: 120px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg3); }
+.imp-dirbar i { display: block; height: 100%; }
+.imp-dirbar i.sure { background: #3fb950; }
+.imp-dirbar i.unsure { background: #d29922; }
+.imp-dirbar i.none { background: #f85149; }
+.imp-dirbar i.present { background: #8b949e; }
+@media (max-width: 700px) { .imp-dirs th:nth-child(6), .imp-dirs td:nth-child(6), .imp-dirs th:nth-child(7), .imp-dirs td:nth-child(7) { display: none; } }
