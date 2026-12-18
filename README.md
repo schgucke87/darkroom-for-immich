@@ -238,10 +238,11 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   Suchergebnisse sind nach Relevanz sortiert und erscheinen deshalb ohne Tagesgruppen.
 - **Zeitstrahl** (rechts in der Zeitachse, wie in Immich): die Jahre von oben (neu) nach unten (alt),
   jeder Monat so hoch, wie er Fotos hat (Zahlen aus Immichs Zeitachse; ein Stapel zählt einmal).
-  Mit der Maus darüber zeigt er den Monat, ein Klick oder Ziehen springt hin: ist der Monat schon
-  geladen, wird dorthin gescrollt, sonst lädt Darkroom ab diesem Monat (älter geht's beim Scrollen
-  weiter, *↑ Neueste Fotos* oder ganz oben auf dem Zeitstrahl führt zurück). Die Markierung zeigt
-  den Monat oben in der Ansicht. Tastatur: ↑/↓ ein Monat, Bild ↑/↓ ein Jahr. Mit Filtern, die
+  In Ruhe ist nur ein schmaler Griff zu sehen, der beim Monat oben in der Ansicht steht. Erst beim
+  Berühren, Darüberfahren oder Ziehen klappt die Skala mit den Jahren auf; beim Ziehen läuft links
+  am Griff ein Schild mit dem gewählten Monat mit. Loslassen oder ein Klick springt hin: ist der
+  Monat schon geladen, wird dorthin gescrollt, sonst lädt Darkroom ab diesem Monat (älter geht's
+  beim Scrollen weiter, *↑ Neueste Fotos* oder ganz oben auf dem Zeitstrahl führt zurück). Tastatur: ↑/↓ ein Monat, Bild ↑/↓ ein Jahr. Mit Filtern, die
   Immich nicht zählen kann (z. B. nur RAW), ist die Verteilung ungefähr; ein Zeitraum-Filter kürzt
   ihn. Bei Suche, Raster- und Listenansicht und in den Entwürfen gibt es ihn nicht.
 - **Größe der Miniaturansichten:** Regler ▦ in der Leiste über den Fotos und über den Alben

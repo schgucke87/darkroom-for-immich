@@ -1311,24 +1311,36 @@ body.mobile .lib-bar { overflow-x: auto; scrollbar-width: none; }
 
 /* timeline scrubber at the right of the library (years and months, like Immich) */
 #library { position: relative; }
-.scrubber { position: absolute; right: 0; width: 52px; z-index: 5;
+.scrubber { position: absolute; right: 0; width: 30px; z-index: 5; transition: width .15s;
   user-select: none; -webkit-user-select: none; touch-action: none; cursor: pointer; outline: none; }
 .scrubber.hidden { display: none; }
-body.has-scrub .grid-wrap { padding-right: 56px; scrollbar-width: none; }
+body.has-scrub .grid-wrap { padding-right: 34px; scrollbar-width: none; }
 body.has-scrub .grid-wrap::-webkit-scrollbar { display: none; }
-.scrub-marks { position: absolute; inset: 0; }
-.scrub-year { position: absolute; right: 8px; transform: translateY(-1px); font-size: 11px; line-height: 14px; color: var(--muted); pointer-events: none; }
-.scrub-dot { position: absolute; right: 14px; width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: .6; pointer-events: none; }
-.scrub-now { position: absolute; right: 0; width: 22px; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; }
+.scrub-marks { position: absolute; inset: 0; opacity: 0; transition: opacity .15s; }
+/* touched, hovered or dragged: wider, the scale shows (over the photos, on a shade) */
+.scrubber.open { width: 74px; background: linear-gradient(to left, rgba(13, 17, 25, .92) 55%, rgba(13, 17, 25, 0)); }
+.scrubber.open .scrub-marks { opacity: 1; }
+.scrubber:not(.open) .scrub-hover { display: none; }
+.scrub-year { position: absolute; right: 30px; transform: translateY(-1px); font-size: 11px; line-height: 14px; color: var(--muted); pointer-events: none; }
+.scrub-dot { position: absolute; right: 36px; width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: .6; pointer-events: none; }
+/* the grip: always there, at the month in view */
+.scrub-now { position: absolute; right: 3px; width: 20px; height: 30px; border-radius: 10px; background: var(--bg3); border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .45); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; pointer-events: none; }
+.scrub-now i { display: block; width: 8px; height: 1.5px; border-radius: 1px; background: var(--muted); }
+.scrubber.open .scrub-now, .scrubber:focus-visible .scrub-now { border-color: var(--accent); }
+.scrubber.open .scrub-now i { background: var(--accent2); }
+.scrubber.dragging .scrub-now { background: var(--accent); }
+.scrubber.dragging .scrub-now i { background: #fff; }
 .scrub-hover { position: absolute; right: 0; width: 100%; height: 1px; background: var(--fg); opacity: .7; pointer-events: none; }
-.scrub-tip { position: absolute; right: 54px; white-space: nowrap; padding: 3px 8px; border-radius: 6px; font-size: 12px; line-height: 18px;
+.scrub-tip { position: absolute; right: 28px; white-space: nowrap; padding: 3px 8px; border-radius: 6px; font-size: 12px; line-height: 18px;
   background: var(--bg3); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.35); pointer-events: none; }
 .scrub-now.hidden, .scrub-hover.hidden, .scrub-tip.hidden { display: none; }
 .scrubber:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 6px; }
-body.mobile .scrubber { width: 36px; }
-body.mobile.has-scrub .grid-wrap { padding-right: 38px; }
-body.mobile .scrub-year { right: 4px; font-size: 10px; }
-body.mobile .scrub-tip { right: 40px; }
+body.mobile .scrubber { width: 28px; }
+body.mobile .scrubber.open { width: 62px; }
+body.mobile.has-scrub .grid-wrap { padding-right: 26px; }
+body.mobile .scrub-year { right: 28px; font-size: 10px; }
+body.mobile .scrub-tip { right: 26px; }
 
 /* background tasks (top bar indicator and its list) */
 .jobs.idle { color: var(--muted); }

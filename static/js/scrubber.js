@@ -1,5 +1,6 @@
-// The timeline scrubber at the right of the library (like Immich's): years and months, each
-// month as tall as its share of the photos. Hover shows the month, a click or a drag jumps there.
+// The timeline scrubber at the right of the library (like Immich's): at rest only a grip at the
+// month in view; touched, hovered or dragged the scale (years, each month as tall as its share
+// of the photos) shows, and a label left of the grip names the month. A click or a drag jumps there.
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
@@ -16,7 +17,8 @@ export const monthName = (m) => `${MONTHS[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`
 export function initScrubber(el, pick) {
   let months = [], tops = [], hs = [], cur = null;
   const marks = h('div', { class: 'scrub-marks' });
-  const now = h('div', { class: 'scrub-now hidden' });
+  const now = h('div', { class: 'scrub-now hidden', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+  const GRIP = 30; // the grip's height
   const hover = h('div', { class: 'scrub-hover hidden' });
   const tip = h('div', { class: 'scrub-tip hidden', role: 'status' });
   el.replaceChildren(marks, now, hover, tip);
@@ -59,20 +61,31 @@ export function initScrubber(el, pick) {
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (tops[mid] <= y) lo = mid; else hi = mid - 1; }
     return lo;
   };
+  /** the grip centred on y (inside the track); the label goes along with it while it is open */
+  function gripAt(y) {
+    const H = el.clientHeight, t = Math.max(0, Math.min(H - GRIP, y - GRIP / 2));
+    now.style.top = `${t}px`;
+    tip.style.top = `${t + GRIP / 2 - 12}px`;
+  }
   function current(m) {
     cur = m;
     const i = months.findIndex((x) => x.month === m);
     now.classList.toggle('hidden', i < 0);
-    if (i >= 0) now.style.top = `${tops[i]}px`;
+    if (i >= 0 && !drag) gripAt(tops[i] + Math.min(hs[i], GRIP) / 2);
+    if (i >= 0 && !drag) tip.textContent = monthName(m);
     el.setAttribute('aria-valuetext', m ? monthName(m) : '');
   }
+  let closeT = 0;
+  const open = () => { clearTimeout(closeT); el.classList.add('open'); };
+  const closeSoon = (ms) => { clearTimeout(closeT); closeT = setTimeout(() => { if (!drag) { el.classList.remove('open'); hideTip(); } }, ms); };
   function showAt(clientY) {
     const r = el.getBoundingClientRect(), y = Math.max(0, Math.min(r.height - 1, clientY - r.top));
     const i = indexAt(y);
     hover.classList.remove('hidden'); tip.classList.remove('hidden');
     hover.style.top = `${y}px`;
-    tip.style.top = `${Math.max(0, Math.min(r.height - 24, y - 12))}px`;
     tip.textContent = monthName(months[i].month);
+    if (drag) gripAt(y); // the grip under the finger, the label with it
+    else tip.style.top = `${Math.max(0, Math.min(r.height - 24, y - 12))}px`;
     return months[i].month;
   }
   const hideTip = () => { hover.classList.add('hidden'); tip.classList.add('hidden'); };
@@ -82,6 +95,7 @@ export function initScrubber(el, pick) {
     if (!months.length || e.button > 0) return;
     e.preventDefault();
     drag = true;
+    open();
     el.setPointerCapture(e.pointerId);
     el.classList.add('dragging');
     last = showAt(e.clientY);
@@ -89,6 +103,7 @@ export function initScrubber(el, pick) {
   });
   el.addEventListener('pointermove', (e) => {
     if (!months.length) return;
+    if (e.pointerType === 'mouse') open();
     const m = showAt(e.clientY);
     if (drag && m !== last) { last = m; pick(m, false); }
   });
@@ -97,11 +112,14 @@ export function initScrubber(el, pick) {
     drag = false;
     el.classList.remove('dragging');
     if (ok) pick(last, true);
-    if (e.pointerType !== 'mouse') hideTip();
+    current(cur); // the grip back on its month
+    if (e.pointerType !== 'mouse') closeSoon(900); // a moment to read where it went
   };
   el.addEventListener('pointerup', (e) => end(e, true));
   el.addEventListener('pointercancel', (e) => end(e, false));
-  el.addEventListener('pointerleave', () => { if (!drag) hideTip(); });
+  el.addEventListener('pointerleave', () => { if (!drag) closeSoon(250); });
+  el.addEventListener('focus', open);
+  el.addEventListener('blur', () => closeSoon(0));
   // keyboard: arrow keys a month, page keys a year
   el.addEventListener('keydown', (e) => {
     if (!months.length) return;
@@ -118,6 +136,7 @@ export function initScrubber(el, pick) {
     else return;
     e.preventDefault();
     current(months[i].month);
+    tip.classList.remove('hidden');
     pick(months[i].month, true);
   });
   new ResizeObserver(() => layout()).observe(el);

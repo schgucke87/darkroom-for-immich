@@ -44,6 +44,12 @@ const tops = [], hs = [];
 }
 const yOf = (m) => { const i = months.findIndex((x) => x.month === m); return box.y + tops[i] + hs[i] / 2; };
 ok(await page.$eval('.scrub-now', (e) => !e.classList.contains('hidden')) && await page.getAttribute('#scrubber', 'aria-valuetext') === 'Mai 2023', 'marks the month at the top');
+// at rest only the grip: no scale, no label
+await page.mouse.move(400, 500);
+await page.waitForTimeout(400);
+const rest = await page.evaluate(() => ({ marks: getComputedStyle(document.querySelector('.scrub-marks')).opacity, open: document.querySelector('#scrubber').classList.contains('open'),
+  tip: document.querySelector('.scrub-tip').classList.contains('hidden'), grip: document.querySelector('.scrub-now').getBoundingClientRect().height }));
+ok(rest.marks === '0' && !rest.open && rest.tip && rest.grip >= 24, 'at rest: only the grip ' + JSON.stringify(rest));
 
 // hover: the month under the pointer
 await page.mouse.move(box.x + box.w / 2, yOf('2020-06'));
@@ -84,6 +90,14 @@ await page.mouse.move(box.x + box.w / 2, yOf('2022-03'));
 await page.mouse.down();
 await page.mouse.move(box.x + box.w / 2, yOf('2021-01'), { steps: 8 });
 ok((await lib()).anchor === '2020-06', 'nothing loaded while dragging');
+const dr = await page.evaluate(() => {
+  const g = document.querySelector('.scrub-now').getBoundingClientRect(), t = document.querySelector('.scrub-tip').getBoundingClientRect();
+  return { open: document.querySelector('#scrubber').classList.contains('open'), marks: getComputedStyle(document.querySelector('.scrub-marks')).opacity,
+    gy: g.top + g.height / 2, ty: t.top + t.height / 2, tr: t.right, gl: g.left, text: document.querySelector('.scrub-tip').textContent, tipShown: !document.querySelector('.scrub-tip').classList.contains('hidden') };
+});
+ok(dr.open && dr.marks === '1', 'dragging: the scale shows');
+ok(Math.abs(dr.gy - yOf('2021-01')) < 3 && Math.abs(dr.ty - dr.gy) < 3 && dr.tr <= dr.gl + 1 && dr.tipShown && dr.text === 'Januar 2021', 'the grip under the pointer, the label left of it: ' + dr.text);
+await page.screenshot({ path: `${out}/scrubber_drag.png` });
 await page.mouse.move(box.x + box.w / 2, yOf('2019-08'), { steps: 8 });
 await page.mouse.up();
 await page.waitForFunction(() => window.__darkroom.lib.anchor === '2019-08');
