@@ -736,6 +736,13 @@ bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter
 Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom
 (`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
 
+**Ohne Zuordnung importieren:** Dateien ohne Partner und unsichere, die du nicht zuordnen willst,
+lassen sich auswählen und mit „N ohne Zuordnung importieren“ (neben „zuordnen“) als eigene Fotos
+hochladen – ohne Stapel mit einem Immich-Foto. Im Dialog ist „Ein Album je Unterordner“ vorgewählt
+(Name änderbar, einzelne Ordner abwählbar, oder „Keins“ / „Alle in ein Album“). Liegen RAW und
+JPEG/HEIC mit gleichem Namen im selben Ordner, werden sie gestapelt, das JPEG oben. XMP- und
+AAE-Dateien gelten wie beim Zuordnen.
+
 **XMP-Begleitdateien:** Liegt neben der RAW eine XMP-Datei mit gleichem Namen (`IMG_5089.xmp` oder
 `IMG_5089.CR2.xmp`, wie sie RAW-Konverter schreiben), zeigt die Liste, was sie mitbringt
 (z. B. „XMP: Zuschnitt, Regler, ★★★★, 2 Stichwörter“). Beim Zuordnen, jeweils abschaltbar:

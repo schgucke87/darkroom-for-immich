@@ -147,7 +147,7 @@ ok(nB.visibility === 'archive', 'B: archived like its photo');
 ok(st.meta[`${nA.id}:darkroom`]?.importedFor === tA, 'noted in the metadata');
 // rescan: A and B are now in Immich
 await page.click('.tool-bar button:has-text("Neu scannen")');
-await page.waitForFunction(() => /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || '') && !document.querySelector('.tool-bar button:disabled:not(.primary)'), null, { timeout: 30000 });
+await page.waitForFunction(() => /Neu scannen/.test(document.querySelector('.tool-bar')?.textContent || '') && !document.querySelector('.tool-bar button:disabled:not(.primary):not(#imp-single)'), null, { timeout: 30000 });
 await page.waitForTimeout(500);
 const scan2 = (await api('/api/import')).body.scan;
 const it2 = Object.fromEntries(scan2.items.map((i) => [i.name, i.status]));

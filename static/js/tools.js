@@ -502,7 +502,9 @@ export function initTools(ctx) {
           const warn = a.ok.filter((x) => x.warnings?.length).length;
           const al = a.album;
           const np = a.ok.filter((x) => x.preset).length;
-          toast(`${a.ok.length} ${a.ok.length === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` +
+          const ns = a.ok.filter((x) => x.single).length, nk = a.ok.length - ns;
+          toast([nk ? `${nk} ${nk === 1 ? 'Original' : 'Originale'} hochgeladen und gestapelt.` : '', ns ? `${ns} ohne Zuordnung importiert.` : '',
+            !a.ok.length ? 'Nichts hochgeladen.' : ''].filter(Boolean).join(' ') +
             (np ? ` ${np} mit ${a.ok.some((x) => x.preset === 'AAE' || x.preset === 'XMP+AAE') ? 'XMP/AAE' : 'XMP'}-Voreinstellungen.` : '') +
             (al ? (al.error ? ` Album „${al.name}“ fehlgeschlagen: ${al.error}` : ` Im Album „${al.name}“${al.created ? ' (neu angelegt)' : ''}.`) : '') +
             (a.albums?.length ? ` ${a.albums.filter((x) => !x.error).length} ${a.albums.length === 1 ? 'Album' : 'Alben'} aus Ordnern (${a.albums.filter((x) => x.created).length} neu).` +
@@ -535,8 +537,10 @@ export function initTools(ctx) {
       const items = inTab.filter((it) => (!st.kind || importKind(it) === st.kind)
         && (!st.multi || (st.multi === 'multi' ? nCands(it) > 1 : nCands(it) === 1))
         && (!simOn || (simPct(it) != null && (st.simOp === 'ge' ? simPct(it) >= st.simVal : simPct(it) < st.simVal))));
-      const pickable = (it) => (it.status === 'sure' || it.status === 'unsure') && it.target;
-      const sel = allScan.filter((it) => pickable(it) && st.selected.has(it.file));
+      // selectable: pairs (sure / unsure) to stack - and unsure / without partner to upload as photos of their own
+      const pickable = (it) => ((it.status === 'sure' || it.status === 'unsure') && it.target) || it.status === 'none';
+      const sel = allScan.filter((it) => (it.status === 'sure' || it.status === 'unsure') && it.target && st.selected.has(it.file));
+      const selSingle = allScan.filter((it) => (it.status === 'unsure' || it.status === 'none') && st.selected.has(it.file));
       el.innerHTML = '';
 
       const head = h('div', { class: 'tool-head' },
@@ -567,6 +571,10 @@ export function initTools(ctx) {
       const goBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
         ap?.running ? `Lade hoch… ${ap.done}/${ap.total}` : `${sel.length} zuordnen`);
       goBtn.addEventListener('click', () => this.confirm(sel));
+      const singleBtn = allScan.some((it) => it.status === 'unsure' || it.status === 'none') ? h('button', { id: 'imp-single', disabled: !selSingle.length || busy,
+        title: 'Die ausgewählten unsicheren / partnerlosen Dateien ohne Zuordnung als eigene Fotos hochladen – auf Wunsch je Ordner in ein Album' },
+      `${selSingle.length} ohne Zuordnung importieren`) : null;
+      singleBtn?.addEventListener('click', () => this.confirm(selSingle, true));
       const counts = {};
       for (const it of all) counts[it.status] = (counts[it.status] || 0) + 1;
       const tabs = h('div', { class: 'imp-tabs' }, ...IMPORT_TABS.map(([k, label]) => {
@@ -607,7 +615,7 @@ export function initTools(ctx) {
       }
       const filtered = items.length !== inTab.length ? h('span', { class: 'muted', id: 'imp-filtered' }, `${items.length} von ${inTab.length}`) : null;
       const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, kindSel, multiSel, simBox, filtered, h('span', { class: 'grow' }),
-        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(sel.length))) : null, goBtn);
+        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(new Set([...sel, ...selSingle]).size))) : null, singleBtn, goBtn);
 
       const list = h('div', { class: 'pair-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
@@ -620,7 +628,7 @@ export function initTools(ctx) {
           allCb.checked = selectable.every((it) => st.selected.has(it.file));
           allCb.indeterminate = !allCb.checked && selectable.some((it) => st.selected.has(it.file));
           allCb.addEventListener('change', () => { selectable.forEach((it) => (allCb.checked ? st.selected.add(it.file) : st.selected.delete(it.file))); this.render(); });
-          list.append(h('div', { class: 'pair head' }, allCb, h('span', {}, 'Original (Ordner)'), h('span', {}, ''), h('span', {}, 'Foto in Immich'), h('span', {}, '')));
+          list.append(h('div', { class: 'pair head' }, allCb, h('span', {}, 'Original (Ordner)'), h('span', {}, ''), h('span', {}, st.tab === 'none' ? 'Auswählen zum Importieren ohne Zuordnung' : 'Foto in Immich'), h('span', {}, '')));
         }
         for (const it of items.slice(0, st.shown)) list.append(this.row(it, pickable(it)));
         if (items.length > st.shown) {
@@ -766,16 +774,17 @@ export function initTools(ctx) {
       await show(cur);
     },
 
-    confirm(sel) {
+    // single: upload as photos of their own (no partner), else into the stacks of their partners
+    confirm(sel, single = false) {
       const unsure = sel.filter((it) => it.status === 'unsure').length;
       const bytes = sel.reduce((s, it) => s + (it.size || 0), 0);
-      const go = h('button', { class: 'primary' }, `${sel.length} zuordnen`);
+      const go = h('button', { class: 'primary' }, single ? `${sel.length} importieren` : `${sel.length} zuordnen`);
       const cancel = h('button', { onclick: () => modal(null) }, 'Abbrechen');
       // optional: the Immich photos (and the originals) into an album - e.g. named like the folder
       const folder = (this.state.data?.scan?.path || '').split('/').pop();
       const st = this.state;
       const mode = h('div', { class: 'imp-mode' });
-      let am = st.albumMode || 'none';
+      let am = single ? st.singleAlbumMode || 'folders' : st.albumMode || 'none';
       const radio = (v, label) => {
         const r = h('input', { type: 'radio', name: 'imp-am', value: v, id: v === 'one' ? 'imp-album-on' : `imp-am-${v}`, checked: am === v });
         r.addEventListener('change', () => { am = v; sync(); });
@@ -851,18 +860,18 @@ export function initTools(ctx) {
       const xmpBox = nSide ? h('div', { class: 'imp-xmp-box' },
         h('div', {}, [withXmp.length ? `${withXmp.length} ${withXmp.length === 1 ? 'Original hat' : 'Originale haben'} eine XMP-Datei` : '',
           withAae.length ? `${withAae.length} ${withAae.length === 1 ? 'Original hat' : 'Originale haben'} eine AAE-Datei (Bearbeitung aus Apple Fotos)` : ''].filter(Boolean).join(', ') + ':'),
-        withXmp.length ? h('label', { class: 'row gap' }, xMeta, 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)') : null,
+        withXmp.length ? h('label', { class: 'row gap' }, xMeta, single ? 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung)' : 'Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung – auch aufs Foto oben im Stapel, ohne dort Vorhandenes zu überschreiben)') : null,
         h('label', { class: 'row gap' }, xDev, `Entwicklung als Voreinstellung übernehmen (${new Set([...withXmp.filter((it) => it.xmp.develop?.length), ...withAae]).size} mit Zuschnitt/Reglern${withAae.length ? '; AAE: Zuschnitt genau, Licht/Farbe/Filter angenähert' : ''}) – gilt beim Öffnen im Editor, kein Entwurf`)) : null;
       api('/api/albums').then((al) => { known = al; al.forEach((a) => albumList.append(h('option', { value: a.name }))); sync(); }).catch(() => {});
       go.addEventListener('click', async () => {
         go.disabled = true; cancel.disabled = true;
         const album = albumOn.checked ? albumName.value.trim() : null;
         if (album) this.state.albumName = album;
-        st.albumMode = am;
+        if (single) st.singleAlbumMode = am; else st.albumMode = am;
         const fa = (it) => { const d = dirOf(it.file), r = am === 'folders' && fRows.find((x) => x.d === d); return r && r.cb.checked ? r.name.value.trim() || null : null; };
         try {
           this.state.xmpMeta = xMeta.checked; this.state.xmpDevelop = xDev.checked;
-          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, xmpMeta: xMeta.checked, xmpDevelop: xDev.checked, items: sel.map((it) => ({ file: it.file, target: it.target.id, album: fa(it) })) } });
+          this.state.data = await api('/api/import/apply', { method: 'POST', json: { album, xmpMeta: xMeta.checked, xmpDevelop: xDev.checked, items: sel.map((it) => (single ? { file: it.file, single: true, album: fa(it) } : { file: it.file, target: it.target.id, album: fa(it) })) } });
           modal(null);
           this.render();
           this.poll();
@@ -871,6 +880,26 @@ export function initTools(ctx) {
           go.disabled = false; cancel.disabled = false;
         }
       });
+      const raws = single ? sel.filter((it) => /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw)$/i.test(it.name)) : [];
+      const stem = (it) => `${dirOf(it.file)}/${it.name.replace(/\.[^.]+$/, '').toLowerCase()}`;
+      const nPairs = single ? raws.filter((r) => sel.some((o) => o !== r && !raws.includes(o) && stem(o) === stem(r))).length : 0;
+      if (single) {
+        modal([
+          h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Datei' : 'Dateien'} ohne Zuordnung importieren?`),
+          h('p', {}, `${sel.length} ${sel.length === 1 ? 'Datei' : 'Dateien'}, zusammen ${fmtBytes(bytes)}${unsure ? ` – davon ${unsure} unsicher zugeordnete, die damit nicht gestapelt werden` : ''}.`),
+          h('ul', { class: 'hint' },
+            h('li', {}, 'Ohne Zuordnung: jede Datei wird ein eigenes Foto in Immich (Datum aus den Aufnahmedaten).'),
+            nPairs ? h('li', {}, `${nPairs} RAW mit gleichnamigem JPEG/HEIC im selben Ordner: gestapelt, das JPEG oben.`) : null,
+            h('li', {}, 'Schon vorhandene Dateien erkennt Immich und legt sie nicht doppelt an.'),
+            h('li', {}, 'Der Sicherungsordner bleibt unverändert.')),
+          xmpBox,
+          mode,
+          albumHint,
+          h('div', { class: 'actions' }, cancel, go),
+        ]);
+        sync();
+        return;
+      }
       modal([
         h('h3', {}, `${sel.length} ${sel.length === 1 ? 'Original' : 'Originale'} hochladen und stapeln?`),
         h('p', {}, `${sel.length} ${sel.length === 1 ? 'Datei' : 'Dateien'}, zusammen ${fmtBytes(bytes)}${unsure ? ` – davon ${unsure} unsicher zugeordnet` : ''}.`),

@@ -3454,6 +3454,106 @@ def _as_shot_kelvin(path: Path) -> float | None:
         return None
 
 
+async def _sidecar_value(rel: str, path: Path, value: dict, xmp_meta: bool, xmp_develop: bool) -> tuple[dict, bytes | None, dict]:
+    """What the XMP / AAE next to a file of the import folder brings: the Darkroom
+    metadata value with start settings, the XMP to send along, its metadata."""
+    cached = importer.exif.get(rel) or {}
+    tags, sidecar, xm = {}, None, {}
+    if cached.get("xmp") and (xmp_meta or xmp_develop):
+        xp = importer.resolve(cached["xmp"]["file"])
+        tags = (await run_in_threadpool(XI.read_tags, [xp])).get(str(xp)) or {}
+        if xmp_meta:
+            sidecar = xp.read_bytes()
+            xm = XI.meta(tags)
+        if xmp_develop and tags:
+            wb_custom = str(tags.get("WhiteBalance") or "As Shot") != "As Shot"
+            kelvin = await run_in_threadpool(_as_shot_kelvin, path) if wb_custom else None
+            rec, notes = XI.to_recipe(tags, cached.get("orient") or 1, kelvin)
+            masks, mnotes = await run_in_threadpool(XI.mask_corrections, xp.read_bytes())
+            if masks:
+                rec["masks"] = masks
+            notes += mnotes
+            if notes:
+                value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name, "presetKind": "XMP"}
+    if cached.get("aae") and xmp_develop:
+        # edits from Apple Photos: over what an XMP brought (they are the later edit)
+        ap = importer.resolve(cached["aae"]["file"])
+        kelvin = await run_in_threadpool(_as_shot_kelvin, path)
+        rec, notes = AAE.to_recipe(await run_in_threadpool(AAE.read, ap), cached.get("orient") or 1, kelvin)
+        if rec:
+            base = value.get("presetRecipe") or {}
+            merged = {**base, **rec}
+            for k in ("geometry", "sharpen", "nr"):
+                if isinstance(base.get(k), dict) and isinstance(rec.get(k), dict):
+                    merged[k] = {**base[k], **rec[k]}
+            value |= {"presetRecipe": merged,
+                      "presetNotes": (value.get("presetNotes") or []) + notes,
+                      "presetFrom": " + ".join(filter(None, [value.get("presetFrom"), ap.name])),
+                      "presetKind": "XMP+AAE" if value.get("presetKind") else "AAE"}
+    return value, sidecar, xm
+
+
+async def _xmp_meta_to(xm: dict, ids: list[str], step):
+    """rating / description / keywords of an XMP onto photos"""
+    upd = {k: xm[k] for k in ("rating", "description") if k in xm}
+    for i in ids if upd else []:
+        await step("Bewertung/Beschreibung", immich.update_asset(i, upd))
+    if xm.get("keywords"):
+        made = await step("Stichwörter (XMP)", immich.tags_upsert([n for n in (_clean_tag(k) for k in xm["keywords"]) if n]))
+        if made:
+            await step("Stichwörter zuweisen", immich.tags_assign([t["id"] for t in made], ids))
+
+
+async def _import_single(rel: str, xmp_meta: bool = True, xmp_develop: bool = True, partner: str | None = None) -> dict:
+    """Upload a file of the import folder as a photo of its own (no partner in
+    Immich).  With partner: a RAW below the JPEG of the same name uploaded just
+    before (RAW + JPEG in a stack, the JPEG on top)."""
+    path = importer.resolve(rel)
+    name = path.name
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    st_ = path.stat()
+    when = datetime.fromtimestamp(st_.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")  # Immich takes the EXIF date
+    value = {"importedAt": now, "importedFrom": rel} | ({"importedFor": partner} if partner else {})
+    value, sidecar, xm = await _sidecar_value(rel, path, value, xmp_meta, xmp_develop)
+    try:
+        up = await immich.upload(path, name, IM.mime_of(name), file_created_at=when, file_modified_at=when,
+                                 metadata=[{"key": META_KEY, "value": value}], sidecar=sidecar)
+    except ImmichError as e:
+        raise HTTPException(422, f"Immich: {e}")
+    new_id = up["id"]
+    dup = up.get("status") == "duplicate"
+    if dup and not await _alive(new_id):
+        raise HTTPException(409, "Die Datei liegt schon in Immich – im Papierkorb")
+    if dup and "presetRecipe" in value:
+        old = await immich.get_metadata(new_id, META_KEY) or {}
+        if not _versions(old):
+            await immich.put_metadata(new_id, META_KEY, {**old, **value})
+    if "presetRecipe" in value:
+        presets.add(new_id, value.get("presetKind") or "XMP")
+    warnings = []
+
+    async def step(what, coro):
+        try:
+            return await coro
+        except Exception as e:
+            log.warning("import %s: %s failed: %s", rel, what, e)
+            warnings.append(f"{what}: {e}")
+
+    if xm:
+        await _xmp_meta_to(xm, [new_id], step)
+    if E.is_raw_name(name):
+        KINDS.put(new_id, "raw")
+    top = new_id
+    if partner and partner != new_id:
+        await step("Stapel", _stack([partner, new_id]))
+        if not warnings:
+            top = partner
+            _stacks_changed()
+    log.info("imported %s -> %s (own photo%s)", rel, new_id, ", below " + partner if partner else "")
+    return {"file": rel, "id": new_id, "target": None, "top": top, "single": True, "duplicate": dup, "warnings": warnings,
+            "preset": value.get("presetKind") or False, "xmpMeta": bool(xm)}
+
+
 async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_develop: bool = True) -> dict:
     """Upload a file of the import folder into the stack of an Immich photo.
     The photo stays on top of the stack; the original gets its albums,
@@ -3468,39 +3568,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
         name = path.name
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         value = {"importedFor": target_id, "importedAt": now}
-        cached = importer.exif.get(rel) or {}
-        tags, sidecar, xm = {}, None, {}
-        if cached.get("xmp") and (xmp_meta or xmp_develop):
-            xp = importer.resolve(cached["xmp"]["file"])
-            tags = (await run_in_threadpool(XI.read_tags, [xp])).get(str(xp)) or {}
-            if xmp_meta:
-                sidecar = xp.read_bytes()
-                xm = XI.meta(tags)
-            if xmp_develop and tags:
-                wb_custom = str(tags.get("WhiteBalance") or "As Shot") != "As Shot"
-                kelvin = await run_in_threadpool(_as_shot_kelvin, path) if wb_custom else None
-                rec, notes = XI.to_recipe(tags, cached.get("orient") or 1, kelvin)
-                masks, mnotes = await run_in_threadpool(XI.mask_corrections, xp.read_bytes())
-                if masks:
-                    rec["masks"] = masks
-                notes += mnotes
-                if notes:
-                    value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name, "presetKind": "XMP"}
-        if cached.get("aae") and xmp_develop:
-            # edits from Apple Photos: over what an XMP brought (they are the later edit)
-            ap = importer.resolve(cached["aae"]["file"])
-            kelvin = await run_in_threadpool(_as_shot_kelvin, path)
-            rec, notes = AAE.to_recipe(await run_in_threadpool(AAE.read, ap), cached.get("orient") or 1, kelvin)
-            if rec:
-                base = value.get("presetRecipe") or {}
-                merged = {**base, **rec}
-                for k in ("geometry", "sharpen", "nr"):
-                    if isinstance(base.get(k), dict) and isinstance(rec.get(k), dict):
-                        merged[k] = {**base[k], **rec[k]}
-                value |= {"presetRecipe": merged,
-                          "presetNotes": (value.get("presetNotes") or []) + notes,
-                          "presetFrom": " + ".join(filter(None, [value.get("presetFrom"), ap.name])),
-                          "presetKind": "XMP+AAE" if value.get("presetKind") else "AAE"}
+        value, sidecar, xm = await _sidecar_value(rel, path, value, xmp_meta, xmp_develop)
         up = await immich.upload(path, name, IM.mime_of(name), file_created_at=a.get("fileCreatedAt") or now,
                                  file_modified_at=a.get("fileModifiedAt") or now,
                                  metadata=[{"key": META_KEY, "value": value}], sidecar=sidecar)
@@ -3554,9 +3622,7 @@ async def _import_one(rel: str, target_id: str, xmp_meta: bool = True, xmp_devel
                 if top:
                     await step("Bewertung/Beschreibung (Foto)", immich.update_asset(target_id, top))
             if xm.get("keywords"):
-                made = await step("Stichwörter (XMP)", immich.tags_upsert([n for n in (_clean_tag(k) for k in xm["keywords"]) if n]))
-                if made:
-                    await step("Stichwörter zuweisen", immich.tags_assign([t["id"] for t in made], [new_id, target_id]))
+                await _xmp_meta_to({"keywords": xm["keywords"]}, [new_id, target_id], step)
         if E.is_raw_name(name):
             KINDS.put(new_id, "raw")
         log.info("imported %s -> %s (stack of %s)", rel, new_id, target_id)
@@ -3582,9 +3648,23 @@ async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, x
                        per_file: dict[str, str] | None = None):
     j = importer.apply_state
     try:
+        # own photos: per folder and name, the JPEG/HEIC first - a RAW of the same name goes below it
+        def key(rel):
+            d, _, n = rel.rpartition("/")
+            return d, n.rsplit(".", 1)[0].casefold()
+        pairs = sorted(pairs, key=lambda p: (p[1] is not None, *key(p[0]), E.is_raw_name(p[0]))) if any(t is None for _, t in pairs) else pairs
+        lead: dict[tuple, str] = {}
         for rel, tid in pairs:
             try:
-                j["ok"].append(await _import_one(rel, tid, xmp_meta, xmp_develop))
+                if tid is None:
+                    k = key(rel)
+                    partner = lead.get(k) if E.is_raw_name(rel) else None
+                    r = await _import_single(rel, xmp_meta, xmp_develop, partner)
+                    if not E.is_raw_name(rel):
+                        lead.setdefault(k, r["id"])
+                    j["ok"].append(r)
+                else:
+                    j["ok"].append(await _import_one(rel, tid, xmp_meta, xmp_develop))
                 importer.drop([rel])
             except Exception as e:
                 msg = getattr(e, "detail", None) or str(e)
@@ -3592,7 +3672,7 @@ async def _import_many(pairs: list[tuple[str, str]], album: str | None = None, x
                 j["failed"].append({"file": rel, "error": str(msg)[:300]})
             j["done"] += 1
         # the photos on top of the stacks into the album (Immich shows every stack member there)
-        ids = list(dict.fromkeys(x.get("top") or x["target"] for x in j["ok"]))
+        ids = list(dict.fromkeys(x.get("top") or x["target"] for x in j["ok"]))  # own photos: the top of RAW + JPEG
         if album and ids:
             try:
                 j["album"] = await _album_for(album, ids)
@@ -3661,10 +3741,15 @@ async def import_apply(body: dict = Body(...)):
     for p in pairs:
         f, t = (p or {}).get("file"), (p or {}).get("target")
         it = known.get(f)
+        if (p or {}).get("single"):  # as a photo of its own: only unsure ones and those without a partner
+            if not it or it["status"] not in ("unsure", "none"):
+                raise HTTPException(400, f"Nicht einzeln hochladbar: {f}")
+            todo.append((f, None))
         # only pairs the scan proposed
-        if not it or not it.get("target") or it["target"]["id"] != t or it["status"] not in ("sure", "unsure"):
+        elif not it or not it.get("target") or it["target"]["id"] != t or it["status"] not in ("sure", "unsure"):
             raise HTTPException(400, f"Unbekannte Zuordnung: {f}")
-        todo.append((f, t))
+        else:
+            todo.append((f, t))
         fa = p.get("album")
         if fa is not None and (not isinstance(fa, str) or len(fa.strip()) > 200):
             raise HTTPException(400, "Ungültiger Albumname")
