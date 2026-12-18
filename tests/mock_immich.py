@@ -143,7 +143,7 @@ def load():
     for aid in ids[:1]: ASSETS[aid]["albums"].add(ALBUMS["a1"]["id"])
 
 @app.get("/api/server/version")
-def version(): return {"major": 3, "minor": 4, "patch": 2}
+def version(): return {"major": 4, "minor": 0, "patch": 0} if V4 else {"major": 3, "minor": 4, "patch": 2}
 
 @app.get("/api/users/me")
 def me(): return {"id": "u1", "name": "Test", "email": "t@example.com"}
@@ -294,8 +294,19 @@ async def copy(req: Request):
     if b.get("favorite", True): t["isFavorite"] = s["isFavorite"]
     return Response(status_code=204)
 
-@app.put("/api/assets/{aid}")
+# MOCK_V4=1: like Immich 4 - assets are changed with PATCH; PUT is gone for Darkroom (python
+# httpx), the test scripts may still use it to set things up
+V4 = bool(os.environ.get("MOCK_V4"))
+
+
+def _v4_put(req: Request):
+    if V4 and req.method == "PUT" and req.headers.get("user-agent", "").startswith("python-httpx"):
+        raise HTTPException(404, f"Cannot PUT {req.url.path}")
+
+
+@app.api_route("/api/assets/{aid}", methods=["PATCH", "PUT"] if V4 else ["PUT"])
 async def update(aid: str, req: Request):
+    _v4_put(req)
     b = await req.json(); a = get(aid)
     if "description" in b: a["exifInfo"]["description"] = b["description"]
     if "isFavorite" in b: a["isFavorite"] = b["isFavorite"]
@@ -304,8 +315,9 @@ async def update(aid: str, req: Request):
     if "visibility" in b: a["visibility"] = b["visibility"]
     return dto(a)
 
-@app.put("/api/assets")
+@app.api_route("/api/assets", methods=["PATCH", "PUT"] if V4 else ["PUT"])
 async def bulk_update(req: Request):
+    _v4_put(req)
     b = await req.json()
     for i in b["ids"]:
         a = get(i)

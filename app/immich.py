@@ -173,11 +173,28 @@ class Immich:
         }
         return await self._req("PUT", "/assets/copy", json=body)
 
+    _update_method: str | None = None  # Immich 4 changes assets with PATCH, 3.x with PUT
+
+    async def _update(self, path: str, body: dict):
+        """change assets: PATCH (Immich 4), else PUT (Immich 3) - the one that worked is kept"""
+        if self._update_method:
+            return await self._req(self._update_method, path, json=body)
+        try:
+            res = await self._req("PATCH", path, json=body)
+            self._update_method = "PATCH"
+            return res
+        except ImmichError as e:
+            if e.status not in (404, 405):
+                raise
+        res = await self._req("PUT", path, json=body)
+        self._update_method = "PUT"
+        return res
+
     async def update_asset(self, asset_id: str, body: dict):
-        return await self._req("PUT", f"/assets/{asset_id}", json=body)
+        return await self._update(f"/assets/{asset_id}", body)
 
     async def update_assets(self, ids: list[str], body: dict):
-        return await self._req("PUT", "/assets", json={"ids": ids, **body})
+        return await self._update("/assets", {"ids": ids, **body})
 
     async def tags(self):
         return await self._req("GET", "/tags")

@@ -4,6 +4,7 @@
 
 Eine Web-App, um Fotos aus [Immich](https://immich.app) zu entwickeln – RAW-Entwicklung und Bildbearbeitung im Browser.
 Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt immer unverändert**.
+Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` – Darkroom erkennt das selbst).
 
 > Ein unabhängiges Projekt – **nicht** mit Immich oder FUTO verbunden und nicht von ihnen
 > unterstützt.
@@ -1142,7 +1143,7 @@ node tests/parity.mjs /tmp/parity                       # gleiche Rezepte per We
 python tests/parity_check.py /tmp/parity                # Vergleich
 ```
 
-`tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4) für End-to-End-Tests
+`tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
 `tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl, das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
