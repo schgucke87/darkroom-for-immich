@@ -227,5 +227,32 @@ const cellBox = (page) => page.$eval('#grid .cell', (c) => { const r = c.getBoun
   await ctx.close();
 }
 
+// ---------------------------------------------------------------- search in the album list beside the photos
+{
+  const mock = process.env.MOCK || 'http://localhost:2283';
+  const H = { 'x-api-key': 'test-key', 'content-type': 'application/json' };
+  for (const n of ['Bergtour 2019', 'Hochzeit Anna', 'Bergsee', 'Weihnachten', 'Strand']) {
+    await fetch(`${mock}/api/albums`, { method: 'POST', headers: H, body: JSON.stringify({ albumName: n, assetIds: [] }) });
+  }
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  watch(page);
+  await page.goto(base + '/');
+  await page.waitForSelector('#albums li[data-album]');
+  ok(await page.isVisible('#side-album-search'), 'search field with 6 albums');
+  await page.fill('#side-album-search', 'berg');
+  const shown = await page.$$eval('#albums li[data-album]:not(.hidden)', (l) => l.map((x) => x.firstChild.textContent));
+  ok(JSON.stringify(shown) === JSON.stringify(['Bergtour 2019', 'Bergsee']) || JSON.stringify(shown.sort()) === JSON.stringify(['Bergsee', 'Bergtour 2019']), 'only matching albums ' + shown);
+  await page.fill('#side-album-search', 'xyz');
+  ok(await page.isVisible('#albums .side-none'), 'nothing found: said so');
+  await page.fill('#side-album-search', 'hochz');
+  await page.press('#side-album-search', 'Enter');
+  await page.waitForFunction(() => location.hash.startsWith('#/album/'));
+  ok(/Hochzeit/.test(await page.textContent('#albums li.active')), 'Enter opens the album');
+  await page.press('#side-album-search', 'Escape');
+  ok((await page.$$eval('#albums li[data-album]:not(.hidden)', (l) => l.length)) === 6, 'Escape: all albums again');
+  await page.screenshot({ path: `${out}/album_search.png` });
+  await page.close();
+}
+
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

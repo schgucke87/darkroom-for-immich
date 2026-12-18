@@ -1236,3 +1236,7 @@ a.btn.small { padding: 2px 8px; }
 .vd-item.locked { cursor: default; }
 .vd-lab { display: flex; gap: 4px; align-items: center; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vd-item small { font-size: 11px; min-height: 1em; }
+
+/* search in the album list beside the photos (from 6 albums) */
+.side-search { width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 5px 8px; font-size: 13px; }
+body.mobile .side-search { display: none; }

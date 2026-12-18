@@ -363,12 +363,32 @@ async function loadAlbums() {
     queueMicrotask(renderAlbumChip);
     const ul = $('#albums'); ul.innerHTML = '';
     for (const a of al) {
-      const li = h('li', { 'data-album': a.id }, h('span', {}, a.name || '(ohne Name)'), h('span', { class: 'count' }, String(a.count ?? '')));
+      const li = h('li', { 'data-album': a.id, class: S.lib.albumId === a.id ? 'active' : '' }, h('span', {}, a.name || '(ohne Name)'), h('span', { class: 'count' }, String(a.count ?? '')));
       li.addEventListener('click', () => openAlbum(a.id));
       ul.append(li);
     }
+    $('#side-album-search').classList.toggle('hidden', al.length < 6);
+    filterSideAlbums();
   } catch (e) { /* ignore */ }
 }
+/** the album list beside the photos: only the albums whose name contains the search */
+function filterSideAlbums() {
+  const q = $('#side-album-search').value.trim().toLowerCase();
+  let n = 0;
+  for (const li of $$('#albums li[data-album]')) {
+    const hit = !q || li.firstChild.textContent.toLowerCase().includes(q);
+    li.classList.toggle('hidden', !hit);
+    n += hit;
+  }
+  const none = $('#albums .side-none');
+  if (q && !n) { if (!none) $('#albums').append(h('li', { class: 'side-none muted' }, 'Kein Album gefunden')); }
+  else if (none) none.replaceWith();
+}
+$('#side-album-search').addEventListener('input', filterSideAlbums);
+$('#side-album-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#albums li[data-album]:not(.hidden)')?.click();
+  if (e.key === 'Escape') { e.target.value = ''; filterSideAlbums(); }
+});
 
 // ---------------------------------------------------------------- albums view (own tab, like the Immich app)
 function renderAlbumsView() {
