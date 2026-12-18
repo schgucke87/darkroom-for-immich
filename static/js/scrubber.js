@@ -98,6 +98,7 @@ export function initScrubber(el, pick) {
     open();
     el.setPointerCapture(e.pointerId);
     el.classList.add('dragging');
+    el.classList.toggle('finger', e.pointerType !== 'mouse'); // the label moves clear of the finger
     last = showAt(e.clientY);
     pick(last, false);
   });
@@ -110,7 +111,7 @@ export function initScrubber(el, pick) {
   const end = (e, ok) => {
     if (!drag) return;
     drag = false;
-    el.classList.remove('dragging');
+    el.classList.remove('dragging', 'finger');
     if (ok) pick(last, true);
     current(cur); // the grip back on its month
     if (e.pointerType !== 'mouse') closeSoon(900); // a moment to read where it went

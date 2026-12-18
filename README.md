@@ -240,7 +240,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   jeder Monat so hoch, wie er Fotos hat (Zahlen aus Immichs Zeitachse; ein Stapel zählt einmal).
   In Ruhe ist nur ein schmaler Griff zu sehen, der beim Monat oben in der Ansicht steht. Erst beim
   Berühren, Darüberfahren oder Ziehen klappt die Skala mit den Jahren auf; beim Ziehen läuft links
-  am Griff ein Schild mit dem gewählten Monat mit. Loslassen oder ein Klick springt hin: ist der
+  am Griff ein Schild mit dem gewählten Monat mit (mit dem Finger etwas weiter links, damit er es
+  nicht verdeckt). Loslassen oder ein Klick springt hin: ist der
   Monat schon geladen, wird dorthin gescrollt, sonst lädt Darkroom ab diesem Monat (älter geht's
   beim Scrollen weiter, *↑ Neueste Fotos* oder ganz oben auf dem Zeitstrahl führt zurück). Tastatur: ↑/↓ ein Monat, Bild ↑/↓ ein Jahr. Mit Filtern, die
   Immich nicht zählen kann (z. B. nur RAW), ist die Verteilung ungefähr; ein Zeitraum-Filter kürzt

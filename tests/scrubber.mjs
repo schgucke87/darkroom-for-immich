@@ -168,5 +168,21 @@ await ph.waitForSelector('#scrubber:not(.hidden) .scrub-year');
 const pb = await ph.$eval('#scrubber', (e) => { const r = e.getBoundingClientRect(), t = document.querySelector('#lib-top').getBoundingClientRect(), w = document.querySelector('#grid-wrap').getBoundingClientRect(); return { w: r.width, top: r.top >= t.bottom, bottom: r.bottom <= w.bottom }; });
 ok(pb.w <= 40 && pb.top && pb.bottom, 'phone: narrow scrubber beside the photos ' + JSON.stringify(pb));
 await ph.screenshot({ path: `${out}/scrubber_phone.png` });
+// dragged with a finger: the label sits well left of the grip, clear of the finger
+{
+  const r = await ph.$eval('#scrubber', (e) => { const b = e.getBoundingClientRect(); return { x: b.right - 12, y: b.top + b.height * 0.4 }; });
+  const cdp = await ph.context().newCDPSession(ph);
+  const tp = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: r.x, y, radiusX: 20, radiusY: 20 }] });
+  await tp('touchStart', r.y); await tp('touchMove', r.y + 20); await ph.waitForTimeout(150);
+  const fd = await ph.evaluate(() => {
+    const s = document.querySelector('#scrubber'), g = s.querySelector('.scrub-now').getBoundingClientRect(), t = s.querySelector('.scrub-tip').getBoundingClientRect();
+    return { finger: s.classList.contains('finger'), gap: g.left - t.right, ty: t.top + t.height / 2, gy: g.top + g.height / 2, shown: !s.querySelector('.scrub-tip').classList.contains('hidden') };
+  });
+  ok(fd.finger && fd.shown && fd.gap >= 50 && Math.abs(fd.ty - fd.gy) < 4, 'finger drag: label left of the finger ' + JSON.stringify(fd));
+  await ph.screenshot({ path: `${out}/scrubber_finger.png` });
+  await tp('touchEnd');
+  await ph.waitForFunction(() => !document.querySelector('#scrubber').classList.contains('finger'));
+  ok(true, 'finger drag ends: label back to normal');
+}
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();
