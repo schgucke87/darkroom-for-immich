@@ -238,7 +238,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   Suchergebnisse sind nach Relevanz sortiert und erscheinen deshalb ohne Tagesgruppen.
 - **Zeitstrahl** (rechts in der Zeitachse, wie in Immich): die Jahre von oben (neu) nach unten (alt),
   jeder Monat so hoch, wie er Fotos hat (Zahlen aus Immichs Zeitachse; ein Stapel zählt einmal).
-  In Ruhe ist nur ein schmaler Griff zu sehen, der beim Monat oben in der Ansicht steht. Erst beim
+  In Ruhe ist nur ein schmaler Griff zu sehen, der beim Monat oben in der Ansicht steht; die Fotos
+  laufen bis zum Rand darunter durch, und neben dem Griff gehen Tipps und Wischen an die Fotos. Erst beim
   Berühren, Darüberfahren oder Ziehen klappt die Skala mit den Jahren auf; beim Ziehen läuft links
   am Griff ein Schild mit dem gewählten Monat mit (mit dem Finger etwas weiter links, damit er es
   nicht verdeckt). Loslassen oder ein Klick springt hin: ist der

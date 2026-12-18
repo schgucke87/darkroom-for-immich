@@ -31,9 +31,24 @@ ok(['2023', '2022', '2021', '2020', '2019'].every((y) => years.includes(y)), 'ye
 const box = await page.$eval('#scrubber', (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
 const gw = await page.$eval('#grid-wrap', (e) => e.getBoundingClientRect().right);
 ok(Math.abs(box.x + box.w - gw) < 2 && box.h > 600, 'at the right edge, full height');
-// the photos do not run under it
+// the photos run to the edge, under it; at rest the strip beside the grip lets clicks through to them
 const cellRight = await page.$$eval('#grid .cell', (l) => Math.max(...l.map((c) => c.getBoundingClientRect().right)));
-ok(cellRight <= box.x + 2, 'photos keep clear of it');
+const gridRight = await page.$eval('#grid', (e) => e.getBoundingClientRect().right);
+ok(gridRight > box.x + box.w - 20, 'photos run to the right edge ' + gridRight + ' / ' + (box.x + box.w));
+const through = await page.evaluate(({ x, y0, h }) => {
+  const g = document.querySelector('.scrub-now').getBoundingClientRect();
+  const y = [y0 + h * 0.5, y0 + h * 0.8].find((v) => Math.abs(v - (g.top + g.height / 2)) > 60);
+  const el = document.elementFromPoint(x, y);
+  return { scrub: !!el?.closest('#scrubber'), grid: !!el?.closest('#grid-wrap'), grip: document.elementFromPoint(g.left + g.width / 2, g.top + g.height / 2)?.closest('#scrubber') != null };
+}, { x: box.x + box.w / 2, y0: box.y, h: box.h });
+ok(!through.scrub && through.grid && through.grip, 'at rest only the grip takes the pointer ' + JSON.stringify(through));
+// a pointer on the grip opens it; then the whole strip answers
+const wake = async () => {
+  const g = await page.$eval('.scrub-now', (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  await page.mouse.move(g.x, g.y); await page.mouse.move(g.x, g.y + 1);
+  await page.waitForFunction(() => document.querySelector('#scrubber').classList.contains('open'));
+  await page.waitForTimeout(200); // it widens
+};
 // where each month sits (same sums as the scrubber)
 const tops = [], hs = [];
 {
@@ -52,11 +67,13 @@ const rest = await page.evaluate(() => ({ marks: getComputedStyle(document.query
 ok(rest.marks === '0' && !rest.open && rest.tip && rest.grip >= 24, 'at rest: only the grip ' + JSON.stringify(rest));
 
 // hover: the month under the pointer
-await page.mouse.move(box.x + box.w / 2, yOf('2020-06'));
+await wake();
+await page.mouse.move(box.x + box.w / 2, yOf('2020-06'), { steps: 4 });
 ok((await page.textContent('.scrub-tip')).trim() === 'Juni 2020' && await page.isVisible('.scrub-tip'), 'hover shows the month');
 await page.screenshot({ path: `${out}/scrubber_hover.png` });
 
 // click a month that is not loaded: photos from there on
+await wake();
 await page.mouse.click(box.x + box.w / 2, yOf('2020-06'));
 await page.waitForFunction(() => window.__darkroom.lib.anchor === '2020-06');
 await loaded();
@@ -78,6 +95,7 @@ await page.$eval('#grid-wrap', (w) => { w.scrollTop = 0; });
 const hs0 = await heads();
 const target = hs0[2];
 const n0 = (await lib()).n;
+await wake();
 await page.mouse.click(box.x + box.w / 2, yOf(target));
 await page.waitForTimeout(300);
 L = await lib();
@@ -86,6 +104,7 @@ const barBottom = await page.$eval('#lib-top', (e) => e.getBoundingClientRect().
 ok(L.anchor === '2020-06' && L.n >= n0 && headTop >= barBottom - 2 && headTop < barBottom + 40, `loaded month ${target}: scrolled under the bar (${Math.round(headTop)} / ${Math.round(barBottom)})`);
 
 // drag: loads only where it is let go
+await wake();
 await page.mouse.move(box.x + box.w / 2, yOf('2022-03'));
 await page.mouse.down();
 await page.mouse.move(box.x + box.w / 2, yOf('2021-01'), { steps: 8 });
@@ -111,9 +130,11 @@ await loaded();
 ok((await heads())[0] === '2023-05' && !(await page.isVisible('#scrub-newest')), 'newest photos again');
 
 // the newest month on the scrubber is the normal timeline too
+await wake();
 await page.mouse.click(box.x + box.w / 2, yOf('2019-03'));
 await page.waitForFunction(() => window.__darkroom.lib.anchor === '2019-03');
 await loaded();
+await wake();
 await page.mouse.click(box.x + box.w / 2, box.y + 1);
 await page.waitForFunction(() => !window.__darkroom.lib.anchor);
 await loaded();
@@ -131,6 +152,7 @@ await loaded();
 ok((await heads()).includes('2021-12'), 'Page Down again: December 2021');
 
 // a new search/filter forgets the jump
+await wake();
 await page.mouse.click(box.x + box.w / 2, yOf('2020-02'));
 await page.waitForFunction(() => window.__darkroom.lib.anchor === '2020-02');
 await loaded();
@@ -170,10 +192,12 @@ ok(pb.w <= 40 && pb.top && pb.bottom, 'phone: narrow scrubber beside the photos 
 await ph.screenshot({ path: `${out}/scrubber_phone.png` });
 // dragged with a finger: the label sits well left of the grip, clear of the finger
 {
-  const r = await ph.$eval('#scrubber', (e) => { const b = e.getBoundingClientRect(); return { x: b.right - 12, y: b.top + b.height * 0.4 }; });
+  const r = await ph.$eval('#scrubber', (e) => { const b = e.getBoundingClientRect(), g = e.querySelector('.scrub-now').getBoundingClientRect(); return { x: g.left + g.width / 2, g: g.top + g.height / 2, y: b.top + b.height * 0.4 }; });
   const cdp = await ph.context().newCDPSession(ph);
   const tp = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: r.x, y, radiusX: 20, radiusY: 20 }] });
-  await tp('touchStart', r.y); await tp('touchMove', r.y + 20); await ph.waitForTimeout(150);
+  // a finger beside the grip scrolls the photos, it does not grab the scrubber
+  ok(await ph.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest('#scrubber'), { x: r.x, y: r.y }), 'phone: beside the grip the photos take the touch');
+  await tp('touchStart', r.g); await tp('touchMove', r.g + 30); await tp('touchMove', r.y); await ph.waitForTimeout(150);
   const fd = await ph.evaluate(() => {
     const s = document.querySelector('#scrubber'), g = s.querySelector('.scrub-now').getBoundingClientRect(), t = s.querySelector('.scrub-tip').getBoundingClientRect();
     return { finger: s.classList.contains('finger'), gap: g.left - t.right, ty: t.top + t.height / 2, gy: g.top + g.height / 2, shown: !s.querySelector('.scrub-tip').classList.contains('hidden') };
