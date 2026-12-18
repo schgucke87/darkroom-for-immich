@@ -6,8 +6,11 @@ small preview Immich shows is turned four ways (0, 90, 180, 270 degrees clockwis
 and each turn is shown to Immich's CLIP model (the one behind Smart Search, as for the
 KI-Automatik).  A photo the right way up looks more like an ordinary photo of
 something ("a photo of a city street", ...) and less like "a photo lying on its side":
-the turn that does so best wins.  Faces Immich found in the photo as it is count for
-'already upright' (its face detection hardly finds faces lying on their side).
+the turn that does so best is a candidate.  CLIP alone is a weak judge of which way is
+up (dim party photos, crowds), so a candidate is then checked with Immich's face
+detection on all four turns of a bigger preview: faces are found (and their eyes sit
+above the mouth) only the right way up.  Faces decide; without faces only a very clear
+CLIP answer is suggested.
 
 Results are cached per photo (DATA/rotation.json); a scan only asks for new photos.
 """
@@ -27,13 +30,17 @@ from . import scene as SC
 log = logging.getLogger("darkroom.rotation")
 
 VERSION = 1
+FACES_V = 1           # face check of the candidates (cache key "fdet")
 UP = [p for _, _, ps in SC.SCENES for p in ps] + ["a photo", "a picture of something", "a snapshot"]
 TURNED = ["a photo rotated by 90 degrees, lying on its side", "an upside down photo", "a sideways photo",
           "a rotated image, turned the wrong way"]
 SCALE = 100.0         # CLIP's logit scale
-MIN_P = 0.5           # suggested when the best turn has at least this share ...
-MIN_GAIN = 0.2        # ... and that much more than 'as it is'
-SURE_P = 0.8
+CAND_P, CAND_GAIN = 0.5, 0.2   # CLIP candidate: checked with the face detection
+MIN_P = 0.75          # without faces: suggested when the best turn has at least this share ...
+MIN_GAIN = 0.5        # ... and that much more than 'as it is'
+SURE_P = 0.92
+AS_IS = 1.0           # CLIP logits: a small head start for 'as it is' (most photos are right)
+FACE_MIN = 0.6        # a face counts from this detection score
 LABEL = {1: "90° im Uhrzeigersinn", 2: "180°", 3: "90° gegen den Uhrzeigersinn"}
 
 
@@ -49,17 +56,68 @@ def turn_scores(embs: list[np.ndarray], text: dict[str, np.ndarray]) -> list[flo
     return out
 
 
-def decide(scores: list[float], faces: int = 0) -> dict:
+def _probs(scores: list[float], head: float = 0.0) -> np.ndarray:
     s = np.asarray(scores, np.float64) * SCALE
-    if faces:  # faces found as it is: that is upright (unless CLIP is very sure)
-        s[0] += 2.0 + min(faces, 3)
+    s[0] += head
     p = np.exp(s - s.max())
-    p /= p.sum()
+    return p / p.sum()
+
+
+def candidate(scores: list[float]) -> int:
+    """the turn CLIP would suggest at all (0 = none): worth a face check"""
+    p = _probs(scores)
     best = int(p.argmax())
-    out = {"p": [round(float(x), 4) for x in p], "rot": 0, "status": "ok"}
+    return best if best and p[best] >= CAND_P and p[best] - p[0] >= CAND_GAIN else 0
+
+
+def decide(scores: list[float], faces: int = 0, fdet: list[float] | None = None) -> dict:
+    """faces: Immich's face count of the photo as it is; fdet: face evidence per turn
+    (sum of the scores of upright faces found in each of the 4 turns)"""
+    if fdet and max(fdet) >= FACE_MIN:
+        f = np.asarray(fdet, np.float64)
+        best = int(f.argmax())
+        p = f / f.sum()
+        out = {"p": [round(float(x), 4) for x in p], "rot": 0, "status": "ok", "by": "faces"}
+        if best and f[best] >= f[0] + FACE_MIN:
+            # sure: no upright face as it is, and several faces or CLIP agrees
+            out.update(rot=best, status="sure" if f[0] < 0.3 and (f[best] >= 1.2 or candidate(scores) == best) else "unsure")
+        return out
+    head = AS_IS
+    if faces:  # faces found as it is: that is upright (unless CLIP is very sure)
+        head += 2.0 + min(faces, 3)
+    p = _probs(scores, head)
+    best = int(p.argmax())
+    out = {"p": [round(float(x), 4) for x in p], "rot": 0, "status": "ok", "by": "clip"}
     if best and p[best] >= MIN_P and p[best] - p[0] >= MIN_GAIN:
         out.update(rot=best, status="sure" if p[best] >= SURE_P else "unsure")
     return out
+
+
+def face_evidence(res: dict) -> float:
+    """sum of the scores of faces that are upright in this picture (Immich ML answer
+    of a face detection: {boxes, scores, landmarks} or, with recognition, a list)"""
+    fr = res.get("facial-recognition")
+    if isinstance(fr, list):  # recognition output: no landmarks
+        return float(sum(f.get("score", 0) for f in fr if f.get("score", 0) >= FACE_MIN))
+    if not isinstance(fr, dict):
+        return 0.0
+    total = 0.0
+    lms = fr.get("landmarks") or []
+    for i, sc in enumerate(fr.get("scores") or []):
+        if sc < FACE_MIN:
+            continue
+        lm = lms[i] if i < len(lms) else None
+        if lm is not None and len(lm) >= 5:
+            # eyes, nose, mouth corners: upright when the eyes are above the mouth
+            # (and more above than beside it)
+            ey = (lm[0][1] + lm[1][1]) / 2
+            my = (lm[3][1] + lm[4][1]) / 2
+            ex = (lm[0][0] + lm[1][0]) / 2
+            mx = (lm[3][0] + lm[4][0]) / 2
+            if not (my - ey > abs(mx - ex)):
+                continue
+        total += float(sc)
+    return total
 
 
 def turns(img_bytes: bytes, size: int = 256) -> list[bytes]:
@@ -118,6 +176,22 @@ class RotationScan:
                 it["user"] = rot
         self.save()
 
+    async def _faces(self, immich, ml_url: str, face_model: str, asset_id: str) -> list[float]:
+        """face evidence for the 4 turns of a bigger preview"""
+        r = await immich.stream_thumbnail(asset_id, "preview")
+        try:
+            if r.status_code >= 400:
+                raise RuntimeError(f"Vorschau {r.status_code}")
+            data = await r.aread()
+        finally:
+            await r.aclose()
+        jpgs = await asyncio.to_thread(turns, data, 640)
+        out = []
+        for j in jpgs:
+            res = await SC._predict(ml_url, {"facial-recognition": {"detection": {"modelName": face_model, "options": {"minScore": 0.5}}}}, image=j)
+            out.append(round(face_evidence(res), 4))
+        return out
+
     def start(self, assets_fn, ml_url: str, immich, album: str | None = None):
         if self.state["running"]:
             return self.state
@@ -134,7 +208,16 @@ class RotationScan:
             assets = await assets_fn(album)
             model = await SC.model_name(immich)
             text = await SC._text_embeddings(ml_url, model, extra=UP + TURNED)
-            todo = [a for a in assets if (self.cache.get(a["id"]) or {}).get("model") != model]
+            face_model = await face_model_name(immich)
+
+            def needs(a):
+                c = self.cache.get(a["id"]) or {}
+                if c.get("model") != model:
+                    return True
+                # found before the face check existed: only that is missing
+                return "scores" in c and c.get("fv") != FACES_V and candidate(c["scores"]) and c.get("user") is None
+
+            todo = [a for a in assets if needs(a)]
             st.update(phase="Erkennen", total=len(todo), done=0)
             sem = asyncio.Semaphore(4)
 
@@ -143,6 +226,12 @@ class RotationScan:
                     if st["stop"]:
                         return
                     try:
+                        c = self.cache.get(a["id"]) or {}
+                        if c.get("model") == model and "scores" in c:  # only the face check
+                            await self._face_check(immich, ml_url, face_model, a["id"], c)
+                            st["done"] += 1
+                            self._dirty += 1
+                            return
                         r = await immich.stream_thumbnail(a["id"], "thumbnail")
                         try:
                             if r.status_code >= 400:
@@ -157,13 +246,8 @@ class RotationScan:
                             embs.append(SC._vec(res["clip"]))
                         sc = turn_scores(embs, text)
                         res = {"model": model, "scores": [round(x, 5) for x in sc]}
-                        d = decide(sc)
-                        if d["rot"]:  # suggested: do the faces Immich found say it is upright?
-                            try:
-                                faces = await immich._req("GET", "/faces", params={"id": a["id"]})
-                                res["faces"] = len(faces or [])
-                            except Exception:
-                                res["faces"] = 0
+                        if candidate(sc):  # suggested: what do the faces say?
+                            await self._face_check(immich, ml_url, face_model, a["id"], res)
                         self.cache[a["id"]] = res
                     except Exception as e:
                         log.info("rotation %s: %s", a["id"], e)
@@ -184,18 +268,48 @@ class RotationScan:
         finally:
             st.update(running=False, phase=None)
 
+    async def _face_check(self, immich, ml_url, face_model, asset_id: str, res: dict):
+        try:
+            faces = await immich._req("GET", "/faces", params={"id": asset_id})
+            res["faces"] = len(faces or [])
+        except Exception:
+            res["faces"] = 0
+        try:
+            res["fdet"] = await self._faces(immich, ml_url, face_model, asset_id)
+        except Exception as e:  # no face model / old ML service: CLIP alone (strict)
+            log.info("rotation faces %s: %s", asset_id, e)
+            res.pop("fdet", None)
+        res["fv"] = FACES_V
+
     def results(self, assets: list[dict]) -> list[dict]:
         out = []
         for a in assets:
             c = self.cache.get(a["id"])
             if not c or "scores" not in c:
                 continue
-            d = decide(c["scores"], c.get("faces", 0))
+            d = decide(c["scores"], c.get("faces", 0), c.get("fdet"))
             if not d["rot"] or c.get("user") == 0:
                 continue
             name = a.get("originalFileName") or ""
             out.append({"id": a["id"], "name": name, "rot": d["rot"], "label": LABEL[d["rot"]], "status": d["status"], "p": d["p"],
-                        "faces": c.get("faces", 0), "time": a.get("localDateTime") or a.get("fileCreatedAt"),
+                        "faces": c.get("faces", 0), "by": d["by"], "fdet": c.get("fdet"), "time": a.get("localDateTime") or a.get("fileCreatedAt"),
                         "ext": name.rsplit(".", 1)[-1].lower() if "." in name else "", "user": c.get("user")})
         out.sort(key=lambda x: (x["status"] != "sure", -max(x["p"])))
         return out
+
+
+_face_model: str | None = None
+
+
+async def face_model_name(immich) -> str:
+    """the face model Immich uses (admin key: from its settings), else buffalo_l"""
+    global _face_model
+    if _face_model:
+        return _face_model
+    try:
+        cfg = await immich._req("GET", "/system-config")
+        m = (((cfg or {}).get("machineLearning") or {}).get("facialRecognition") or {}).get("modelName")
+    except Exception:
+        m = None
+    _face_model = m or "buffalo_l"
+    return _face_model

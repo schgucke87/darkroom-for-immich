@@ -23,7 +23,7 @@ const api = async (path, json) => (await fetch(base + path, json === undefined ?
 await page.goto(base + '/');
 await page.waitForSelector('#grid .cell img');
 // photos with a bright "sky" on one side (made in the browser)
-const jpeg = (side, type = 'image/jpeg') => page.evaluate(async ([side, type]) => {
+const jpeg = (side, type = 'image/jpeg', face = null) => page.evaluate(async ([side, type, face]) => {
   const portrait = side === 'top' || side === 'bottom';
   const c = document.createElement('canvas'); c.width = portrait ? 300 : 400; c.height = portrait ? 400 : 300;
   const x = c.getContext('2d');
@@ -35,9 +35,11 @@ const jpeg = (side, type = 'image/jpeg') => page.evaluate(async ([side, type]) =
   if (side === 'left') x.fillRect(0, 0, c.width * k, c.height);
   if (side === 'right') x.fillRect(c.width * (1 - k), 0, c.width * k, c.height);
   x.fillStyle = '#806040'; x.fillRect(c.width * 0.45, c.height * 0.45, 30 + Math.random() * 20, 30);
+  // a "face" for mock_ml (pure red): found only in the top left quarter
+  if (face) { x.fillStyle = '#ff0000'; x.fillRect(c.width * 0.35, face === 'tl' ? c.height * 0.1 : c.height * 0.75, 40, 40); }
   const b = await new Promise((r) => c.toBlob(r, type, 0.9));
   return Array.from(new Uint8Array(await b.arrayBuffer()));
-}, [side, type]);
+}, [side, type, face]);
 const upload = async (name, bytes, t) => {
   const fd = new FormData();
   fd.append('assetData', new Blob([Uint8Array.from(bytes)]), name);
@@ -117,6 +119,21 @@ await until(async () => !(await api('/api/rotation')).fix.running);
 const f2 = (await api('/api/rotation')).fix;
 ok(f2.failed.length === 1 && /Editor/.test(f2.failed[0].error) && r1.fix, 'PNG via the API: refused with a hint ' + f2.failed[0]?.error);
 ok(!(await state()).assets[ids['SIDE_PNG.png']].isTrashed, 'PNG untouched');
+
+// faces decide: CLIP says "lying on its side" (bright left) but an upright face as it is
+// -> no suggestion; a face upright only after a turn -> that turn
+const fids = {
+  'FACE_ASIS.jpg': await upload('FACE_ASIS.jpg', await jpeg('left', 'image/jpeg', 'tl'), '2024-04-01T10:00:00.000Z'),
+  'FACE_TURN.jpg': await upload('FACE_TURN.jpg', await jpeg('left', 'image/jpeg', 'bl'), '2024-04-02T10:00:00.000Z'),
+};
+const alb2 = await (await fetch(`${mock}/api/albums`, { method: 'POST', headers: H, body: JSON.stringify({ albumName: 'Gesichter', assetIds: Object.values(fids) }) })).json();
+await fetch(base + '/api/rotation/scan', { method: 'POST', headers: H, body: JSON.stringify({ album: alb2.id }) });
+await until(async () => { const s = (await api('/api/rotation')).scan; return !s.running && s.photos === 2; });
+const s3 = (await api('/api/rotation')).scan;
+const b3 = Object.fromEntries(s3.items.map((it) => [it.name, it]));
+ok(!b3['FACE_ASIS.jpg'], 'upright face as it is: no suggestion despite CLIP ' + JSON.stringify(b3['FACE_ASIS.jpg']));
+ok(b3['FACE_TURN.jpg']?.rot === 1 && b3['FACE_TURN.jpg'].by === 'faces' && b3['FACE_TURN.jpg'].status === 'sure', 'face upright after a turn: suggested by the faces ' + JSON.stringify(b3['FACE_TURN.jpg']));
+ok(((await (await fetch(ml + '/mock/state')).json()).calls.faces || 0) >= 8, 'face detection asked for 4 turns of each candidate');
 
 ok(!errs.length, 'no page errors ' + errs.join(' | '));
 await browser.close();

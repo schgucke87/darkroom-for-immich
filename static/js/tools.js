@@ -1147,7 +1147,7 @@ export function initTools(ctx) {
         cb, img(0), h('span', { class: 'arrow' }, '→'), img(rot),
         h('div', { class: 'rot-info' },
           h('div', { class: 'name', title: it.name }, it.name),
-          h('div', { class: 'muted small-text' }, [it.time ? fmtDate(it.time) : '', `KI: ${it.label} (${p} %)`, it.faces ? `${it.faces} Gesicht${it.faces === 1 ? '' : 'er'}` : ''].filter(Boolean).join(' · ')),
+          h('div', { class: 'muted small-text' }, [it.time ? fmtDate(it.time) : '', it.by === 'faces' ? `Gesichter: ${it.label}` : `KI: ${it.label} (${p} %)`, it.faces ? `${it.faces} Gesicht${it.faces === 1 ? '' : 'er'}` : ''].filter(Boolean).join(' · ')),
           lossless ? null : h('div', { class: 'warn small-text' }, `${it.ext.toUpperCase() || 'Format'}: nicht verlustfrei drehbar – im Editor drehen und als Version speichern`),
           choose),
         h('a', { href: `#/edit/${it.id}`, class: 'open', title: 'In Darkroom öffnen' }, 'Öffnen'));
