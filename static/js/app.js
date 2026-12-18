@@ -511,6 +511,10 @@ function clearGrid() {
   g.classList.toggle('square', !list && !ar);
   document.body.classList.toggle('lib-list', list);
   $$('#view-switch button').forEach((b) => b.classList.toggle('active', b.dataset.view === (list ? 'list' : settings.libView === 'timeline' ? 'timeline' : 'grid')));
+  const at = $('#aspect-toggle');
+  at.setAttribute('aria-pressed', String(ar));
+  at.classList.toggle('square', !ar);
+  at.title = ar ? 'Fotos im Originalformat – klicken für quadratische Kacheln' : 'Quadratische Kacheln – klicken für das Originalformat der Fotos';
   if (list) g.append(listHead());
 }
 /** re-lay the loaded photos (after switching the view in the settings) */
@@ -690,6 +694,11 @@ $$('#view-switch button').forEach((b) => b.addEventListener('click', () => {
   viewChanged(prev);
 }));
 attachZoom($('#grid')); // list rows: the big picture on hover
+$('#aspect-toggle').addEventListener('click', () => {
+  settings.libAspect = settings.libAspect === false;
+  storeSettings();
+  relayGrid();
+});
 
 // ---------------------------------------------------------------- library: "Vor … Jahren" (memories)
 let memCache = null;

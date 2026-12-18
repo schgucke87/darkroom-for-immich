@@ -28,13 +28,23 @@ ok(await page.$eval('#view-switch [data-view="timeline"]', (b) => b.classList.co
 await page.click('#view-switch [data-view="grid"]');
 await page.waitForFunction(() => document.querySelector('#grid').classList.contains('justified'));
 ok(true, 'grid view');
+// aspect ratio: original <-> square
+ok(await page.getAttribute('#aspect-toggle', 'aria-pressed') === 'true', 'original aspect ratio by default');
+await page.click('#aspect-toggle');
+await page.waitForFunction(() => document.querySelector('#grid').classList.contains('square'));
+const sq = await page.$eval('#grid .cell', (c) => { const r = c.getBoundingClientRect(); return Math.abs(r.width - r.height) < 2; });
+ok(sq && await page.getAttribute('#aspect-toggle', 'aria-pressed') === 'false', 'square tiles');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('darkroom-settings')).libAspect) === false, 'remembered');
+await page.click('#aspect-toggle');
+await page.waitForFunction(() => document.querySelector('#grid').classList.contains('justified'));
+ok(true, 'original again');
 
 // ---------------------------------------------------------------- the list
 await page.click('#view-switch [data-view="list"]');
 await page.waitForSelector('#grid.list .list-head');
 await page.waitForSelector('#grid .cell.row');
 await loaded();
-ok(await page.$eval('body', (b) => b.classList.contains('lib-list')) && !(await page.isVisible('#thumb-size')), 'list: size slider hidden');
+ok(await page.$eval('body', (b) => b.classList.contains('lib-list')) && !(await page.isVisible('#thumb-size')) && !(await page.isVisible('#aspect-toggle')), 'list: size slider and aspect button hidden');
 const cr2 = assets.find((a) => a.originalFileName === 'IMG_0001.CR2');
 const r0 = await page.$eval(`#grid .row[data-id="${cr2.id}"]`, (r) => r.innerText);
 ok(/IMG_0001\.CR2/.test(r0) && /Canon EOS 5D/.test(r0) && /EF24-105/.test(r0) && /MB|kB/.test(r0) && /f\/4/.test(r0) && /CR2/.test(r0), 'row with name, camera, lens, size, exposure: ' + r0.replace(/\s+/g, ' '));

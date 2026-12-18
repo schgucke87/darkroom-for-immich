@@ -1289,3 +1289,11 @@ body.selecting .grid.list .cell.row .c-pick .pick, .grid.list .cell.row:hover .c
 .grid.list .cell.row.selected { outline: 1px solid var(--accent); outline-offset: -1px; }
 .grid.list .cell.row.rejected img { opacity: .35; }
 .fp-mb { width: 100%; box-sizing: border-box; }
+
+/* square / original aspect ratio toggle (next to the view buttons) */
+.seg-one { padding: 4px 8px; display: inline-flex; align-items: center; }
+.seg-one svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+#aspect-toggle .ar-sq { display: none; }
+#aspect-toggle.square .ar-sq { display: inline; }
+#aspect-toggle.square .ar-orig { display: none; }
+body.lib-list #aspect-toggle { display: none; }

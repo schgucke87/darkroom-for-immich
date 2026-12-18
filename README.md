@@ -227,7 +227,8 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
     Öffnen, Auswählen (auch mit Strg/Umschalt) und Blättern im Viewer folgen der Reihenfolge der Liste.
 
   Der Haken *Fotos im echten Seitenverhältnis* (Standard: an) gilt für beide Ansichten: an zeigt
-  die Fotos unbeschnitten in Zeilen, aus gleich große, quadratische Kacheln.
+  die Fotos unbeschnitten in Zeilen, aus gleich große, quadratische Kacheln. Umschalten geht auch
+  direkt mit dem Knopf neben den Ansichtsknöpfen (▭ Originalformat / ▢ quadratisch).
 
   Suchergebnisse sind nach Relevanz sortiert und erscheinen deshalb ohne Tagesgruppen.
 - **Größe der Miniaturansichten:** Regler ▦ in der Leiste über den Fotos und über den Alben
