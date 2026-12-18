@@ -67,7 +67,7 @@ async function run(viewport, mobile) {
   // grid view, aspect ratio (default): rows without days
   await page.evaluate(() => document.querySelector('#btn-settings').click());
   await page.evaluate(() => document.querySelectorAll('#modal details.set-group').forEach((d) => { d.open = true; })); // (groups fold away)
-  ok((await page.$$eval('#set-libview option', (o) => o.map((x) => x.value))).join() === 'timeline,grid', 'two views to choose from');
+  ok((await page.$$eval('#set-libview option', (o) => o.map((x) => x.value))).join() === 'timeline,grid,list', 'three views to choose from');
   ok(await page.isChecked('#set-aspect'), 'aspect ratio on by default');
   await page.selectOption('#set-libview', 'grid');
   await page.waitForSelector('#grid.justified > .cell');

@@ -5,6 +5,7 @@ import { initUpload } from './upload.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
+import { attachZoom } from './zoom.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, versionsDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
@@ -83,7 +84,8 @@ const S = {
   ai: {}, eraseSeq: 0,
   view: 'library',
   lib: { items: [], page: 1, next: null, loading: false, query: '', albumId: null, fav: false, drafts: false,
-    filters: JSON.parse(sessionStorage.getItem('darkroom-filters') || '{}') },
+    filters: JSON.parse(sessionStorage.getItem('darkroom-filters') || '{}'),
+    sort: (() => { try { return JSON.parse(localStorage.getItem('darkroom-list-sort')) || { key: 'date', dir: 'desc' }; } catch { return { key: 'date', dir: 'desc' }; } })() },
   sel: new Set(), selecting: false, lastPick: null,
   id: null, info: null, mode: 'raw', recipe: null, px: null,
   history: [], hIndex: -1,
@@ -456,13 +458,15 @@ $('#search').addEventListener('input', debounce((e) => { S.lib.query = e.target.
 async function loadGrid(reset) {
   const L = S.lib;
   if (L.loading) { if (reset) L.pendingReset = true; return; }
-  if (reset) { L.items = []; L.page = 1; L.next = null; clearGrid(); refreshDraftCount(); renderMemories(); }
+  if (reset) { L.items = []; L.page = 1; L.next = null; L.order = listOn() && L.sort.key === 'date' && L.sort.dir === 'asc' ? 'asc' : 'desc'; clearGrid(); refreshDraftCount(); renderMemories(); }
   else if (!L.next) return;
   L.loading = true;
   let more = false;
   $('#grid-more').innerHTML = '<span class="spinner"></span>';
   try {
-    const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters } });
+    const list = listOn();
+    const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: list ? 250 : 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters,
+      order: L.order, detail: list || undefined } });
     const start = L.items.length;
     L.items.push(...res.items);
     L.next = res.nextPage;
@@ -472,6 +476,8 @@ async function loadGrid(reset) {
     appendItems(res.items);
     more = !!L.next;
     $('#grid-more').textContent = L.items.length ? (L.next ? '' : `${L.items.length} ${L.items.length === 1 ? 'Foto' : 'Fotos'}`) : L.drafts ? 'Keine ungespeicherten Entwürfe' : activeFilters() ? 'Keine Fotos für diese Filter' : 'Keine Fotos gefunden';
+    if (listWaiting()) $('#grid-more').replaceChildren(h('span', { class: 'spinner' }), ` Lade alle Fotos zum Sortieren … ${L.items.length}`);
+    else if (listOn() && L.next && L.items.length >= LIST_CAP && listClientSort()) $('#grid-more').textContent = `Sortiert sind die ersten ${L.items.length} Fotos – für mehr bitte filtern.`;
     updateSelBar();
   } catch (e) {
     $('#grid-more').textContent = 'Fehler: ' + e.message;
@@ -480,7 +486,7 @@ async function loadGrid(reset) {
     if (L.pendingReset) { L.pendingReset = false; loadGrid(true); }
     // few matches (e.g. RAWs among many photos): the end of the list is still in view, so the
     // scroll watcher will not fire again; carry on searching by itself
-    else if (more && moreInView()) requestAnimationFrame(() => loadGrid(false));
+    else if (more && (moreInView() || listWaiting())) requestAnimationFrame(() => loadGrid(false));
   }
 }
 function moreInView() {
@@ -492,14 +498,20 @@ function moreInView() {
 // ---------------------------------------------------------------- library: grid or timeline (by day, like Immich)
 // views: timeline (by day) or grid; either one in the photos' aspect ratio (rows) or square
 const timelineOn = () => settings.libView === 'timeline' && !S.lib.query;
+/** list view (computer only): one row per photo with its data, sortable by every column */
+const listOn = () => settings.libView === 'list' && !document.body.classList.contains('mobile');
 function clearGrid() {
   const g = $('#grid');
   g.innerHTML = '';
-  const ar = settings.libAspect !== false;
-  g.classList.toggle('timeline', timelineOn());
+  const ar = settings.libAspect !== false, list = listOn();
+  g.classList.toggle('list', list);
+  g.classList.toggle('timeline', !list && timelineOn());
   // search results are sorted by relevance: never grouped by day
-  g.classList.toggle('justified', ar && !timelineOn());
-  g.classList.toggle('square', !ar);
+  g.classList.toggle('justified', !list && ar && !timelineOn());
+  g.classList.toggle('square', !list && !ar);
+  document.body.classList.toggle('lib-list', list);
+  $$('#view-switch button').forEach((b) => b.classList.toggle('active', b.dataset.view === (list ? 'list' : settings.libView === 'timeline' ? 'timeline' : 'grid')));
+  if (list) g.append(listHead());
 }
 /** re-lay the loaded photos (after switching the view in the settings) */
 function relayGrid() {
@@ -523,6 +535,7 @@ const monthLabel = (key) => (key === 'unknown' ? 'Ohne Datum' : dayDate(key).toL
 function appendItems(items) {
   if (S.revealId) requestAnimationFrame(() => revealNow());
   const g = $('#grid');
+  if (g.classList.contains('list')) { appendRows(items); return; }
   if (g.classList.contains('justified')) { items.forEach((a) => g.append(tlCell(a))); return; }
   if (!g.classList.contains('timeline')) { items.forEach((a) => g.append(cell(a))); return; }
   for (const a of items) {
@@ -565,6 +578,118 @@ function tlCell(a) {
   }, { once: true });
   return c;
 }
+
+// ---------------------------------------------------------------- library: list view
+const LIST_CAP = 20000; // sorting by a column other than the date needs every photo: at most this many
+const extOf = (n) => (/\.([^.]+)$/.exec(n || '') || [])[1]?.toUpperCase() || '';
+const LIST_COLS = [
+  { key: 'name', label: 'Dateiname', cls: 'c-name' },
+  { key: 'date', label: 'Aufgenommen', cls: 'c-date' },
+  { key: 'type', label: 'Typ', cls: 'c-type' },
+  { key: 'size', label: 'Größe', cls: 'c-size num' },
+  { key: 'dims', label: 'Pixel', cls: 'c-dims num' },
+  { key: 'camera', label: 'Kamera', cls: 'c-cam' },
+  { key: 'lens', label: 'Objektiv', cls: 'c-lens' },
+  { key: 'exp', label: 'Aufnahme', cls: 'c-exp' },
+  { key: 'rating', label: 'Bewertung', cls: 'c-rate' },
+  { key: 'place', label: 'Ort', cls: 'c-place' },
+];
+const place = (a) => [a.city, a.country].filter(Boolean).join(', ');
+const camera = (a) => { const mk = a.make || '', md = a.model || ''; return md.toLowerCase().startsWith(mk.toLowerCase()) ? md : `${mk} ${md}`.trim(); };
+const SORT_VAL = {
+  name: (a) => a.name || '', date: (a) => a.date || '', type: (a) => extOf(a.name), size: (a) => a.size ?? null,
+  dims: (a) => (a.w && a.h ? a.w * a.h : null), camera: (a) => camera(a), lens: (a) => a.lens || '',
+  exp: (a) => a.iso ?? null, rating: (a) => (a.favorite ? 0.5 : 0) + (a.rating ?? 0), place: (a) => place(a),
+};
+const listClientSort = () => S.lib.sort.key !== 'date' || S.lib.sort.dir !== S.lib.order;
+/** sorting needs photos not loaded yet: load on before showing rows */
+const listWaiting = () => listOn() && listClientSort() && !!S.lib.next && S.lib.items.length < LIST_CAP;
+const coll = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+function sortItems() {
+  const { key, dir } = S.lib.sort, f = SORT_VAL[key] || SORT_VAL.date, k = dir === 'asc' ? 1 : -1;
+  const empty = (v) => v == null || v === '';
+  S.lib.items.sort((a, b) => {
+    const x = f(a), y = f(b);
+    if (empty(x) || empty(y)) return empty(x) - empty(y); // without a value: always last
+    const c = typeof x === 'number' ? x - y : coll.compare(x, y);
+    return c * k || coll.compare(a.date || '', b.date || '') * -1;
+  });
+}
+function listHead() {
+  const { key, dir } = S.lib.sort;
+  return h('div', { class: 'list-head' }, h('span', { class: 'c-pick' }), h('span', { class: 'c-thumb' }),
+    ...LIST_COLS.map((c) => {
+      const b = h('button', { class: c.cls + (c.key === key ? ' on' : ''), 'data-sort': c.key, title: `Nach „${c.label}“ sortieren` },
+        c.label, c.key === key ? h('span', { class: 'arr' }, dir === 'asc' ? ' ▲' : ' ▼') : null);
+      b.addEventListener('click', () => setSort(c.key));
+      return b;
+    }));
+}
+function setSort(key) {
+  const L = S.lib, s = L.sort;
+  const down = ['date', 'size', 'dims', 'rating', 'exp'].includes(key); // the most / newest first
+  L.sort = { key, dir: s.key === key ? (s.dir === 'asc' ? 'desc' : 'asc') : down ? 'desc' : 'asc' };
+  localStorage.setItem('darkroom-list-sort', JSON.stringify(L.sort));
+  if (!L.next || L.items.length >= LIST_CAP) { relayGrid(); return; } // everything is here: sort it here
+  if (key === 'date' && L.sort.key === 'date') { loadGrid(true); return; } // Immich sorts by date
+  relayGrid();
+  loadGrid(false); // the rest of the photos, then sort
+}
+const fmtSize = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`);
+function fmtExp(a) {
+  const t = a.exposure;
+  const sh = t == null ? '' : typeof t === 'string' ? `${t} s` : t >= 1 ? `${+t.toFixed(1)} s` : `1/${Math.round(1 / t)} s`;
+  return [a.fNumber ? `f/${+(+a.fNumber).toFixed(1)}` : '', sh, a.iso ? `ISO ${a.iso}` : '', a.focal ? `${Math.round(a.focal)} mm` : ''].filter(Boolean).join(' · ');
+}
+function listRow(a) {
+  const d = a.date ? new Date(a.date) : null;
+  const dt = d && !isNaN(d) ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) : '';
+  const mp = a.w && a.h ? a.w * a.h / 1e6 : 0;
+  const badges = [a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
+    a.stack ? h('span', { class: 'tag', title: 'Stapel' }, `▤ ${a.stack}`) : null, a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎') : null,
+    a.preset ? h('span', { class: 'tag preset' }, a.preset === true ? 'XMP' : a.preset) : null].filter(Boolean);
+  const c = h('div', { class: 'cell row' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : ''), 'data-id': a.id, title: a.name || '' },
+    h('span', { class: 'c-pick' }, h('span', { class: 'pick', 'aria-hidden': 'true' })),
+    h('span', { class: 'c-thumb' }, h('img', { src: thumbSrc(a.id, 'thumb'), loading: 'lazy', alt: '', class: 'imp-zoom',
+      'data-big': `/api/thumb/${a.id}?size=preview`, 'data-cap': [a.name, dt].filter(Boolean).join(' · ') })),
+    h('span', { class: 'c-name' }, h('span', { class: 'nm' }, a.name || ''), ...badges),
+    h('span', { class: 'c-date' }, dt),
+    h('span', { class: 'c-type' }, extOf(a.name)),
+    h('span', { class: 'c-size num' }, fmtSize(a.size)),
+    h('span', { class: 'c-dims num', title: mp ? `${mp.toFixed(1)} Megapixel` : '' }, a.w && a.h ? `${a.w} × ${a.h}` : ''),
+    h('span', { class: 'c-cam' }, camera(a)),
+    h('span', { class: 'c-lens' }, a.lens || ''),
+    h('span', { class: 'c-exp' }, fmtExp(a)),
+    h('span', { class: 'c-rate' }, a.rating === -1 ? h('span', { class: 'rej' }, '✕') : a.rating > 0 ? h('span', { class: 'st' }, '★'.repeat(a.rating)) : null,
+      a.favorite ? h('span', { class: 'fv' }, ' ♥') : null),
+    h('span', { class: 'c-place' }, place(a) || (a.gps ? '📍' : '')));
+  return bindCell(c, a);
+}
+function appendRows(items) {
+  const g = $('#grid');
+  if (listWaiting()) return; // shown once every photo is here
+  if (listClientSort()) { // sorted here: all rows anew
+    sortItems();
+    g.querySelectorAll('.row').forEach((r) => r.replaceWith());
+    for (const a of S.lib.items) g.append(listRow(a));
+    return;
+  }
+  for (const a of items) g.append(listRow(a));
+}
+/** after the view changed (buttons or settings): the list needs other data from the server */
+function viewChanged(prev) {
+  const wasList = prev === 'list', isList = listOn();
+  if (wasList || isList) loadGrid(true);
+  else relayGrid();
+}
+$$('#view-switch button').forEach((b) => b.addEventListener('click', () => {
+  const prev = settings.libView;
+  if (prev === b.dataset.view) return;
+  settings.libView = b.dataset.view;
+  storeSettings();
+  viewChanged(prev);
+}));
+attachZoom($('#grid')); // list rows: the big picture on hover
 
 // ---------------------------------------------------------------- library: "Vor … Jahren" (memories)
 let memCache = null;
@@ -640,6 +765,10 @@ function cell(a) {
       gpsTag(a.gps)),
     a.favorite ? h('span', { class: 'fav', title: 'Favorit' }, '♥') : null,
     ratingTag(a.rating));
+  return bindCell(c, a);
+}
+/** open / pick / long press on a library tile or list row */
+function bindCell(c, a) {
   if (a.rating === -1) c.classList.add('rejected');
   c.addEventListener('mouseenter', () => { S.hoverId = a.id; });
   c.addEventListener('mouseleave', () => { if (S.hoverId === a.id) S.hoverId = null; });
@@ -698,6 +827,7 @@ function ratingTag(r) {
 function refreshCell(a) {
   const c = $(`#grid .cell[data-id="${a.id}"]`);
   if (!c) return;
+  if (c.classList.contains('row')) { c.replaceWith(listRow(a)); return; }
   c.querySelector('.stars')?.remove(); c.querySelector('.fav')?.remove();
   const t = ratingTag(a.rating); if (t) c.append(t);
   if (a.favorite) c.append(h('span', { class: 'fav', title: 'Favorit' }, '♥'));
@@ -876,6 +1006,7 @@ function filterSummary() {
   for (const k of ['make', 'model', 'lensModel', 'country']) if (f[k]) out.push(f[k]);
   if (f.from || f.to) out.push(`${f.from ? new Date(f.from).toLocaleDateString('de-DE') : '…'} – ${f.to ? new Date(f.to).toLocaleDateString('de-DE') : '…'}`);
   if (f.day) out.push(`am ${dayDate(f.day).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`);
+  if (f.sizeMin || f.sizeMax) out.push(f.sizeMin && f.sizeMax ? `${f.sizeMin}–${f.sizeMax} MB` : f.sizeMin ? `ab ${f.sizeMin} MB` : `bis ${f.sizeMax} MB`);
   if (f.notInAlbum) out.push('in keinem Album');
   if (f.tag) out.push('# ' + (tagName(f.tag) || 'Stichwort'));
   return out;
@@ -939,6 +1070,11 @@ function renderFilterPanel() {
     i.addEventListener('change', () => { f[key] = i.value; setFilters(f); });
     return h('label', {}, h('span', {}, label), i);
   };
+  const mb = (key, label) => {
+    const i = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'MB', value: f[key] ?? '', class: 'fp-mb', id: 'flt-' + key });
+    i.addEventListener('change', () => { const v = parseFloat(i.value.replace(',', '.')); f[key] = v >= 0 ? String(v) : ''; setFilters(f); });
+    return h('label', {}, h('span', {}, label), i);
+  };
   const na = h('input', { type: 'checkbox', checked: !!f.notInAlbum });
   na.addEventListener('change', () => { f.notInAlbum = na.checked; setFilters(f); });
   const rating = h('select', {},
@@ -964,6 +1100,8 @@ function renderFilterPanel() {
     tagSel(),
     date('from', 'Aufgenommen ab'),
     date('to', 'Aufgenommen bis'),
+    mb('sizeMin', 'Dateigröße ab (MB)'),
+    mb('sizeMax', 'Dateigröße bis (MB)'),
     h('label', { class: 'check' }, na, h('span', {}, 'In keinem Album')),
     h('div', { class: 'fp-actions' }, reset));
 }
@@ -5212,8 +5350,9 @@ function openSettings() {
   const as = h('input', { type: 'checkbox', checked: settings.autosave });
   const lv = h('select', { id: 'set-libview' },
     h('option', { value: 'timeline' }, 'Zeitachse (nach Tag, wie Immich)'),
-    h('option', { value: 'grid' }, 'Raster'));
-  lv.value = settings.libView === 'timeline' ? 'timeline' : 'grid';
+    h('option', { value: 'grid' }, 'Raster'),
+    h('option', { value: 'list' }, 'Liste (am Computer)'));
+  lv.value = ['timeline', 'list'].includes(settings.libView) ? settings.libView : 'grid';
   const asp = h('input', { type: 'checkbox', id: 'set-aspect', checked: settings.libAspect !== false });
   const mem = h('input', { type: 'checkbox', id: 'set-memories', checked: settings.memories !== false });
   const sload = h('input', { type: 'checkbox', id: 'set-srvload', checked: settings.serverLoad !== false });
@@ -5246,7 +5385,7 @@ function openSettings() {
       libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, mSheet: ms.value,
       aiFx: afx.value, fxContour: fxC.checked, fxPulse: fxP.checked, fxFade: fxF.checked });
     ql.textContent = q.value; syncQ(); storeSettings();
-    if (before[0] !== settings.libView || before[2] !== settings.libAspect) relayGrid();
+    if (before[0] !== settings.libView || before[2] !== settings.libAspect) viewChanged(before[0]);
     if (before[1] !== settings.memories) renderMemories();
     if (before[3] !== settings.serverLoad) srvLoad.start();
   };

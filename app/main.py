@@ -768,6 +768,14 @@ def _slim(a: dict) -> dict:
     }
 
 
+def _detail(a: dict) -> dict:
+    """more about a photo for the list view (columns)"""
+    e = a.get("exifInfo") or {}
+    return {"size": e.get("fileSizeInByte"), "make": e.get("make"), "model": e.get("model"), "lens": e.get("lensModel"),
+            "iso": e.get("iso"), "fNumber": e.get("fNumber"), "exposure": e.get("exposureTime"), "focal": e.get("focalLength"),
+            "city": e.get("city"), "country": e.get("country")}
+
+
 def _not_shown(a: dict) -> bool:
     """The motion part of a live photo (hidden in Immich, played with its still)
     and anything in the locked folder: Immich's search returns them once videos
@@ -827,6 +835,17 @@ def _filters(f: dict) -> tuple[dict, list]:
         native["tagIds"] = [f["tag"]]
     if f.get("notInAlbum"):
         native["isNotInAlbum"] = True
+    # file size in MB (Immich has no field for it)
+    try:
+        lo = float(f["sizeMin"]) * 1e6 if f.get("sizeMin") not in (None, "") else None
+        hi = float(f["sizeMax"]) * 1e6 if f.get("sizeMax") not in (None, "") else None
+    except (TypeError, ValueError):
+        lo = hi = None
+    if lo is not None or hi is not None:
+        def size_ok(a, lo=lo, hi=hi):
+            s = (a.get("exifInfo") or {}).get("fileSizeInByte")
+            return s is not None and (lo is None or s >= lo) and (hi is None or s <= hi)
+        post.append(size_ok)
     if f.get("edited") == "yes":
         post.append(lambda a: a["id"] in _edited_cache["ids"])
     elif f.get("edited") == "no":
@@ -867,6 +886,8 @@ async def search(body: dict = Body(...)):
     page = int(body.get("page") or 1)
     size = min(int(body.get("size") or 100), 250)
     q = (body.get("query") or "").strip()
+    order = "asc" if body.get("order") == "asc" else "desc"
+    detail = bool(body.get("detail"))
     if body.get("drafts"):
         return await _draft_items()
     native, post = _filters(body.get("filters") or {})
@@ -892,9 +913,9 @@ async def search(body: dict = Body(...)):
             except ImmichError:
                 res = None  # smart search unavailable (no ML) -> filename search
             if res is None or (next_page == 1 and not res["assets"]["items"]):
-                res = await immich.search_metadata({**b, "originalFileName": q, "order": "desc"})
+                res = await immich.search_metadata({**b, "originalFileName": q, "order": order})
         else:
-            res = await immich.search_metadata({**b, "order": "desc"})
+            res = await immich.search_metadata({**b, "order": order})
         assets = res["assets"]
         _sniff_later(assets["items"])
         for a in assets["items"]:
@@ -906,6 +927,8 @@ async def search(body: dict = Body(...)):
             if any(not ok(a) for ok in post):
                 continue
             it = _slim(a)
+            if detail:
+                it |= _detail(a)
             if primary:
                 it["stack"] = count
             if a["id"] in drafts or a["id"] in draft_stacks:
@@ -2291,7 +2314,7 @@ async def _draft_items() -> dict:
                 return None
             if a.get("isTrashed"):
                 return None
-            it = _slim(a)
+            it = _slim(a) | _detail(a)  # few: with the list view's columns
             it["draft"] = True
             return it
 
