@@ -894,6 +894,16 @@ async def search(body: dict = Body(...)):
     native, post = _filters(body.get("filters") or {})
     if (body.get("filters") or {}).get("edited"):
         await _edited_ids()
+    before = str(body.get("before") or "")
+    if re.fullmatch(r"\d{4}-\d{2}", before) and order == "desc":
+        # the timeline scrubber: photos from this month (local time) on, older ones after it.
+        # takenBefore is UTC: a little wider, the exact check on the local date
+        y, m = int(before[:4]), int(before[5:])
+        end = datetime(y + (m == 12), m % 12 + 1, 1) + timedelta(hours=14)
+        tb = end.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        if not native.get("takenBefore") or native["takenBefore"] > tb:
+            native["takenBefore"] = tb
+        post.append(lambda a, b=before: _local_day(a)[:7] <= b)
     base = {"size": size, "withExif": True, **native}  # photos and videos
     if body.get("albumId"):
         base["albumIds"] = [body["albumId"]]
@@ -942,6 +952,41 @@ async def search(body: dict = Body(...)):
         if not next_page or len(items) >= size // 2:
             break
     return {"items": items, "nextPage": next_page}
+
+
+_buckets_cache: dict[str, tuple[float, list]] = {}
+
+
+@app.post("/api/timeline/months")
+async def timeline_months(body: dict = Body(...)):
+    """Photos per month for the scrubber at the right of the timeline (from Immich's
+    timeline buckets: stacks count once, like in Immich). Filters Immich cannot count
+    here make it a rough guide: approx = true."""
+    params = {"visibility": "timeline", "withStacked": "true"}
+    if body.get("albumId"):
+        params["albumId"] = body["albumId"]
+    if body.get("favorites"):
+        params["isFavorite"] = "true"
+    f = body.get("filters") or {}
+    key = json.dumps(params, sort_keys=True)
+    hit = _buckets_cache.get(key)
+    if hit and time.time() - hit[0] < 60:
+        rows = hit[1]
+    else:
+        try:
+            res = await immich.time_buckets(params)
+        except ImmichError as e:
+            raise HTTPException(502, str(e))
+        rows = [{"month": str(b.get("timeBucket") or "")[:7], "count": int(b.get("count") or 0)} for b in res or []]
+        rows = [r for r in rows if re.fullmatch(r"\d{4}-\d{2}", r["month"]) and r["count"] > 0]
+        rows.sort(key=lambda r: r["month"], reverse=True)
+        _buckets_cache[key] = (time.time(), rows)
+    lo, hi = (f.get("from") or "")[:7], (f.get("to") or "")[:7]
+    if f.get("day"):
+        lo = hi = f["day"][:7]
+    out = [r for r in rows if (not lo or r["month"] >= lo) and (not hi or r["month"] <= hi)]
+    other = {k: v for k, v in f.items() if k not in ("from", "to", "day") and v not in (None, "", False)}
+    return {"months": out, "approx": bool(other)}
 
 
 _memories_cache: dict[str, tuple[float, list]] = {}

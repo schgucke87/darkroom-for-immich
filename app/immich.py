@@ -70,6 +70,10 @@ class Immich:
     async def album_create(self, name: str, ids: list[str]):
         return await self._req("POST", "/albums", json={"albumName": name, "assetIds": ids})
 
+    async def time_buckets(self, params: dict):
+        """[{timeBucket: 'YYYY-MM-DD', count}] per month, newest first (Immich's timeline scrubber)"""
+        return await self._req("GET", "/timeline/buckets", params=params)
+
     async def search_metadata(self, body: dict):
         return await self._req("POST", "/search/metadata", json=body)
 

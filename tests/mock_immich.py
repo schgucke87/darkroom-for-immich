@@ -121,6 +121,9 @@ def make_bulk(n, d):
     first = {}
     for i in range(n):
         t = f"2022-{1 + i // 280 % 12:02d}-{1 + i // 10 % 28:02d}T{10 + i % 10:02d}:00:00.000Z"
+        if os.environ.get("MOCK_BULK_YEARS"):  # spread over several years, one month after the other
+            mo = i * 12 * int(os.environ["MOCK_BULK_YEARS"]) // n
+            t = f"{2022 - mo // 12}-{12 - mo % 12:02d}-{1 + i % 28:02d}T10:00:00.000Z"
         # MOCK_BULK_RAWS=k: only k RAWs, all among the oldest photos (rare RAWs, far down)
         k = int(os.environ.get("MOCK_BULK_RAWS") or 0)
         ext = "CR2" if raw and i % 10 == 0 and (not k or i < k * 10) else "jpg"
@@ -173,6 +176,20 @@ async def search(req: Request):
     page, size = b.get("page", 1), b.get("size", 100)
     chunk = items[(page - 1) * size: page * size]
     return {"albums": {"items": [], "count": 0, "total": 0, "facets": []}, "assets": {"items": [dto(a, with_stack=False) for a in chunk], "count": len(chunk), "total": len(items), "facets": [], "nextPage": str(page + 1) if page * size < len(items) else None, "nextCursor": None}}
+
+@app.get("/api/timeline/buckets")
+def buckets(albumId: str = None, isFavorite: str = None, visibility: str = None, withStacked: str = None):
+    """like Immich: photos per month (local time), newest first; a stack counts once"""
+    al = next((x for x in ALBUMS.values() if x["id"] == albumId), None) if albumId else None
+    n = {}
+    for a in ASSETS.values():
+        if a["isTrashed"] or (visibility and a["visibility"] != visibility): continue
+        if al is not None and a["id"] not in al["assets"]: continue
+        if isFavorite == "true" and not a["isFavorite"]: continue
+        if withStacked == "true" and a["stackId"] and STACKS.get(a["stackId"], {}).get("primaryAssetId", a["id"]) != a["id"]: continue
+        m = a["localDateTime"][:7] + "-01"
+        n[m] = n.get(m, 0) + 1
+    return [{"timeBucket": k, "count": v} for k, v in sorted(n.items(), reverse=True)]
 
 @app.get("/api/search/suggestions")
 def suggestions(type: str, make: str = None, model: str = None, country: str = None):

@@ -6,6 +6,7 @@ import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
 import { attachZoom } from './zoom.js';
+import { initScrubber, monthName } from './scrubber.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, versionsDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
@@ -459,6 +460,9 @@ async function loadGrid(reset) {
   const L = S.lib;
   if (L.loading) { if (reset) L.pendingReset = true; return; }
   if (reset) {
+    // a jump with the timeline scrubber holds while the photos stay the same (not after a new search, filter, album, view)
+    if (L.anchor && L.anchorCtx !== libCtx()) L.anchor = null;
+    if (!scrubOn()) L.anchor = null;
     L.items = []; L.page = 1; L.next = null; L.order = listOn() && L.sort.key === 'date' && L.sort.dir === 'asc' ? 'asc' : 'desc';
     // one page size per load (Immich's page numbers depend on it): big pages when the list loads everything to sort
     L.size = listOn() ? (L.sort.key !== 'date' ? 1000 : 250) : 120;
@@ -471,7 +475,7 @@ async function loadGrid(reset) {
   try {
     const list = listOn();
     const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: L.size || 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters,
-      order: L.order, detail: list || undefined } });
+      order: L.order, detail: list || undefined, before: L.anchor || undefined } });
     const start = L.items.length;
     L.items.push(...res.items);
     L.next = res.nextPage;
@@ -492,6 +496,7 @@ async function loadGrid(reset) {
     $('#grid-more').textContent = 'Fehler: ' + e.message;
   } finally {
     L.loading = false;
+    scrubSync();
     if (L.pendingReset) { L.pendingReset = false; loadGrid(true); }
     // few matches (e.g. RAWs among many photos): the end of the list is still in view, so the
     // scroll watcher will not fire again; carry on searching by itself
@@ -520,6 +525,7 @@ function clearGrid() {
   g.classList.toggle('square', !list && !ar);
   document.body.classList.toggle('lib-list', list);
   S.lib.rowsShown = 0;
+  loadMonths();
   $$('#view-switch button').forEach((b) => b.classList.toggle('active', b.dataset.view === (list ? 'list' : settings.libView === 'timeline' ? 'timeline' : 'grid')));
   const at = $('#aspect-toggle');
   at.setAttribute('aria-pressed', String(ar));
@@ -726,7 +732,83 @@ $$('#view-switch button').forEach((b) => b.addEventListener('click', () => {
 }));
 attachZoom($('#grid')); // list rows: the big picture on hover
 // the list's column heads stick right below the (sticky) bar above the photos
-new ResizeObserver(() => $('#grid-wrap').style.setProperty('--libtop', `${$('#lib-top').offsetHeight}px`)).observe($('#lib-top'));
+// the scrubber spans the photos (on the phone the search and collections sit above them)
+function placeScrubber() {
+  const w = $('#grid-wrap'), t = $('#lib-top').offsetHeight;
+  $('#library').style.setProperty('--libtop', `${t}px`);
+  const sc = $('#scrubber');
+  sc.style.top = `${w.offsetTop + t + 6}px`;
+  sc.style.height = `${Math.max(0, w.clientHeight - t - 14)}px`;
+}
+{ const ro = new ResizeObserver(placeScrubber); ro.observe($('#lib-top')); ro.observe($('#grid-wrap')); }
+
+// ---------------------------------------------------------------- library: timeline scrubber (years and months at the right)
+const scrubOn = () => timelineOn() && !listOn() && !S.lib.drafts;
+const libCtx = () => JSON.stringify([S.lib.query, S.lib.albumId, S.lib.fav, S.lib.drafts, S.lib.filters, settings.libView]);
+const scrubber = initScrubber($('#scrubber'), scrubPick);
+let monthsKey = null, monthsReq = 0;
+/** photos per month for the scrubber (again when the album, favourites or filters change) */
+async function loadMonths() {
+  const L = S.lib;
+  if (!scrubOn()) { showScrubber(false); return; }
+  const key = JSON.stringify([L.albumId, L.fav, L.filters]);
+  if (key === monthsKey && scrubber.months.length) { showScrubber(scrubber.months.length > 1); return; }
+  monthsKey = key;
+  const n = ++monthsReq;
+  let res;
+  try { res = await api('/api/timeline/months', { method: 'POST', json: { albumId: L.albumId, favorites: L.fav, filters: L.filters } }); }
+  catch { res = { months: [] }; }
+  if (n !== monthsReq) return;
+  scrubber.set(res.months);
+  $('#scrubber').classList.toggle('approx', !!res.approx);
+  $('#scrubber').title = res.approx ? 'Zeitstrahl (Monate ohne die Filter gezählt – ungefähr)' : '';
+  showScrubber(scrubOn() && res.months.length > 1);
+}
+function showScrubber(on) {
+  $('#scrubber').classList.toggle('hidden', !on);
+  document.body.classList.toggle('has-scrub', on);
+  if (on) { placeScrubber(); scrubber.layout(); scrubSync(); }
+}
+/** the top of a loaded month: right under the bar that stays at the top */
+function monthHead(m) { return $(`#grid .month-head[data-month="${m}"]`); }
+function scrollToHead(head) {
+  const w = $('#grid-wrap');
+  // twice: the bar only sticks once the photos have scrolled under it
+  for (let i = 0; i < 2; i++) w.scrollTop += head.getBoundingClientRect().top - $('#lib-top').getBoundingClientRect().bottom - 4;
+}
+/** a month picked on the scrubber: scroll there when it is loaded, else load from there on */
+function scrubPick(m, final) {
+  const L = S.lib, head = monthHead(m);
+  scrubber.current(m);
+  if (head) { scrollToHead(head); return; }
+  if (!final) return; // not loaded: only when released (a drag would load every month on the way)
+  const newest = scrubber.months[0]?.month;
+  if (m === newest) { // the newest month: the normal timeline
+    L.anchor = null;
+  } else {
+    L.anchor = m;
+    L.anchorCtx = libCtx();
+  }
+  $('#grid-wrap').scrollTop = 0;
+  loadGrid(true);
+}
+/** the month at the top of the photos, marked on the scrubber */
+let scrubRaf = 0;
+function scrubSync() {
+  if (scrubRaf || $('#scrubber').classList.contains('hidden')) return;
+  scrubRaf = requestAnimationFrame(() => {
+    scrubRaf = 0;
+    const w = $('#grid-wrap');
+    const line = w.getBoundingClientRect().top + $('#lib-top').offsetHeight + 8;
+    let m = null;
+    for (const hd of $$('#grid .month-head')) {
+      if (hd.getBoundingClientRect().top <= line) m = hd.dataset.month; else break;
+    }
+    if (!m) m = $('#grid .month-head')?.dataset.month || null;
+    scrubber.current(m);
+  });
+}
+$('#grid-wrap').addEventListener('scroll', scrubSync, { passive: true });
 $('#aspect-toggle').addEventListener('click', () => {
   settings.libAspect = settings.libAspect === false;
   storeSettings();
@@ -738,6 +820,14 @@ let memCache = null;
 async function renderMemories() {
   const box = $('#memories');
   const L = S.lib;
+  if (L.anchor) { // jumped to a month with the timeline scrubber: newer photos are not loaded
+    const up = h('button', { class: 'small', id: 'scrub-newest', title: 'Wieder ab den neuesten Fotos zeigen' }, '↑ Neueste Fotos');
+    up.addEventListener('click', () => { L.anchor = null; $('#grid-wrap').scrollTop = 0; loadGrid(true); });
+    box.innerHTML = '';
+    box.classList.remove('hidden', 'collapsed');
+    box.append(h('div', { class: 'mem-back' }, up, h('span', {}, `Fotos ab ${monthName(L.anchor)}`), h('span', { class: 'muted' }, 'neuere über den Zeitstrahl oder den Knopf')));
+    return;
+  }
   if (L.filters.day && !L.query) { // one day picked (from a memory): a way back
     const d = L.filters.day, n = +localDay().slice(0, 4) - +d.slice(0, 4);
     const back = h('button', { class: 'small' }, '← Zurück');
