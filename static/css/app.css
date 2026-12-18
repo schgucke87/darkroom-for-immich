@@ -160,7 +160,12 @@ body.selecting .cell .pick { display: block; }
 .cell.picked img, .cell.picked:hover img { transform: scale(.94); }
 .lib-bar, .sel-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .lib-bar .grow, .sel-bar .grow { flex: 1; }
-.sel-bar { position: sticky; top: -12px; z-index: 5; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; row-gap: 6px; }
+/* the bar, the filters and the selection bar above the photos stay in view while scrolling */
+.grid-wrap { --gw-pad: 12px; }
+body.mobile .grid-wrap { --gw-pad: 2px; }
+.lib-top { position: sticky; top: calc(-1 * var(--gw-pad)); z-index: 6; background: var(--bg); margin: calc(-1 * var(--gw-pad)) calc(-1 * var(--gw-pad)) 0; padding: var(--gw-pad) var(--gw-pad) 0; }
+.lib-top .filter-panel { max-height: 55vh; overflow: auto; }
+.sel-bar { z-index: 5; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; row-gap: 6px; }
 #btn-drafts-save { color: #ffd27a; border-color: rgba(255, 210, 122, .4); }
 .jobs { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent2); padding: 3px 9px; border: 1px solid var(--line); border-radius: 12px; white-space: nowrap; }
 .jobs .spinner { width: 11px; height: 11px; }
@@ -1263,7 +1268,7 @@ body.lib-list .lib-bar .size-ctl { display: none; }
 /* list view */
 .grid.list { display: block; --list-cols: 26px 56px minmax(180px, 2.2fr) 128px 48px 76px 96px 48px minmax(130px, 1.3fr) minmax(110px, 1.3fr) minmax(150px, 1.3fr) 80px minmax(90px, 1fr); }
 .grid.list .list-head, .grid.list .cell.row { display: grid; grid-template-columns: var(--list-cols); align-items: center; gap: 0 10px; }
-.grid.list .list-head { position: sticky; top: -12px; z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 4px; }
+.grid.list .list-head { position: sticky; top: calc(var(--libtop, 0px) - var(--gw-pad)); z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 4px; }
 .grid.list .list-head button { background: none; border: 0; padding: 2px 0; text-align: left; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .grid.list .list-head button.num { text-align: right; }
 .grid.list .list-head button:hover, .grid.list .list-head button.on { color: var(--text, #e6e8eb); }
@@ -1299,3 +1304,7 @@ body.selecting .grid.list .cell.row .c-pick .pick, .grid.list .cell.row:hover .c
 body.lib-list #aspect-toggle { display: none; }
 
 .sel-bar button.sel-danger:not(:disabled) { color: #ff8a8a; border-color: rgba(255, 107, 107, .45); }
+/* the bar above the photos: buttons keep their size; on a phone the bar scrolls sideways */
+.lib-bar > :not(#filter-sum):not(.grow) { flex-shrink: 0; }
+#filter-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.mobile .lib-bar { overflow-x: auto; scrollbar-width: none; }

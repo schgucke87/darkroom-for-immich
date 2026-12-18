@@ -458,14 +458,19 @@ $('#search').addEventListener('input', debounce((e) => { S.lib.query = e.target.
 async function loadGrid(reset) {
   const L = S.lib;
   if (L.loading) { if (reset) L.pendingReset = true; return; }
-  if (reset) { L.items = []; L.page = 1; L.next = null; L.order = listOn() && L.sort.key === 'date' && L.sort.dir === 'asc' ? 'asc' : 'desc'; clearGrid(); refreshDraftCount(); renderMemories(); }
+  if (reset) {
+    L.items = []; L.page = 1; L.next = null; L.order = listOn() && L.sort.key === 'date' && L.sort.dir === 'asc' ? 'asc' : 'desc';
+    // one page size per load (Immich's page numbers depend on it): big pages when the list loads everything to sort
+    L.size = listOn() ? (L.sort.key !== 'date' ? 1000 : 250) : 120;
+    clearGrid(); refreshDraftCount(); renderMemories();
+  }
   else if (!L.next) return;
   L.loading = true;
   let more = false;
   $('#grid-more').innerHTML = '<span class="spinner"></span>';
   try {
     const list = listOn();
-    const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: list ? 250 : 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters,
+    const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: L.size || 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters,
       order: L.order, detail: list || undefined } });
     const start = L.items.length;
     L.items.push(...res.items);
@@ -476,7 +481,11 @@ async function loadGrid(reset) {
     appendItems(res.items);
     more = !!L.next;
     $('#grid-more').textContent = L.items.length ? (L.next ? '' : `${L.items.length} ${L.items.length === 1 ? 'Foto' : 'Fotos'}`) : L.drafts ? 'Keine ungespeicherten Entwürfe' : activeFilters() ? 'Keine Fotos für diese Filter' : 'Keine Fotos gefunden';
-    if (listWaiting()) $('#grid-more').replaceChildren(h('span', { class: 'spinner' }), ` Lade alle Fotos zum Sortieren … ${L.items.length}`);
+    if (listWaiting()) {
+      const stop = h('a', { href: '#', id: 'list-stop', title: 'Nicht alle Fotos laden: wieder nach Datum sortieren' }, 'Abbrechen (nach Datum sortieren)');
+      stop.addEventListener('click', (e) => { e.preventDefault(); L.sort = { key: 'date', dir: 'desc' }; localStorage.setItem('darkroom-list-sort', JSON.stringify(L.sort)); loadGrid(true); });
+      $('#grid-more').replaceChildren(h('span', { class: 'spinner' }), ` Lade alle Fotos zum Sortieren … ${L.items.length} · `, stop);
+    }
     else if (listOn() && L.next && L.items.length >= LIST_CAP && listClientSort()) $('#grid-more').textContent = `Sortiert sind die ersten ${L.items.length} Fotos – für mehr bitte filtern.`;
     updateSelBar();
   } catch (e) {
@@ -486,7 +495,7 @@ async function loadGrid(reset) {
     if (L.pendingReset) { L.pendingReset = false; loadGrid(true); }
     // few matches (e.g. RAWs among many photos): the end of the list is still in view, so the
     // scroll watcher will not fire again; carry on searching by itself
-    else if (more && (moreInView() || listWaiting())) requestAnimationFrame(() => loadGrid(false));
+    else if (more && (listWaiting() || (moreInView() && !rowsPending()))) requestAnimationFrame(() => loadGrid(false));
   }
 }
 function moreInView() {
@@ -510,6 +519,7 @@ function clearGrid() {
   g.classList.toggle('justified', !list && ar && !timelineOn());
   g.classList.toggle('square', !list && !ar);
   document.body.classList.toggle('lib-list', list);
+  S.lib.rowsShown = 0;
   $$('#view-switch button').forEach((b) => b.classList.toggle('active', b.dataset.view === (list ? 'list' : settings.libView === 'timeline' ? 'timeline' : 'grid')));
   const at = $('#aspect-toggle');
   at.setAttribute('aria-pressed', String(ar));
@@ -635,10 +645,9 @@ function setSort(key) {
   const down = ['date', 'size', 'dims', 'mp', 'rating', 'exp'].includes(key); // the most / newest first
   L.sort = { key, dir: s.key === key ? (s.dir === 'asc' ? 'desc' : 'asc') : down ? 'desc' : 'asc' };
   localStorage.setItem('darkroom-list-sort', JSON.stringify(L.sort));
+  $('#grid-wrap').scrollTop = 0; // a new order starts at the top
   if (!L.next || L.items.length >= LIST_CAP) { relayGrid(); return; } // everything is here: sort it here
-  if (key === 'date' && L.sort.key === 'date') { loadGrid(true); return; } // Immich sorts by date
-  relayGrid();
-  loadGrid(false); // the rest of the photos, then sort
+  loadGrid(true); // by date: Immich's order; else every photo (in big pages), then sorted here
 }
 const fmtSize = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`);
 function fmtExp(a) {
@@ -671,16 +680,36 @@ function listRow(a) {
     h('span', { class: 'c-place' }, place(a) || (a.gps ? '📍' : '')));
   return bindCell(c, a);
 }
+// rows are made in chunks while scrolling: thousands at once took seconds
+const ROW_CHUNK = 300;
+const rowsPending = () => listOn() && (S.lib.rowsShown || 0) < S.lib.items.length;
+function renderRowsUpTo(n) {
+  const L = S.lib, end = Math.min(n, L.items.length);
+  if ((L.rowsShown || 0) >= end) return;
+  const frag = document.createDocumentFragment();
+  for (let i = L.rowsShown || 0; i < end; i++) frag.append(listRow(L.items[i]));
+  $('#grid').append(frag);
+  L.rowsShown = end;
+}
+/** the next rows (end of the list in view); then the next page from Immich */
+function moreRows() {
+  if (rowsPending()) {
+    renderRowsUpTo(S.lib.rowsShown + ROW_CHUNK);
+    if (moreInView()) requestAnimationFrame(moreRows);
+  } else loadGrid(false);
+}
 function appendRows(items) {
   const g = $('#grid');
   if (listWaiting()) return; // shown once every photo is here
-  if (listClientSort()) { // sorted here: all rows anew
+  if (listClientSort()) { // sorted here: the rows anew
     sortItems();
     g.querySelectorAll('.row').forEach((r) => r.replaceWith());
-    for (const a of S.lib.items) g.append(listRow(a));
+    S.lib.rowsShown = 0;
+    renderRowsUpTo(ROW_CHUNK);
     return;
   }
-  for (const a of items) g.append(listRow(a));
+  // Immich's order: rows for the new photos, at most a chunk ahead of what was shown
+  renderRowsUpTo((S.lib.rowsShown || 0) + Math.min(items.length, ROW_CHUNK));
 }
 /** after the view changed (buttons or settings): the list needs other data from the server */
 function viewChanged(prev) {
@@ -696,6 +725,8 @@ $$('#view-switch button').forEach((b) => b.addEventListener('click', () => {
   viewChanged(prev);
 }));
 attachZoom($('#grid')); // list rows: the big picture on hover
+// the list's column heads stick right below the (sticky) bar above the photos
+new ResizeObserver(() => $('#grid-wrap').style.setProperty('--libtop', `${$('#lib-top').offsetHeight}px`)).observe($('#lib-top'));
 $('#aspect-toggle').addEventListener('click', () => {
   settings.libAspect = settings.libAspect === false;
   storeSettings();
@@ -1632,7 +1663,7 @@ $('#jobs-pop').addEventListener('click', (e) => {
 document.addEventListener('pointerdown', (e) => { if (jobs.popOpen && !e.target.closest('#jobs-pop, #jobs')) jobs.togglePop(false); });
 api('/api/batch').then((st) => { jobs.state = st; jobs.seq = st.seq; jobs.announced = st.seq; jobs.render(); if (st.pending) jobs.poll(); }).catch(() => {});
 
-new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) loadGrid(false); }, { root: $('#grid-wrap'), rootMargin: '600px' })
+new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) moreRows(); }, { root: $('#grid-wrap'), rootMargin: '600px' })
   .observe($('#grid-more'));
 
 // ====================================================================== develop: open
@@ -2114,6 +2145,10 @@ function revealCell(id) {
 function revealNow() {
   const id = S.revealId;
   if (!id || S.view !== 'library') return;
+  if (listOn() && !$(`#grid .cell[data-id="${id}"]`)) { // a row not made yet (back from the viewer)
+    const i = S.lib.items.findIndex((a) => a.id === id);
+    if (i >= 0) renderRowsUpTo(i + 50);
+  }
   const c = $(`#grid .cell[data-id="${id}"]`);
   if (!c) return;
   S.revealId = null;

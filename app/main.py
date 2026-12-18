@@ -884,7 +884,8 @@ async def _edited_ids() -> set:
 @app.post("/api/search")
 async def search(body: dict = Body(...)):
     page = int(body.get("page") or 1)
-    size = min(int(body.get("size") or 100), 250)
+    # the list view loads every photo for sorting: pages of up to 1000 (Immich's maximum)
+    size = min(int(body.get("size") or 100), 1000 if body.get("detail") else 250)
     q = (body.get("query") or "").strip()
     order = "asc" if body.get("order") == "asc" else "desc"
     detail = bool(body.get("detail"))

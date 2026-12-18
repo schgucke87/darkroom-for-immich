@@ -215,6 +215,7 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
 ## Zeitachse und Rückblick
 
 - **Ansicht** – umschaltbar mit den drei Knöpfen in der Leiste über den Fotos (oder ⚙ Einstellungen → Bibliothek & Anzeige):
+  Die Leiste (mit Filtern und Auswahlleiste) bleibt beim Scrollen oben stehen.
   - *Zeitachse* (Standard) wie in Immich – nach Monat und Tag gruppiert, die Fotos in ihrem
     Seitenverhältnis in Zeilen. Der Kreis neben einem Tag wählt alle Fotos dieses Tages aus
     (z. B. für HDR, Bewerten, Export).
@@ -224,7 +225,10 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
     Brennweite), Bewertung/Favorit und Ort. Maus über die Miniatur zeigt das Foto groß. Ein Klick
     auf eine Spaltenüberschrift sortiert danach, ein zweiter dreht die Richtung (▲/▼; wird gemerkt).
     Nach Datum sortiert Immich, Seite für Seite. Für jede andere Spalte lädt Darkroom erst alle
-    Fotos der Ansicht (mit Fortschritt; bis 20 000 – für mehr vorher filtern) und sortiert dann.
+    Fotos der Ansicht (mit Fortschritt, in großen Seiten; bis 20 000 – für mehr vorher filtern) und
+    sortiert dann. Dauert das zu lange, springt *Abbrechen (nach Datum sortieren)* zurück zur schnellen
+    Datumssortierung. Sind schon alle geladen, sortiert ein Klick sofort ohne neue Anfrage. Gezeichnet
+    werden die Zeilen in Blöcken von 300 – die nächsten erscheinen beim Scrollen.
     Öffnen, Auswählen (auch mit Strg/Umschalt) und Blättern im Viewer folgen der Reihenfolge der Liste.
 
   Der Haken *Fotos im echten Seitenverhältnis* (Standard: an) gilt für beide Ansichten: an zeigt
