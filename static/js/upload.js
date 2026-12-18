@@ -7,8 +7,10 @@
 const RAW = ['cr3', 'cr2', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'dng', 'raf', 'orf', 'rw2', 'pef', 'srw', 'x3f', '3fr', 'iiq', 'erf', 'mef', 'mos', 'kdc', 'dcr', 'raw', 'rwl'];
 const IMG = ['jpg', 'jpeg', 'heic', 'heif', 'tif', 'tiff', 'png', 'webp', 'avif'];
 const VID = ['mp4', 'mov', 'm4v', 'avi', 'mts', 'm2ts', '3gp', 'mkv', 'webm'];
+// sidecars: XMP (raw converters, Photos exports) and AAE (edits from Apple Photos) - with their photo
+const SIDE = ['xmp', 'aae'];
 // by extension, not "image/*": Android does not know CR3 as an image and would hide it
-const ACCEPT = [...RAW, ...IMG, ...VID].map((e) => '.' + e).join(',');
+const ACCEPT = [...RAW, ...IMG, ...VID, ...SIDE].map((e) => '.' + e).join(',');
 const extOf = (n) => (n.includes('.') ? n.slice(n.lastIndexOf('.') + 1).toLowerCase() : '');
 const kindOf = (n) => { const e = extOf(n); return RAW.includes(e) ? 'raw' : IMG.includes(e) ? 'img' : VID.includes(e) ? 'vid' : null; };
 const stemOf = (n) => n.replace(/\.[^.]*$/, '').toLowerCase();
@@ -26,6 +28,9 @@ export function initUpload(ctx) {
     albumMode: 'one', // or 'folders': one album per folder without subfolders
     folderAlbums: {}, // path -> { on, name }
     root: null, sent: 0, total: 0, cur: -1, stop: false, wait: '', rate: 0, t0: 0, albumRes: null, notes: [],
+    sides: [],        // { file, name, path }: XMP / AAE files chosen with the photos
+    sideMeta: true,   // XMP: rating, keywords, description
+    sideDev: true,    // XMP / AAE: develop settings as start settings
   };
   let wake = null;
 
@@ -45,6 +50,10 @@ export function initUpload(ctx) {
     const seen = new Set(st.items.map((it) => `${it.path}/${it.name}/${it.size}`));
     for (const f of files) {
       const name = f.name, path = (f.webkitRelativePath || f._path || '').split('/').slice(0, -1).join('/');
+      if (!name.startsWith('.') && SIDE.includes(extOf(name)) && f.size <= 4 << 20) {
+        if (!st.sides.some((s) => s.path === path && s.name === name)) st.sides.push({ file: f, name, path });
+        continue;
+      }
       if (name.startsWith('.') || !kindOf(name)) { other++; continue; } // ._IMG (Mac), CTG, THM …
       const k = `${path}/${name}/${f.size}`;
       if (seen.has(k)) continue;
@@ -79,6 +88,24 @@ export function initUpload(ctx) {
     add(out);
   }
 
+  /** the XMP / AAE of each photo: IMG_1.CR2.xmp to that file; IMG_1.xmp / IMG_1.AAE / IMG_O1.AAE to the
+   *  RAW of the shot if there is one, else to its JPEG/HEIC (or video) */
+  function sides(byStem) {
+    const idx = new Map(st.sides.map((s) => [`${s.path}/${s.name.toLowerCase()}`, s]));
+    const used = new Set();
+    for (const g of byStem.values()) {
+      const raw = g.find((x) => x.kind === 'raw');
+      for (const it of g) {
+        const p = it.path + '/', stem = stemOf(it.name), main = !raw || it === raw;
+        const pick = (...names) => { for (const n of names) { const s = n && idx.get(p + n); if (s) { used.add(s); return s; } } return null; };
+        it.xmpF = pick(it.name.toLowerCase() + '.xmp', main && stem + '.xmp');
+        it.aaeF = main ? pick(stem + '.aae', /^img_\d/.test(stem) ? 'img_o' + stem.slice(4) + '.aae' : null) : null;
+      }
+    }
+    return { xmp: st.items.filter((it) => it.xmpF && !it.drop).length, aae: st.items.filter((it) => it.aaeF && !it.drop).length,
+      unused: st.sides.filter((s) => !used.has(s)).length };
+  }
+
   /** RAW and JPEG of one shot (same folder, same name): the JPEG first, the RAW points to it */
   function plan() {
     for (const it of st.items) { delete it.pair; it.drop = false; }
@@ -96,10 +123,11 @@ export function initUpload(ctx) {
       if (st.mode === 'raw') img.drop = true;
       else if (st.mode === 'stack') raw.pair = img;
     }
+    const side = sides(byStem);
     // a JPEG before its RAW
     const order = st.items.filter((it) => !it.drop);
     order.sort((a, b) => (a.pair === b ? 1 : b.pair === a ? -1 : 0) || a.mtime - b.mtime || a.name.localeCompare(b.name));
-    return { order, pairs };
+    return { order, pairs, side };
   }
   const counts = () => {
     const c = { raw: 0, img: 0, vid: 0, bytes: 0 };
@@ -227,8 +255,9 @@ export function initUpload(ctx) {
         st.sent += n; off = end; it.offset = off;
         render();
       }
+      const side = await sideBody(it);
       const r = await net(() => fetch(`/api/upload/${it.key}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ pair: it.pair?.key || null }) }), it.name);
+        body: JSON.stringify({ pair: it.pair?.key || null, ...side }) }), it.name);
       if (r.status === 409) { const j = await r.json(); st.sent -= off - j.offset; off = j.offset; continue; }
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
@@ -237,12 +266,29 @@ export function initUpload(ctx) {
     }
   }
 
+  /** the sidecars of a photo for the server, as far as wanted */
+  async function sideBody(it) {
+    const out = { sideMeta: st.sideMeta, sideDevelop: st.sideDev };
+    try {
+      if (it.xmpF && (st.sideMeta || st.sideDev)) out.xmp = await it.xmpF.file.text();
+      if (it.aaeF && st.sideDev) {
+        const b = new Uint8Array(await it.aaeF.file.arrayBuffer());
+        let s = '';
+        for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        out.aae = btoa(s);
+      }
+    } catch { /* unreadable: the photo goes without */ }
+    return out;
+  }
+
   function summary() {
     const run = st.run || [];
     const fresh = run.filter((it) => it.res && !it.res.duplicate && !it.done).length;
     const dup = run.filter((it) => it.res && (it.res.duplicate || it.done)).length;
     const err = run.filter((it) => it.error || it.skip).length;
-    return [`${fresh} neu in Immich`, dup ? `${dup} schon vorhanden` : '', err ? `${err} nicht importiert` : ''].filter(Boolean).join(' · ');
+    const pre = run.filter((it) => it.res?.preset).length;
+    return [`${fresh} neu in Immich`, dup ? `${dup} schon vorhanden` : '', err ? `${err} nicht importiert` : '',
+      pre ? `${pre} mit Voreinstellungen aus XMP/AAE` : ''].filter(Boolean).join(' · ');
   }
 
   // ------------------------------------------------------------------ dialog
@@ -268,7 +314,7 @@ export function initUpload(ctx) {
 
   function renderPick(r) {
     const c = counts();
-    const { order, pairs } = plan();
+    const { order, pairs, side } = plan();
     const phone = matchMedia('(pointer: coarse)').matches;
     r.append(h('h3', {}, 'Fotos importieren'));
     const pickBtns = h('div', { class: 'up-pick' },
@@ -283,7 +329,8 @@ export function initUpload(ctx) {
     if (st.items.length) {
       const parts = [c.raw && `${c.raw} RAW`, c.img && `${c.img} JPEG/Bilder`, c.vid && `${c.vid} Videos`].filter(Boolean).join(', ');
       r.append(h('div', { class: 'up-sum', id: 'up-sum' }, h('b', {}, `${st.items.length} ${st.items.length === 1 ? 'Datei' : 'Dateien'}`), ` · ${fmtBytes(c.bytes)} · ${parts}`,
-        h('button', { class: 'small link', onclick: () => { st.items = []; st.notes = []; st.folderAlbums = {}; render(); } }, 'Leeren')));
+        side.xmp || side.aae ? ` · ${[side.xmp && `${side.xmp} XMP`, side.aae && `${side.aae} AAE`].filter(Boolean).join(', ')}` : '',
+        h('button', { class: 'small link', onclick: () => { st.items = []; st.sides = []; st.notes = []; st.folderAlbums = {}; render(); } }, 'Leeren')));
       if (pairs) {
         const sel = h('select', { id: 'up-mode', onchange: () => { st.mode = sel.value; render(); } },
           h('option', { value: 'stack' }, 'Stapeln – JPEG oben, RAW als Original darunter'),
@@ -292,6 +339,15 @@ export function initUpload(ctx) {
         sel.value = st.mode;
         r.append(h('label', { class: 'up-row' }, h('span', {}, `${pairs} × RAW+JPEG`), sel));
       }
+      if (side.xmp || side.aae) {
+        const cm = h('input', { type: 'checkbox', id: 'up-side-meta', checked: st.sideMeta, onchange: () => { st.sideMeta = cm.checked; } });
+        const cd = h('input', { type: 'checkbox', id: 'up-side-dev', checked: st.sideDev, onchange: () => { st.sideDev = cd.checked; } });
+        r.append(h('div', { class: 'up-side' },
+          h('div', { class: 'small-text muted' }, `Begleitdateien: ${[side.xmp && `${side.xmp} XMP`, side.aae && `${side.aae} AAE (Apple Fotos)`].filter(Boolean).join(', ')}`),
+          side.xmp ? h('label', { class: 'check' }, cm, h('span', {}, 'XMP-Metadaten übernehmen (Bewertung, Stichwörter, Beschreibung, Ort)')) : null,
+          h('label', { class: 'check' }, cd, h('span', {}, 'Entwicklung als Voreinstellung übernehmen (Zuschnitt, Regler – gilt beim Öffnen im Editor)'))));
+      }
+      if (side.unused) r.append(h('div', { class: 'hint small-text' }, `${side.unused} XMP/AAE ohne passendes Foto ${side.unused === 1 ? 'bleibt' : 'bleiben'} unberücksichtigt.`));
       const al = h('input', { id: 'up-album', type: 'text', list: 'up-albums', placeholder: 'kein Album', value: st.album, maxlength: 200,
         oninput: () => { st.album = al.value; } });
       const known = ctx.albums?.() || [];
@@ -365,7 +421,7 @@ export function initUpload(ctx) {
     }
     const first = run.find((it) => it.res && !it.res.trashed);
     r.append(h('div', { class: 'actions' },
-      h('button', { onclick: () => { st.phase = 'pick'; st.items = []; st.notes = []; st.folderAlbums = {}; st.run = null; render(); } }, 'Weitere importieren'),
+      h('button', { onclick: () => { st.phase = 'pick'; st.items = []; st.sides = []; st.notes = []; st.folderAlbums = {}; st.run = null; render(); } }, 'Weitere importieren'),
       st.albumRes?.length === 1 && st.albumRes[0].id ? h('button', { onclick: () => { modal(null); ctx.openAlbum?.(st.albumRes[0].id); } }, 'Album öffnen') : null,
       first ? h('button', { class: 'primary', id: 'up-edit', onclick: () => { modal(null); ctx.openEdit?.(first.res.top || first.res.id); } }, 'Bearbeiten') : null));
   }

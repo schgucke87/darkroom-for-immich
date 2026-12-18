@@ -13,6 +13,7 @@ import re
 import logging
 import math
 import os
+import base64
 import shutil
 import struct
 import subprocess
@@ -43,6 +44,7 @@ from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
 from . import aae as AAE
+from . import xmpexport as XE
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -2636,6 +2638,32 @@ class Downloads:
         stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
         return f"{stem}{opts['suffix']}.{ext}", out
 
+    async def sidecar(self, aid: str, opts: dict) -> bytes:
+        """the XMP next to an exported file: Immich's metadata; for an exported camera
+        original (not a saved version) also the Darkroom settings, for raw converters"""
+        oid = await _original_of(aid)
+        a = await immich.asset(aid if opts["format"] == "original" else oid)
+        x = a.get("exifInfo") or {}
+        meta = {"description": x.get("description") or None,
+                "keywords": [t.get("value") or t.get("name") for t in a.get("tags") or [] if t.get("value") or t.get("name")]}
+        if x.get("rating") is not None and x["rating"] >= -1:
+            meta["rating"] = x["rating"]
+        if not opts["stripGps"] and x.get("latitude") is not None and x.get("longitude") is not None:
+            meta |= {"lat": x["latitude"], "lon": x["longitude"]}
+        crs = None
+        if opts.get("xmpDevelop") and aid == oid:
+            d = read_draft(oid) if opts["drafts"] else None
+            m = await immich.get_metadata(oid, META_KEY) or {}
+            recipe = (d or {}).get("recipe") or m.get("recipe") or m.get("presetRecipe")
+            if recipe:
+                src = _orig_path(a)
+                if not src.exists():
+                    await original_bytes(a)
+                orient, kelvin = await run_in_threadpool(_orient_kelvin, src)
+                mode = "raw" if E.is_raw_name(a.get("originalFileName") or "") else "display"
+                crs, _ = XE.recipe_to_crs(E.merge_recipe(recipe, mode), orient, kelvin)
+        return await run_in_threadpool(XE.build, meta, crs)
+
     async def run(self, j: dict, ids: list[str], opts: dict):
         import zipfile
 
@@ -2665,6 +2693,19 @@ class Downloads:
                     p = tmp / f"{len(files):05d}"
                     await run_in_threadpool(p.write_bytes, data)
                     files.append((k, p))
+                    if opts.get("xmp"):  # IMG_1.CR2 -> IMG_1.xmp, as converters look for it
+                        try:
+                            xb = await self.sidecar(aid, opts)
+                            xk, n = k.rsplit(".", 1)[0] + ".xmp", 2
+                            while xk.lower() in used:
+                                xk, n = f"{k.rsplit('.', 1)[0]}-{n}.xmp", n + 1
+                            used.add(xk.lower())
+                            xp = tmp / f"{len(files):05d}"
+                            await run_in_threadpool(xp.write_bytes, xb)
+                            files.append((xk, xp))
+                        except Exception as e:
+                            log.warning("download %s: xmp failed: %s", aid, e)
+                            j["errors"].append({"id": aid, "error": f"XMP: {str(getattr(e, 'detail', e))[:180]}"})
                     j["done"] += 1
                 if j["cancel"]:
                     j["state"] = "cancelled"
@@ -2713,6 +2754,8 @@ async def download_start(body: dict = Body(...)):
         "stripGps": bool(body.get("stripGps")),
         "drafts": bool(body.get("drafts", True)),
         "suffix": "".join(c for c in str(body.get("suffix") or "") if c.isalnum() or c in "-_ ")[:40],
+        "xmp": bool(body.get("xmp")),
+        "xmpDevelop": bool(body.get("xmpDevelop")) and fmt == "original",
     }
     return downloads.start(ids, opts)
 
@@ -3446,6 +3489,18 @@ class _Presets:
 presets = _Presets(DATA / "start_presets.json", DATA / "presets.json")
 
 
+def _orient_kelvin(path: Path) -> tuple[int, float | None]:
+    """EXIF orientation and the camera's as-shot colour temperature"""
+    r = subprocess.run(["exiftool", "-n", "-j", "-Orientation", "-ColorTempAsShot", "--", str(path)], capture_output=True, timeout=60)
+    try:
+        row = json.loads(r.stdout)[0]
+    except Exception:
+        row = {}
+    o = row.get("Orientation")
+    k = row.get("ColorTempAsShot")
+    return (int(o) if isinstance(o, (int, float)) and int(o) in (1, 3, 6, 8) else 1), (float(k) if isinstance(k, (int, float)) else None)
+
+
 def _as_shot_kelvin(path: Path) -> float | None:
     r = subprocess.run(["exiftool", "-n", "-s3", "-ColorTempAsShot", "--", str(path)], capture_output=True, timeout=60)
     try:
@@ -3458,9 +3513,16 @@ async def _sidecar_value(rel: str, path: Path, value: dict, xmp_meta: bool, xmp_
     """What the XMP / AAE next to a file of the import folder brings: the Darkroom
     metadata value with start settings, the XMP to send along, its metadata."""
     cached = importer.exif.get(rel) or {}
+    xp = importer.resolve(cached["xmp"]["file"]) if cached.get("xmp") else None
+    ap = importer.resolve(cached["aae"]["file"]) if cached.get("aae") else None
+    return await _side_value(path, xp, ap, cached.get("orient") or 1, value, xmp_meta, xmp_develop)
+
+
+async def _side_value(path: Path, xp: Path | None, ap: Path | None, orient: int, value: dict, xmp_meta: bool,
+                      xmp_develop: bool) -> tuple[dict, bytes | None, dict]:
+    """the same for given sidecar files (xp: XMP, ap: AAE) of the photo at path"""
     tags, sidecar, xm = {}, None, {}
-    if cached.get("xmp") and (xmp_meta or xmp_develop):
-        xp = importer.resolve(cached["xmp"]["file"])
+    if xp and (xmp_meta or xmp_develop):
         tags = (await run_in_threadpool(XI.read_tags, [xp])).get(str(xp)) or {}
         if xmp_meta:
             sidecar = xp.read_bytes()
@@ -3468,18 +3530,17 @@ async def _sidecar_value(rel: str, path: Path, value: dict, xmp_meta: bool, xmp_
         if xmp_develop and tags:
             wb_custom = str(tags.get("WhiteBalance") or "As Shot") != "As Shot"
             kelvin = await run_in_threadpool(_as_shot_kelvin, path) if wb_custom else None
-            rec, notes = XI.to_recipe(tags, cached.get("orient") or 1, kelvin)
+            rec, notes = XI.to_recipe(tags, orient, kelvin)
             masks, mnotes = await run_in_threadpool(XI.mask_corrections, xp.read_bytes())
             if masks:
                 rec["masks"] = masks
             notes += mnotes
             if notes:
-                value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": Path(cached["xmp"]["file"]).name, "presetKind": "XMP"}
-    if cached.get("aae") and xmp_develop:
+                value |= {"presetRecipe": rec, "presetNotes": notes, "presetFrom": xp.name, "presetKind": "XMP"}
+    if ap and xmp_develop:
         # edits from Apple Photos: over what an XMP brought (they are the later edit)
-        ap = importer.resolve(cached["aae"]["file"])
         kelvin = await run_in_threadpool(_as_shot_kelvin, path)
-        rec, notes = AAE.to_recipe(await run_in_threadpool(AAE.read, ap), cached.get("orient") or 1, kelvin)
+        rec, notes = AAE.to_recipe(await run_in_threadpool(AAE.read, ap), orient, kelvin)
         if rec:
             base = value.get("presetRecipe") or {}
             merged = {**base, **rec}
@@ -3865,9 +3926,30 @@ async def upload_finish(key: str, body: dict | None = Body(None)):
         if isinstance(pk, str) and (pd := uploads.done.get(pk)) and pd.get("id"):
             partner = pd["id"]
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        meta = [{"key": META_KEY, "value": {"importedFor": partner, "importedAt": now}}] if partner else None
+        value = {"importedFor": partner, "importedAt": now} if partner else {}
+        # XMP / AAE chosen with the photo: metadata and start settings (each optional)
+        side_meta, side_dev = body.get("sideMeta") is not False, body.get("sideDevelop") is not False
+        sidecar, xm, side_dir = None, {}, None
+        xmp_txt, aae_b64 = body.get("xmp"), body.get("aae")
+        if (isinstance(xmp_txt, str) and xmp_txt and (side_meta or side_dev)) or (isinstance(aae_b64, str) and aae_b64 and side_dev):
+            side_dir = Path(tempfile.mkdtemp(prefix="side-", dir=DATA))
+            try:
+                xp = ap = None
+                if isinstance(xmp_txt, str) and xmp_txt and len(xmp_txt) <= 4 << 20:
+                    xp = side_dir / (Path(name).stem + ".xmp")
+                    xp.write_text(xmp_txt, encoding="utf-8")
+                if isinstance(aae_b64, str) and aae_b64 and side_dev and len(aae_b64) <= 6 << 20:
+                    ap = side_dir / (Path(name).stem + ".AAE")
+                    ap.write_bytes(base64.b64decode(aae_b64, validate=False))
+                orient, _ = await run_in_threadpool(_orient_kelvin, path)
+                value, sidecar, xm = await _side_value(path, xp, ap, orient, value, side_meta, side_dev)
+            except Exception as e:
+                log.warning("upload %s: sidecar: %s", name, e)
+            finally:
+                shutil.rmtree(side_dir, ignore_errors=True)
+        meta = [{"key": META_KEY, "value": value}] if value else None
         try:
-            up = await immich.upload(path, name, IM.mime_of(name), file_created_at=when, file_modified_at=when, metadata=meta)
+            up = await immich.upload(path, name, IM.mime_of(name), file_created_at=when, file_modified_at=when, metadata=meta, sidecar=sidecar)
         except ImmichError as e:  # e.g. a file type Immich does not take: no retry
             raise HTTPException(422, f"Immich: {e}")
         new_id = up["id"]
@@ -3878,6 +3960,23 @@ async def upload_finish(key: str, body: dict | None = Body(None)):
         warnings = []
         if E.is_raw_name(name):
             KINDS.put(new_id, "raw")
+        if not info.get("trashed") and "presetRecipe" in value:
+            if dup:
+                old = await immich.get_metadata(new_id, META_KEY) or {}
+                if not _versions(old):
+                    await immich.put_metadata(new_id, META_KEY, {**old, **value})
+            presets.add(new_id, value.get("presetKind") or "XMP")
+            info["preset"] = value.get("presetKind") or "XMP"
+        if xm and not info.get("trashed"):
+            async def step(what, coro):
+                try:
+                    return await coro
+                except Exception as e:
+                    log.warning("upload %s: %s failed: %s", name, what, e)
+                    warnings.append(f"{what}: {e}")
+            # on the photo and the JPEG it goes below (that one shows in Immich)
+            await _xmp_meta_to(xm, [new_id] + ([partner] if partner and partner != new_id else []), step)
+            info["xmpMeta"] = True
         if partner and partner != new_id and not info.get("trashed"):
             try:
                 a = await immich.asset(partner)

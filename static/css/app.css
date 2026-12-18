@@ -1210,3 +1210,7 @@ a.btn.small { padding: 2px 8px; }
 .imp-dirbar i.none { background: #f85149; }
 .imp-dirbar i.present { background: #8b949e; }
 @media (max-width: 700px) { .imp-dirs th:nth-child(6), .imp-dirs td:nth-child(6), .imp-dirs th:nth-child(7), .imp-dirs td:nth-child(7) { display: none; } }
+
+/* import: XMP / AAE options; export: XMP sub-option */
+.up-side { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.export-dialog .ex-sub { margin-left: 24px; }

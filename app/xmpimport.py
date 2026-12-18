@@ -130,9 +130,10 @@ def to_recipe(t: dict, raw_orientation: int | None = 1, as_shot_kelvin: float | 
         notes.append("Regler")
     # white balance: the converter stores absolute Kelvin / tint for anything but "As Shot"
     wb = str(t.get("WhiteBalance") or "As Shot")
-    if wb != "As Shot" and t.get("Temperature") is not None:
+    tk = "ColorTemperature" if t.get("ColorTemperature") is not None else "Temperature"  # exiftool's name for crs:Temperature
+    if wb != "As Shot" and t.get(tk) is not None:
         if as_shot_kelvin and as_shot_kelvin > 1000:
-            dm = 1e6 / as_shot_kelvin - 1e6 / _num(t, "Temperature", as_shot_kelvin)
+            dm = 1e6 / as_shot_kelvin - 1e6 / _num(t, tk, as_shot_kelvin)
             temp = round(clamp(dm * 0.6), 1)
             if abs(temp) >= 1:
                 r["temp"] = temp

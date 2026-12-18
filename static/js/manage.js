@@ -136,6 +136,11 @@ export function exportDialog(ids, { current = false } = {}) {
   const wop = h('input', { type: 'range', min: 10, max: 100, step: 5, value: o.wmOpacity });
   const gps = h('input', { type: 'checkbox', checked: o.stripGps });
   const dr = h('input', { type: 'checkbox', checked: o.drafts });
+  // an XMP next to each file: metadata; with "Original" also the settings, for raw converters
+  const xmp = h('input', { type: 'checkbox', id: 'ex-xmp', checked: !!o.xmp });
+  const xdev = h('input', { type: 'checkbox', id: 'ex-xmp-dev', checked: o.xmpDevelop !== false });
+  const xdevRow = h('label', { class: 'check ex-sub' }, xdev, h('span', {}, 'mit den Darkroom-Einstellungen (Zuschnitt, Regler, Weißabgleich, Farbmischer …) – für andere RAW-Programme'));
+  const xhint = h('div', { class: 'muted small-text ex-xhint' });
   const rendered = h('div', {});
   const qrow = h('div', { class: 'field' }, h('span', {}, 'Qualität'), q, ql);
   const sync = () => {
@@ -144,12 +149,17 @@ export function exportDialog(ids, { current = false } = {}) {
     custom.classList.toggle('hidden', size.value !== '-1');
     ql.textContent = q.value;
     $wm.classList.toggle('dim', !wm.value.trim());
+    xdevRow.classList.toggle('hidden', fmt.value !== 'original' || !xmp.checked);
+    xhint.textContent = !xmp.checked ? '' : fmt.value === 'original'
+      ? 'Je Datei eine XMP mit gleichem Namen (IMG_1.CR2 → IMG_1.xmp): Bewertung, Stichwörter, Beschreibung, Ort' + (xdev.checked ? ' und die Einstellungen; Masken, Retusche und Objektivunschärfe haben dort keinen Platz.' : '.')
+      : 'Je Datei eine XMP mit Bewertung, Stichwörtern, Beschreibung und Ort (die Einstellungen sind schon im Bild).';
   };
   const $wm = h('div', { class: 'wm-opts' },
     h('div', { class: 'field' }, h('span', {}, 'Position'), wpos),
     h('div', { class: 'field' }, h('span', {}, 'Größe'), wsize),
     h('div', { class: 'field' }, h('span', {}, 'Deckkraft'), wop));
-  [fmt, q, size, wm].forEach((x) => x.addEventListener('input', sync));
+  [fmt, q, size, wm, xmp, xdev].forEach((x) => x.addEventListener('input', sync));
+  [xmp, xdev].forEach((x) => x.addEventListener('change', sync));
   [suffix, wm, custom].forEach((x) => x.addEventListener('keydown', (e) => e.stopPropagation()));
   rendered.append(
     qrow,
@@ -158,7 +168,7 @@ export function exportDialog(ids, { current = false } = {}) {
     h('label', { class: 'check' }, gps, h('span', {}, 'Standort (GPS) entfernen')),
     ...(current ? [] : [h('label', { class: 'check' }, dr, h('span', {}, 'Ungespeicherte Entwürfe verwenden'))]));
   const prog = h('div', { class: 'progress hidden' }, h('div', { class: 'bar' }));
-  const status = h('div', { class: 'hint' }, 'Bearbeitete Fotos werden mit ihren Einstellungen entwickelt, mit EXIF, Stichwörtern, Beschreibung und Bewertung. Mehrere Fotos kommen als ZIP.');
+  const status = h('div', { class: 'hint' }, 'Bearbeitete Fotos werden mit ihren Einstellungen entwickelt, mit EXIF, Stichwörtern, Beschreibung und Bewertung. Mehrere Fotos – oder ein Foto mit XMP – kommen als ZIP.');
   const go = h('button', { class: 'primary' }, ids.length > 1 ? `${ids.length} Fotos exportieren` : 'Exportieren');
   const cancel = h('button', {}, 'Abbrechen');
   let job = null, timer = 0;
@@ -171,13 +181,13 @@ export function exportDialog(ids, { current = false } = {}) {
   go.addEventListener('click', async () => {
     sync();
     const long = size.value === '-1' ? Math.max(0, +custom.value || 0) : +size.value;
-    const s = { format: fmt.value, quality: +q.value, long, suffix: suffix.value, wmText: wm.value, wmPos: wpos.value, wmSize: +wsize.value, wmOpacity: +wop.value, stripGps: gps.checked, drafts: dr.checked };
+    const s = { format: fmt.value, quality: +q.value, long, suffix: suffix.value, wmText: wm.value, wmPos: wpos.value, wmSize: +wsize.value, wmOpacity: +wop.value, stripGps: gps.checked, drafts: dr.checked, xmp: xmp.checked, xmpDevelop: xdev.checked };
     localStorage.setItem('darkroom-export', JSON.stringify(s));
     go.disabled = true;
     if (current) await C.saveDraft?.();
     try {
       job = await C.api('/api/download', { method: 'POST', json: {
-        ids, format: s.format, quality: s.quality, long: s.long, suffix: s.suffix, stripGps: s.stripGps, drafts: current || s.drafts,
+        ids, format: s.format, quality: s.quality, long: s.long, suffix: s.suffix, stripGps: s.stripGps, drafts: current || s.drafts, xmp: s.xmp, xmpDevelop: s.xmpDevelop,
         watermark: { text: s.wmText, pos: s.wmPos, size: s.wmSize, opacity: s.wmOpacity / 100 } } });
     } catch (e) { go.disabled = false; C.toast(e.message, { error: true }); return; }
     prog.classList.remove('hidden');
@@ -205,6 +215,7 @@ export function exportDialog(ids, { current = false } = {}) {
     h('div', { class: 'field' }, h('span', {}, 'Format'), fmt),
     rendered,
     h('div', { class: 'field' }, h('span', {}, 'Dateiname + '), suffix),
+    h('label', { class: 'check' }, xmp, h('span', {}, 'XMP-Begleitdatei mitexportieren')), xdevRow, xhint,
     prog, status,
     h('div', { class: 'actions' }, cancel, go))]);
 }
