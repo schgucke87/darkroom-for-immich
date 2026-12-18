@@ -1658,6 +1658,23 @@ async def exif_details(asset_id: str, full: int = 0):
     summary, whether it is a Darkroom edit, and (full=1) every tag of the file."""
     a = await immich.asset(asset_id)
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
+    dr, family = await _family_for(a, meta)
+    await _sniff(a)
+    out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr, "family": family}
+    if full:
+        try:
+            await original_bytes(a)  # kept on disk, also used when the photo is edited
+            out["tags"] = await run_in_threadpool(_exiftool_dump, _orig_path(a))
+        except Exception as e:  # the summary is still useful
+            log.warning("exif %s: %s", asset_id, e)
+            out["tagsError"] = str(getattr(e, "detail", e))[:200]
+    return out
+
+
+async def _family_for(a: dict, meta: dict) -> tuple[dict | None, dict | None]:
+    """whether a photo is a Darkroom edit / has versions, and its family: the
+    original, its saved versions and the other photos of its stack"""
+    asset_id = a["id"]
     dr = None
     family = None  # the original and its saved versions (the viewer's version picker)
     if meta.get("sourceId"):
@@ -1678,16 +1695,106 @@ async def exif_details(asset_id: str, full: int = 0):
         family["versions"] = [{"editId": v["editId"], "n": v.get("n") or 1, "name": _vname(v), "savedAt": v.get("savedAt")} for v in vs]
         if not family["versions"] and not family.get("others"):
             family = None
-    await _sniff(a)
-    out = {"asset": _slim(a), "exif": a.get("exifInfo") or {}, "darkroom": dr, "family": family}
-    if full:
+    return dr, family
+
+
+# ------------------------------------------------------------------ versions of several photos (overview, tidy up)
+@app.post("/api/families")
+async def families(body: dict = Body(...)):
+    """For selected photos: every photo of their stacks / version families, with what it
+    is and whether it may be deleted here. RAW files never (also a second one, e.g. the
+    denoised DNG); nor a photo saved versions build on."""
+    ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:1000]
+    for i in ids:
+        _draft_path(i)  # validates the ids
+    sem = asyncio.Semaphore(6)
+    seen: set[str] = set()
+
+    async def one(sel: str):
+        async with sem:
+            if sel in seen:
+                return None
+            try:
+                a = await immich.asset(sel)
+                meta = await immich.get_metadata(sel, META_KEY) or {}
+                _, fam = await _family_for(a, meta)
+            except Exception as e:
+                return {"sel": sel, "error": str(getattr(e, "detail", e))[:200], "members": []}
+            if not fam:
+                return {"sel": sel, "key": sel, "members": [{"id": sel, "name": a.get("originalFileName"), "label": _ext_label(a.get("originalFileName")),
+                        "type": "single", "raw": E.is_raw_name(a.get("originalFileName") or ""), "deletable": False, "why": "einziges Foto"}],
+                        "time": (a.get("exifInfo") or {}).get("dateTimeOriginal") or a.get("fileCreatedAt")}
+            mids = [fam["original"], *(v["editId"] for v in fam["versions"]), *(o["id"] for o in fam.get("others") or [])]
+            if fam["original"] in seen or any(m in seen for m in mids):
+                return None
+            seen.update(mids)
+            assets = await asyncio.gather(*(immich.asset(m) for m in mids), return_exceptions=True)
+            metas = await asyncio.gather(*(immich.get_metadata(m, META_KEY) for m in mids), return_exceptions=True)
+            A = {m: (x if isinstance(x, dict) else {}) for m, x in zip(mids, assets)}
+            M = {m: (x if isinstance(x, dict) else {}) for m, x in zip(mids, metas)}
+            top = fam.get("top")
+            out = []
+
+            def add(i, label, typ, **kw):
+                name = A[i].get("originalFileName") or ""
+                e = {"id": i, "name": name, "label": label, "type": typ, "raw": E.is_raw_name(name), "top": i == top,
+                     "savedAt": M[i].get("savedAt") if M[i].get("sourceId") else None,
+                     "time": A[i].get("fileCreatedAt"), "denoised": ((M[i].get("merged") or {}).get("kind") == "denoise")} | kw
+                if e["raw"]:
+                    e |= {"deletable": False, "why": "RAW bleibt"}
+                elif typ == "original" and fam["versions"]:
+                    e |= {"deletable": False, "why": "Grundlage der Versionen"}
+                elif typ == "member" and kw.get("versions"):
+                    e |= {"deletable": False, "why": "Grundlage von Versionen"}
+                else:
+                    e["deletable"] = True
+                out.append(e)
+
+            add(fam["original"], fam.get("originalKind") or fam.get("originalLabel") or "Original", "original")
+            for v in fam["versions"]:
+                add(v["editId"], v["name"], "version", source=fam["original"])
+            for o in fam.get("others") or []:
+                if o.get("source"):
+                    add(o["id"], o["label"] + (f" von {o['of']}" if o.get("of") else ""), "version", source=o["source"])
+                else:
+                    add(o["id"], o["label"], "member", versions=o.get("versions") or 0)
+            first = A[top] if top in A else A[fam["original"]]
+            return {"sel": sel, "key": fam["original"], "members": out,
+                    "time": (first.get("exifInfo") or {}).get("dateTimeOriginal") or first.get("fileCreatedAt")}
+
+    res = [r for r in await asyncio.gather(*(one(i) for i in ids)) if r]
+    # the same family reached from two selected photos: once
+    uniq, keys = [], set()
+    for r in res:
+        if r.get("key") in keys:
+            continue
+        keys.add(r.get("key"))
+        uniq.append(r)
+    return {"families": uniq}
+
+
+@app.post("/api/families/delete")
+async def families_delete(body: dict = Body(...)):
+    """Delete photos picked in the overview: saved versions as versions, other photos of a
+    stack as stack members. RAW files are refused here whatever the client sends."""
+    items = [x for x in body.get("items") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)][:2000]
+    ok, failed = [], []
+    for x in items:
+        i, src = x["id"], x.get("source")
         try:
-            await original_bytes(a)  # kept on disk, also used when the photo is edited
-            out["tags"] = await run_in_threadpool(_exiftool_dump, _orig_path(a))
-        except Exception as e:  # the summary is still useful
-            log.warning("exif %s: %s", asset_id, e)
-            out["tagsError"] = str(getattr(e, "detail", e))[:200]
-    return out
+            _draft_path(i)
+            a = await immich.asset(i)
+            if E.is_raw_name(a.get("originalFileName") or ""):
+                raise HTTPException(400, "RAW-Dateien werden hier nicht gelöscht")
+            if isinstance(src, str) and src and src != i:
+                _draft_path(src)
+                r = await delete_version(src, i)
+            else:
+                r = await delete_stack_member(i)
+            ok.append({"id": i, "warnings": r.get("warnings") or []})
+        except Exception as e:
+            failed.append({"id": i, "error": str(getattr(e, "detail", e))[:200]})
+    return {"ok": ok, "failed": failed}
 
 
 @app.get("/api/asset/{asset_id}")

@@ -1221,3 +1221,18 @@ a.btn.small { padding: 2px 8px; }
   border-radius: 10px; padding: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .6); display: flex; flex-direction: column; gap: 4px; }
 .imp-pop img { display: block; width: 100%; height: auto; max-height: calc(100% - 24px); object-fit: contain; border-radius: 6px; min-height: 120px; }
 .imp-pop-cap { font-size: 12px; color: var(--muted, #9aa3ad); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* "Versionen…": the families of the selected photos */
+.modal-box.vd-box { width: 1000px; }
+.vd-dialog { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vd-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vd-list { max-height: 62vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.vd-fam { border: 1px solid var(--line, #2a2f37); border-radius: 10px; padding: 8px; }
+.vd-fam.single { opacity: .7; }
+.vd-strip { display: flex; gap: 8px; overflow-x: auto; padding-top: 6px; }
+.vd-item { display: flex; flex-direction: column; gap: 3px; width: 120px; flex: none; border-radius: 8px; padding: 4px; border: 2px solid transparent; cursor: pointer; }
+.vd-item img { width: 112px; height: 84px; object-fit: cover; border-radius: 6px; background: #000; }
+.vd-item.picked { border-color: var(--danger, #e5484d); background: rgba(229, 72, 77, .08); }
+.vd-item.locked { cursor: default; }
+.vd-lab { display: flex; gap: 4px; align-items: center; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-item small { font-size: 11px; min-height: 1em; }

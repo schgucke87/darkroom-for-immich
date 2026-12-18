@@ -1,3 +1,4 @@
+import { attachZoom } from './zoom.js';
 // Library management: keywords + description, export to files, compare view.
 // Everything talks to the Darkroom backend (which stores in Immich).
 
@@ -501,4 +502,99 @@ export async function denoiseDialog(ids, { current = false } = {}) {
     h('label', { class: 'check' }, st, h('span', {}, 'Mit dem Original stapeln')),
     prog, status,
     h('div', { class: 'actions' }, close, go))]);
+}
+
+// ---------------------------------------------------------------- versions of the selected photos
+// every photo of their stacks / version families as thumbnails (hover: big); versions and other
+// photos of a stack can be picked and deleted (into Immich's trash) - RAW files never.
+export function versionsDialog(ids) {
+  const { h } = C;
+  const picked = new Set();
+  let fams = [], busy = false, hideZoom = null;
+  const body = h('div', { class: 'vd-list', id: 'vd-list' }, h('p', { class: 'hint' }, h('span', { class: 'spinner' }), ' Lese die Versionen …'));
+  const info = h('span', { class: 'muted small-text', id: 'vd-info' });
+  const fmtD = (s) => (s ? new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+  const all = () => fams.flatMap((f) => f.members);
+  const byId = (id) => all().find((m) => m.id === id);
+  const del = h('button', { class: 'danger', id: 'vd-delete', disabled: true }, 'Löschen');
+  const quick = (label, id, title, pick) => h('button', { class: 'small', id, title, onclick: () => {
+    picked.clear();
+    for (const f of fams) for (const m of pick(f)) if (m.deletable) picked.add(m.id);
+    render();
+    if (!picked.size) C.toast('Dafür gibt es in der Auswahl nichts zu löschen.');
+  } }, label);
+  // newest saved version of a family (Darkroom versions only)
+  const newest = (f) => f.members.filter((m) => m.type === 'version').reduce((a, b) => (!a || (b.savedAt || '') > (a.savedAt || '') ? b : a), null);
+  const bar = h('div', { class: 'vd-bar' },
+    quick('Nur die aktuellste Version behalten', 'vd-latest',
+      'Je Foto bleibt die zuletzt gespeicherte Version (und jedes RAW); ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert. Fotos ohne gespeicherte Version bleiben, wie sie sind.',
+      (f) => { const n = newest(f); return n ? f.members.filter((m) => m.id !== n.id) : []; }),
+    quick('Nur entrauschtes RAW behalten', 'vd-denoised',
+      'Je Foto mit entrauschtem RAW: Versionen und andere Fotos des Stapels (JPEG …) werden markiert. Das entrauschte RAW und das Kamera-RAW bleiben.',
+      (f) => (f.members.some((m) => m.raw && m.denoised) ? f.members : [])),
+    h('button', { class: 'small', id: 'vd-none', onclick: () => { picked.clear(); render(); } }, 'Markierung aufheben'),
+    h('span', { class: 'grow' }), info);
+  function render() {
+    hideZoom?.();
+    body.replaceChildren();
+    if (!fams.length) { body.append(h('p', { class: 'hint' }, 'Keine Fotos.')); return; }
+    for (const f of fams) {
+      const many = f.members.length > 1;
+      const row = h('div', { class: 'vd-fam' + (many ? '' : ' single'), 'data-key': f.key || f.sel },
+        h('div', { class: 'vd-head' }, h('b', {}, (f.members.find((m) => m.type === 'original') || f.members.find((m) => m.top) || f.members[0])?.name || ''),
+          h('span', { class: 'muted small-text' }, ` ${fmtD(f.time)} · ${f.members.length} ${f.members.length === 1 ? 'Foto' : 'im Stapel / Versionen'}`),
+          f.error ? h('span', { class: 'warn small-text' }, ` ${f.error}`) : null));
+      const strip = h('div', { class: 'vd-strip' });
+      for (const m of f.members) {
+        const on = picked.has(m.id);
+        const cb = h('input', { type: 'checkbox', disabled: !m.deletable || busy, checked: on, title: m.deletable ? 'Zum Löschen markieren' : m.why });
+        cb.addEventListener('change', () => { if (cb.checked) picked.add(m.id); else picked.delete(m.id); render(); });
+        const sub = [m.type === 'version' && m.savedAt ? fmtD(m.savedAt) : '', m.top ? 'oben' : '', m.raw ? '🔒 RAW' : '', !m.raw && !m.deletable ? m.why : ''].filter(Boolean).join(' · ');
+        strip.append(h('label', { class: 'vd-item' + (on ? ' picked' : '') + (m.deletable ? '' : ' locked'), 'data-id': m.id, title: m.name },
+          h('img', { src: `/api/thumb/${m.id}`, loading: 'lazy', alt: '', class: 'imp-zoom', 'data-big': `/api/thumb/${m.id}?size=preview`,
+            'data-cap': `${m.label} · ${m.name}${m.savedAt ? ' · gespeichert ' + fmtD(m.savedAt) : ''}` }),
+          h('span', { class: 'vd-lab' }, cb, h('span', {}, m.label)),
+          h('small', { class: 'muted' }, sub)));
+      }
+      row.append(strip);
+      body.append(row);
+    }
+    const n = picked.size;
+    const fn = fams.filter((f) => f.members.length > 1).length;
+    info.textContent = `${fams.length} ${fams.length === 1 ? 'Foto' : 'Fotos'} · ${fn} mit Versionen/Stapel · ${all().length} Dateien · markiert: ${n}`;
+    del.disabled = !n || busy;
+    del.textContent = n ? `${n} löschen` : 'Löschen';
+  }
+  async function load() {
+    try {
+      const r = await C.api('/api/families', { method: 'POST', json: { ids } });
+      // photos with versions first
+      fams = r.families.sort((a, b) => (b.members.length > 1) - (a.members.length > 1) || String(b.time || '').localeCompare(String(a.time || '')));
+    } catch (e) { body.replaceChildren(h('p', { class: 'warn' }, 'Fehler: ' + e.message)); return; }
+    render();
+  }
+  del.addEventListener('click', async () => {
+    const items = [...picked].map(byId).filter((m) => m && m.deletable && !m.raw);
+    if (!items.length) return;
+    const vs = items.filter((m) => m.type === 'version').length;
+    if (!confirm(`${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'} löschen?${vs ? ` (davon ${vs} gespeicherte ${vs === 1 ? 'Version' : 'Versionen'})` : ''}\n\nSie kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen. RAW-Dateien bleiben.`)) return;
+    busy = true; render();
+    del.textContent = 'Lösche …';
+    try {
+      const r = await C.api('/api/families/delete', { method: 'POST', json: { items: items.map((m) => ({ id: m.id, source: m.type === 'version' ? m.source : null })) } });
+      C.toast(`${r.ok.length} gelöscht – in Immichs Papierkorb wiederherstellbar.${r.failed.length ? ` ${r.failed.length} fehlgeschlagen: ${r.failed[0].error}` : ''}`, { error: !!r.failed.length, ms: 8000 });
+      C.changed?.();
+    } catch (e) { C.toast('Löschen fehlgeschlagen: ' + e.message, { error: true }); }
+    busy = false; picked.clear();
+    body.replaceChildren(h('p', { class: 'hint' }, h('span', { class: 'spinner' }), ' Lese die Versionen …'));
+    await load();
+  });
+  const close = h('button', { onclick: () => { hideZoom?.(); C.modal(null); } }, 'Schließen');
+  C.modal([h('div', { class: 'vd-dialog', id: 'vd-dialog' },
+    h('h3', {}, `Versionen · ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'}`),
+    h('p', { class: 'hint small-text' }, 'Alle Fotos der Stapel und gespeicherten Versionen der Auswahl. Maus über eine Miniatur (am Handy gedrückt halten) zeigt sie groß. Markierte kommen in den Papierkorb von Immich; RAW-Dateien (🔒) bleiben immer.'),
+    bar, body,
+    h('div', { class: 'actions' }, close, del))], { size: 'wide vd-box' });
+  hideZoom = attachZoom(body);
+  load();
 }

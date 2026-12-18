@@ -5,7 +5,7 @@ import { initUpload } from './upload.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
-import { initManage, renderKeywords, keywordsDialog, exportDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
+import { initManage, renderKeywords, keywordsDialog, exportDialog, versionsDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
   HSL_NAMES, HSL_COLORS,
@@ -1071,6 +1071,7 @@ function updateSelBar() {
   $('#sel-merge').disabled = n < 2;
   $('#sel-denoise').disabled = !n;
   $('#sel-delorig').disabled = !n;
+  $('#sel-versions').disabled = !n;
   $('#sel-compare').disabled = n < 2 || n > 4;
   $('#sel-compare').title = n > 4 ? 'Bis zu 4 Fotos vergleichen' : 'Ausgewählte Fotos nebeneinander vergleichen (C)';
 }
@@ -1116,6 +1117,7 @@ $('#sel-export').addEventListener('click', () => { const ids = photoIds([...S.se
 $('#sel-merge').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Zusammenfügen'); if (ids.length >= 2) mergeDialog(ids); });
 $('#sel-denoise').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Entrauschen'); if (ids.length) denoiseDialog(ids); });
 $('#sel-delorig').addEventListener('click', () => { if (S.sel.size) deleteOriginalsDialog([...S.sel]); });
+$('#sel-versions').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Versionen'); if (ids.length) versionsDialog(ids); });
 
 // "Originale löschen": the originals of the selected photos go to the Immich
 // trash - only those with a saved Darkroom version (checked by the server, twice)
@@ -1167,6 +1169,7 @@ async function deleteOriginalsDialog(ids) {
 }
 initManage({
   api, h, $, modal, toast, setFlags, items: () => S.lib.items, saveDraft: () => saveDraftNow(), reload: () => loadGrid(true),
+  changed: () => { S.lib.stale = true; loadGrid(true); },
   openEdit: (id) => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${id}`; },
 });
 if (S.lib.filters?.tag) loadTags().then(updateFilterUi);
