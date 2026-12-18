@@ -519,6 +519,7 @@ export function initTools(ctx) {
 
     render() {
       const el = this.el;
+      this.hideZoom?.();
       if (!el) return;
       const st = this.state;
       const scan = st.data?.scan, ap = st.data?.apply;
@@ -639,6 +640,58 @@ export function initTools(ctx) {
       }
       if (scan?.scannedAt) list.append(h('div', { class: 'muted small-text', style: 'padding:10px 4px' }, `Stand: ${new Date(scan.scannedAt * 1000).toLocaleString('de-DE')}`));
       el.append(head, bar, this.dirPanel(allScan, dirOf), list);
+      this.zoom(list);
+    },
+
+    // the big picture of a thumbnail: on hover (mouse), on a long press (touch)
+    zoom(list) {
+      let pop = null, timer = 0, press = 0;
+      const hide = () => { clearTimeout(timer); timer = 0; pop?.remove(); pop = null; };
+      const show = (img) => {
+        hide();
+        const r = img.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+        const big = h('img', { src: img.dataset.big, alt: '' });
+        pop = h('div', { class: 'imp-pop', id: 'imp-pop' }, big, h('div', { class: 'imp-pop-cap' }, img.dataset.cap || ''));
+        // beside the thumbnail, where there is more room; as big as fits
+        const right = vw - r.right > r.left;
+        const w = Math.min(Math.max(vw - r.right, r.left) - 24, 900, vw - 24), hgt = Math.min(vh - 24, 800);
+        Object.assign(pop.style, { width: `${Math.max(240, w)}px`, maxHeight: `${hgt}px`, top: '12px' });
+        if (w < 240) Object.assign(pop.style, { left: '12px', width: `${vw - 24}px` });
+        else pop.style[right ? 'left' : 'right'] = `${right ? r.right + 12 : vw - r.left + 12}px`;
+        big.addEventListener('load', () => {
+          if (!pop) return;
+          const ph = pop.offsetHeight;
+          pop.style.top = `${Math.max(12, Math.min(vh - ph - 12, r.top + r.height / 2 - ph / 2))}px`;
+        });
+        big.addEventListener('error', () => { big.src = img.src; }, { once: true });
+        document.body.append(pop);
+      };
+      list.addEventListener('pointerover', (ev) => {
+        const img = ev.target.closest?.('img.imp-zoom');
+        if (!img || ev.pointerType === 'touch') return;
+        clearTimeout(timer);
+        timer = setTimeout(() => show(img), 250);
+      });
+      list.addEventListener('pointerout', (ev) => {
+        if (ev.target.closest?.('img.imp-zoom') && ev.pointerType !== 'touch') hide();
+      });
+      // touch: hold a thumbnail, let go to close
+      list.addEventListener('pointerdown', (ev) => {
+        const img = ev.target.closest?.('img.imp-zoom');
+        if (!img || ev.pointerType !== 'touch') return;
+        clearTimeout(press);
+        press = setTimeout(() => { show(img); press = -1; }, 400);
+      });
+      const up = (ev) => {
+        if (press === -1) { ev.preventDefault?.(); hide(); setTimeout(() => { press = 0; }, 50); return; }
+        clearTimeout(press); press = 0;
+      };
+      list.addEventListener('pointerup', up);
+      list.addEventListener('pointercancel', up);
+      list.addEventListener('click', (ev) => { if (press === -1) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+      list.addEventListener('contextmenu', (ev) => { if (ev.target.closest?.('img.imp-zoom')) ev.preventDefault(); });
+      addEventListener('scroll', hide, { passive: true, capture: true, once: true });
+      this.hideZoom = hide;
     },
 
     // the folders with how many files in each group - shows e.g. a folder that never went to Immich
@@ -682,7 +735,8 @@ export function initTools(ctx) {
       return h('div', { class: 'imp-cands' }, h('span', { class: 'muted small-text' }, 'Kandidaten (Ähnlichkeit):'), ...cs.map((c) => {
         const b = h('button', { class: 'imp-cand' + (c.id === it.target?.id ? ' active' : ''), 'data-id': c.id,
           title: `${c.name} · ${fmtTime(c.time)}${c.camera ? ' · ' + c.camera : ''}` },
-        h('img', { src: `/api/thumb/${c.id}`, loading: 'lazy', alt: '' }),
+        h('img', { src: `/api/thumb/${c.id}`, loading: 'lazy', alt: '', class: 'imp-zoom', 'data-big': `/api/thumb/${c.id}?size=preview`,
+          'data-cap': `Kandidat: ${c.name} · ${fmtTime(c.time)}${c.sim == null ? '' : ` · Ähnlichkeit ${Math.round(Math.max(0, c.sim) * 100)} %`}` }),
         h('span', {}, c.sim == null ? '–' : `${Math.round(Math.max(0, c.sim) * 100)} %`));
         b.addEventListener('click', async (ev) => {
           ev.stopPropagation();
@@ -703,14 +757,16 @@ export function initTools(ctx) {
       const t = it.target;
       const row = h('div', { class: 'pair imp-row' + (pickable && st.selected.has(it.file) ? ' selected' : '') + (it.status === 'unsure' ? ' unsure' : ''), 'data-file': it.file },
         cb,
-        h('div', { class: 'pa' }, h('img', { src: `/api/import/thumb?f=${encodeURIComponent(it.file)}`, loading: 'lazy', alt: '' }), h('div', {},
+        h('div', { class: 'pa' }, h('img', { src: `/api/import/thumb?f=${encodeURIComponent(it.file)}`, loading: 'lazy', alt: '', class: 'imp-zoom',
+          'data-big': `/api/import/thumb?f=${encodeURIComponent(it.file)}&size=large`, 'data-cap': `Original: ${it.name}` }), h('div', {},
           h('div', { class: 'name', title: it.file }, it.name),
           h('div', { class: 'muted' }, [fmtTime(it.time), fmtBytes(it.size)].join(' · ')),
           h('div', { class: 'muted small-text' }, [it.camera, it.file.includes('/') ? it.file.slice(0, it.file.lastIndexOf('/')) : ''].filter(Boolean).join(' · ')),
           it.xmp ? h('div', { class: 'small-text imp-xmp', title: it.xmp.file }, 'XMP: ' + xmpText(it.xmp)) : null,
           it.aae ? h('div', { class: 'small-text imp-xmp imp-aae', title: it.aae.file }, 'AAE: ' + (it.aae.unsupported ? `nicht übernehmbar (${it.aae.unsupported})` : (it.aae.develop || []).join(', ') || 'keine Änderungen')) : null)),
         h('span', { class: 'arrow' }, t ? '→' : ''),
-        t ? h('div', { class: 'pa' }, h('img', { src: `/api/thumb/${t.id}`, loading: 'lazy', alt: '' }), h('div', {},
+        t ? h('div', { class: 'pa' }, h('img', { src: `/api/thumb/${t.id}`, loading: 'lazy', alt: '', class: 'imp-zoom',
+          'data-big': `/api/thumb/${t.id}?size=preview`, 'data-cap': `Immich: ${t.name}` }), h('div', {},
           h('div', { class: 'name' }, t.name),
           h('div', { class: 'muted' }, fmtTime(t.time)),
           h('div', { class: it.status === 'unsure' ? 'warn small-text' : 'muted small-text' }, it.reason),

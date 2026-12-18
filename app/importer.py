@@ -498,12 +498,13 @@ class Importer:
         self.path.write_text(json.dumps(keep))
 
     # ------------------------------------------------------------- thumbnails
-    def thumb(self, rel: str) -> bytes | None:
-        """a small JPEG of a file in the import folder (its embedded preview)"""
+    def thumb(self, rel: str, large: bool = False) -> bytes | None:
+        """a small JPEG of a file in the import folder (its embedded preview);
+        large: up to 1600 px (the big view when hovering)"""
         p = self.resolve(rel)
         import hashlib
         st = p.stat()
-        key = hashlib.sha1(f"{rel}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:20]
+        key = hashlib.sha1(f"{rel}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:20] + ("-l" if large else "")
         cp = self.thumbs / f"{key}.jpg"
         if cp.exists():
             return cp.read_bytes()
@@ -524,9 +525,9 @@ class Importer:
                 im = im.rotate(rot, expand=True) if rot else im
             else:
                 im = ImageOps.exif_transpose(im)
-            im.thumbnail((400, 400))
+            im.thumbnail((1600, 1600) if large else (400, 400))
             buf = io.BytesIO()
-            im.convert("RGB").save(buf, "JPEG", quality=80)
+            im.convert("RGB").save(buf, "JPEG", quality=85 if large else 80)
         except Exception as e:
             log.info("import thumb %s: %s", rel, e)
             return None

@@ -79,8 +79,27 @@ ok(items['Reise/IMG_8100.CR2']?.status === 'unsure', 'unsure: ' + items['Reise/I
 ok(['Reise/IMG_8000.CR2', 'Reise/IMG_8000.JPG', 'Reise/IMG_8001.CR2', 'Sonst/DSC_0001.CR2'].every((f) => items[f]?.status === 'none'), 'four without partner');
 ok(await page.isDisabled('#imp-single') && /0 ohne Zuordnung importieren/.test(await page.textContent('#imp-single')), 'single button there, nothing selected');
 
-// ---------------------------------------------------------------- select: unsure + all without partner
+// ---------------------------------------------------------------- hover: the big picture
 await page.click('.imp-tabs button[data-tab="unsure"]');
+const zoomOf = async (sel) => {
+  await page.mouse.move(5, 5);
+  await page.hover(sel);
+  await page.waitForSelector('#imp-pop img', { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelector('#imp-pop img')?.complete, null, { timeout: 10000 }).catch(() => {});
+  return page.evaluate(() => { const p = document.querySelector('#imp-pop'); const i = p?.querySelector('img'); const r = p?.getBoundingClientRect();
+    return p ? { src: i.getAttribute('src'), w: i.naturalWidth, cap: p.textContent, box: [r.left, r.top, r.right, r.bottom].map(Math.round) } : null; });
+};
+let z = await zoomOf('.imp-row[data-file="Reise/IMG_8100.CR2"] .pa >> nth=0 >> img');
+ok(z && /size=large/.test(z.src) && z.w > 400 && /Original: IMG_8100\.CR2/.test(z.cap), 'hover on the original: big picture ' + JSON.stringify(z));
+ok(z && z.box[0] >= 0 && z.box[1] >= 0 && z.box[2] <= 1400 && z.box[3] <= 1000, 'inside the window');
+await page.screenshot({ path: `${out}/single_hover.png` });
+z = await zoomOf('.imp-row[data-file="Reise/IMG_8100.CR2"] .pa >> nth=1 >> img');
+ok(z && /size=preview/.test(z.src) && /Immich: IMG_8100\.jpg/.test(z.cap), 'hover on the Immich photo: its preview ' + JSON.stringify(z && [z.src, z.cap]));
+await page.mouse.move(5, 5);
+await page.waitForTimeout(100);
+ok(!(await page.$('#imp-pop')), 'gone when the mouse leaves');
+
+// ---------------------------------------------------------------- select: unsure + all without partner
 await page.click('.imp-row[data-file="Reise/IMG_8100.CR2"]');
 await page.click('.imp-tabs button[data-tab="none"]');
 await page.waitForSelector('.imp-row[data-file="Sonst/DSC_0001.CR2"]');

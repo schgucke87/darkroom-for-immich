@@ -3836,9 +3836,9 @@ async def import_choose(body: dict = Body(...)):
 
 
 @app.get("/api/import/thumb")
-async def import_thumb(f: str):
+async def import_thumb(f: str, size: str = ""):
     try:
-        data = await run_in_threadpool(importer.thumb, f)
+        data = await run_in_threadpool(importer.thumb, f, size == "large")
     except ValueError:
         raise HTTPException(404, "nicht gefunden")
     if not data:

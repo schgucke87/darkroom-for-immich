@@ -746,6 +746,9 @@ bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter
 Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom
 (`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
 
+**Große Vorschau:** Mit der Maus über einer Miniatur (Original, Immich-Foto, Kandidat) erscheint
+sie groß daneben, mit Name bzw. Ähnlichkeit; am Handy die Miniatur gedrückt halten.
+
 **Ohne Zuordnung importieren:** Dateien ohne Partner und unsichere, die du nicht zuordnen willst,
 lassen sich auswählen und mit „N ohne Zuordnung importieren“ (neben „zuordnen“) als eigene Fotos
 hochladen – ohne Stapel mit einem Immich-Foto. Im Dialog ist „Ein Album je Unterordner“ vorgewählt
