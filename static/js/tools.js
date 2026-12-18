@@ -1,4 +1,5 @@
 import { attachZoom } from './zoom.js';
+import { albumCombo } from './albumcombo.js';
 // "Aufräumen" view.  Each tool registers itself in TOOLS; more can be
 // added later (same pattern: id, title, render(container)).
 
@@ -1097,10 +1098,7 @@ export function initTools(ctx) {
         return;
       }
       const busy = scan?.running || fix?.running;
-      const scope = h('select', { id: 'rot-album', disabled: busy, title: 'Welche Fotos' }, h('option', { value: '' }, 'Alle Fotos'),
-        ...(st.albums || []).map((a) => h('option', { value: a.id }, `Album: ${a.name}`)));
-      scope.value = st.album;
-      scope.addEventListener('change', () => { st.album = scope.value; });
+      const scope = albumCombo({ albums: st.albums || [], value: st.album || '', disabled: busy, id: 'rot-album', onChange: (v) => { st.album = v; } });
       const scanBtn = h('button', { disabled: busy, class: scan?.scannedAt ? '' : 'primary', id: 'rot-scan' },
         scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : (scan?.scannedAt ? 'Neu suchen' : 'Fotos prüfen'));
       scanBtn.addEventListener('click', () => this.load(true));

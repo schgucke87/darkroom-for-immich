@@ -1240,3 +1240,13 @@ a.btn.small { padding: 2px 8px; }
 /* search in the album list beside the photos (from 6 albums) */
 .side-search { width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 5px 8px; font-size: 13px; }
 body.mobile .side-search { display: none; }
+
+/* album chooser with search (albumcombo.js) */
+.acombo { position: relative; display: inline-block; min-width: 240px; }
+.acombo input { width: 100%; box-sizing: border-box; }
+.acombo-list { position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 2px); max-height: 320px; overflow: auto; margin: 0; padding: 4px;
+  list-style: none; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); min-width: 260px; }
+.acombo-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acombo-list li.hi, .acombo-list li:hover { background: var(--bg3); }
+.acombo-list li.on { color: var(--accent2); }
+.acombo-list li.none { cursor: default; }
