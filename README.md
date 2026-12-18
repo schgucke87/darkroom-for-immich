@@ -516,6 +516,13 @@ Entwicklung. Ein Tipp auf die Anzeige „Speichert 2/5“ oben öffnet ein klein
 Vorschaubildern: was gerade gespeichert wird, was wartet (✕ nimmt ein Foto aus der Schlange, sein
 Entwurf bleibt), was fertig oder fehlgeschlagen ist; ein Tipp auf ein Foto öffnet es im Editor.
 
+**Während gespeichert wird** zeigen Kachel und Viewer schon die bearbeitete Fassung (im Browser aus
+dem Editor erzeugt) mit dem Hinweis *Speichert…* – nicht das alte Foto. Hat Immich das Vorschaubild
+der neuen Version noch nicht erstellt, liefert Darkroom so lange ein eigenes aus der gespeicherten
+Datei (wird vom Browser nicht behalten, Immichs ersetzt es, sobald es da ist). Die Adressen der
+Vorschaubilder enthalten Immichs Thumbhash: ein neues Bild hat eine neue Adresse, der Browser zeigt
+kein veraltetes aus seinem Speicher.
+
 **Alle Hintergrundaufgaben** erscheinen in derselben Anzeige oben: KI-Entrauschen, HDR/Panorama,
 Export, Video speichern, die Suchen und Korrekturen der Werkzeuge (falsch gedreht, falsche RAWs),
 Import und „XMP/AAE neu einlesen“ – auch wenn sie auf einem anderen Gerät gestartet wurden. Läuft

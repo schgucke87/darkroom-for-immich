@@ -246,9 +246,19 @@ def original(aid: str, request: Request):
     return Response(data, media_type="application/octet-stream")
 
 THUMBS = {}
+NO_THUMB = {"since": None}  # like Immich right after an upload: no thumbnail yet for new assets
+
+@app.post("/mock/thumbs")
+async def mock_thumbs(req: Request):
+    """{"missing": true}: assets uploaded from now on have no thumbnail until {"missing": false}"""
+    NO_THUMB["since"] = now() if (await req.json()).get("missing") else None
+    return NO_THUMB
+
 @app.get("/api/assets/{aid}/thumbnail")
 def thumbnail(aid: str, size: str = "thumbnail"):
     a = get(aid)
+    if NO_THUMB["since"] and a["createdAt"] >= NO_THUMB["since"]:
+        return JSONResponse({"message": "Asset media not found"}, status_code=404)
     key = (a.get("thumbOf", aid), size == "preview")
     if key not in THUMBS and a["type"] == "VIDEO":
         THUMBS[key] = _video_frame(a["data"], 1440 if size == "preview" else 400)

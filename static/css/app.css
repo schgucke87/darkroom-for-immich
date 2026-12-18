@@ -1347,3 +1347,11 @@ body.mobile .scrub-tip { right: 40px; }
 .jp-acts .small, .jp-acts .button.small { padding: 2px 8px; font-size: 11px; }
 .jp-foot { display: flex; justify-content: flex-end; padding: 6px 8px; border-top: 1px solid var(--line); }
 .jp-empty { padding: 14px 12px; }
+
+/* a photo being saved: its tile already shows the edited picture, with a small note */
+.saving-badge { position: absolute; left: 6px; top: 6px; display: none; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 10px;
+  font-size: 11px; color: #fff; background: rgba(9, 12, 18, .72); pointer-events: none; z-index: 2; }
+.saving-badge .spinner { width: 10px; height: 10px; }
+.cell.saving .saving-badge { display: inline-flex; }
+.cell.saving .pick { visibility: hidden; }
+.cell.row .saving-badge { display: none !important; }

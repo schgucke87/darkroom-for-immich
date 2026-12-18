@@ -98,6 +98,11 @@ const S = {
   presets: [], clipboard: null, clip: 0, hoverId: null,
 };
 let R = null; // renderer
+// the edited look while a photo is being saved: its tile and the viewer show the picture
+// rendered here (with "Speichert…"), not Immich's old one or none at all
+const savingLook = new Map(); // tile id -> { url, orig }
+const savingNow = new Set(); // photos saved with the editor's button right now
+const lookUrl = (id) => savingLook.get(id)?.url || null;
 const coarse = matchMedia('(any-pointer: coarse)'); // a touch screen (also in the desktop layout)
 window.__darkroom = S; // for debugging / tests
 
@@ -528,6 +533,7 @@ function clearGrid() {
   g.classList.toggle('square', !list && !ar);
   document.body.classList.toggle('lib-list', list);
   S.lib.rowsShown = 0;
+  for (const id of [...savingLook.keys()]) if (!lookSaving(id)) dropLook(id);
   loadMonths();
   $$('#view-switch button').forEach((b) => b.classList.toggle('active', b.dataset.view === (list ? 'list' : settings.libView === 'timeline' ? 'timeline' : 'grid')));
   const at = $('#aspect-toggle');
@@ -671,10 +677,10 @@ function listRow(a) {
   const badges = [a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
     a.stack ? h('span', { class: 'tag', title: 'Stapel' }, `▤ ${a.stack}`) : null, a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎') : null,
     a.preset ? h('span', { class: 'tag preset' }, a.preset === true ? 'XMP' : a.preset) : null].filter(Boolean);
-  const c = h('div', { class: 'cell row' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : ''), 'data-id': a.id, title: a.name || '' },
+  const c = h('div', { class: 'cell row' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : '') + (lookSaving(a.id) ? ' saving' : ''), 'data-id': a.id, 'data-v': a.thumbhash || null, title: a.name || '' },
     h('span', { class: 'c-pick' }, h('span', { class: 'pick', 'aria-hidden': 'true' })),
-    h('span', { class: 'c-thumb' }, h('img', { src: thumbSrc(a.id, 'thumb'), loading: 'lazy', alt: '', class: 'imp-zoom',
-      'data-big': `/api/thumb/${a.id}?size=preview`, 'data-cap': [a.name, dt].filter(Boolean).join(' · ') })),
+    h('span', { class: 'c-thumb' }, h('img', { src: thumbSrc(a.id, 'thumb', a.thumbhash), loading: 'lazy', alt: '', class: 'imp-zoom',
+      'data-big': lookUrl(a.id) || thumbSrc(a.id, 'big', a.thumbhash), 'data-cap': [a.name, dt].filter(Boolean).join(' · ') })),
     h('span', { class: 'c-name' }, h('span', { class: 'nm' }, a.name || ''), ...badges),
     h('span', { class: 'c-date' }, dt),
     h('span', { class: 'c-type' }, extOf(a.name)),
@@ -890,9 +896,10 @@ function photoIds(ids, what) {
   return out;
 }
 function cell(a) {
-  const c = h('div', { class: 'cell' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : ''), title: a.name, 'data-id': a.id },
+  const c = h('div', { class: 'cell' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : '') + (lookSaving(a.id) ? ' saving' : ''), title: a.name, 'data-id': a.id, 'data-v': a.thumbhash || null },
     h('span', { class: 'pick', 'aria-hidden': 'true' }),
-    h('img', { src: thumbSrc(a.id, 'thumb'), loading: 'lazy', alt: '' }),
+    h('img', { src: thumbSrc(a.id, 'thumb', a.thumbhash), loading: 'lazy', alt: '' }),
+    savingLook.has(a.id) ? lookBadge() : null,
     a.video ? h('span', { class: 'media-badge', title: 'Video' }, h('span', { class: 'play-ico' }), fmtDur(a.duration)) : a.live ? h('span', { class: 'media-badge live', title: 'Live-Foto' }, 'LIVE') : null,
     h('div', { class: 'tags' }, a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
       a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎ Entwurf') : null,
@@ -1798,6 +1805,7 @@ function taskRow(t) {
 }
 /** the indicator in the top bar: saving and every other task; stays (quietly) while finished ones are listed */
 function renderTaskBadge() {
+  syncSavingCells();
   const el = $('#jobs'), st = jobs.state, tl = tasks.list;
   const saving = st?.pending || 0, run = tl.filter((t) => t.state === 'running'), failed = tl.some((t) => t.state === 'failed');
   const n = run.length + (saving ? 1 : 0);
@@ -1817,6 +1825,57 @@ function renderTaskBadge() {
   el.setAttribute('aria-label', el.title);
 }
 window.__darkroomTasks = tasks; // (tests)
+
+// ---------------------------------------------------------------- the edited look while saving (see savingLook)
+function lookSaving(id) {
+  const e = savingLook.get(id);
+  return !!e && (savingNow.has(e.orig) || jobs.pendingFor(e.orig));
+}
+const lookBadge = () => h('span', { class: 'saving-badge', title: 'Wird in Immich gespeichert – gezeigt wird schon die bearbeitete Fassung' }, h('span', { class: 'spinner' }), 'Speichert…');
+function dropLook(id) {
+  const e = savingLook.get(id);
+  savingLook.delete(id);
+  if (e && ![...savingLook.values()].some((x) => x.url === e.url)) URL.revokeObjectURL(e.url);
+}
+/** the photo as it is in the editor now (small), for its tile and the viewer while it is saved */
+function captureLook(ids, orig) {
+  if (!R || !S.recipe || !S.px) return;
+  let px;
+  try { px = R.readSmall(S.recipe, S.mode, 1600); } catch { return; }
+  const { data, w, h: hh } = px;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = hh;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(w, hh), row = w * 4;
+  for (let y = 0; y < hh; y++) img.data.set(data.subarray((hh - 1 - y) * row, (hh - y) * row), y * row); // (read back bottom-up)
+  ctx.putImageData(img, 0, 0);
+  cv.toBlob((b) => {
+    if (!b) return;
+    const url = URL.createObjectURL(b);
+    for (const id of new Set(ids.filter(Boolean))) {
+      dropLook(id);
+      savingLook.set(id, { url, orig });
+      showLook(id);
+    }
+    syncSavingCells();
+  }, 'image/jpeg', 0.88);
+}
+/** a tile or the viewer already showing this photo: the edited picture now */
+function showLook(id) {
+  const url = lookUrl(id);
+  if (!url) return;
+  $$(`#grid .cell[data-id="${id}"]`).forEach((c) => {
+    const img = c.querySelector('img');
+    if (img) img.src = url;
+    if (!c.querySelector('.saving-badge')) c.append(lookBadge());
+  });
+  const vImgEl = $('#v-img');
+  if (vImgEl && vImgEl.dataset.id === id) vImgEl.src = url;
+}
+function syncSavingCells() {
+  if (!savingLook.size) return;
+  $$('#grid .cell[data-id]').forEach((c) => { if (savingLook.has(c.dataset.id)) c.classList.toggle('saving', lookSaving(c.dataset.id)); });
+}
+window.__darkroomLooks = savingLook; // (tests)
 tasks.refresh();
 window.__darkroomJobs = jobs; // (tests)
 $('#jobs').addEventListener('click', (e) => { e.stopPropagation(); jobs.togglePop(); });
@@ -1891,7 +1950,8 @@ async function openAsset(id) {
     if (!buf && settings.source === 'immich') {
       // Immich's preview: editable at once; the server loads the original for zooming
       try {
-        px = buildQuickProxy(await loadImage(peekSrc(id), peekCache.get(id)), info.asset.raw, [info.asset.w, info.asset.h]);
+        // (Immich's picture: never the edited look of a save on its way)
+        px = buildQuickProxy(await loadImage(lookUrl(id) ? `/api/thumb/${id}?size=preview` : peekSrc(id), lookUrl(id) ? null : peekCache.get(id)), info.asset.raw, [info.asset.w, info.asset.h]);
       } catch (e) { px = null; }
       if (ctx !== S.openToken) return;
       if (px) {
@@ -2422,7 +2482,7 @@ function vApply(anim) {
   vVid.style.transition = vImg.style.transition; vVid.style.transform = vImg.style.transform; // a live photo's motion lies over the still
   vStage.classList.toggle('zoomed', V.z > 1.01);
   // sharper than the preview is needed: load the full size once
-  if (V.z > 1.01 && !vImg.dataset.full && S.vid && V.base[0] * V.z * (window.devicePixelRatio || 1) > V.nat[0] * 1.15) {
+  if (V.z > 1.01 && !vImg.dataset.full && S.vid && !lookUrl(S.vid) && V.base[0] * V.z * (window.devicePixelRatio || 1) > V.nat[0] * 1.15) {
     const id = S.vid;
     vImg.dataset.full = 'loading';
     const im = new Image();
@@ -3091,7 +3151,10 @@ function pointerEnd(e) {
 const peek = $('#peek');
 const peekCache = new Map(); // id -> Image (preloaded previews)
 const SWIPE_GAP = 28;
-function peekSrc(id) { return `/api/thumb/${id}?size=preview`; }
+function peekSrc(id) {
+  const v = S.lib.items.find((a) => a.id === id)?.thumbhash;
+  return thumbSrc(id, 'big', v);
+}
 function preloadPeeks() {
   for (const d of [1, -1]) {
     const it = neighbourItem(d);
@@ -3334,6 +3397,7 @@ function leaveAsset() {
   const done = saveDraftNow();
   if (dirty && settings.autosave && !S.batchAuto) { // (auto for many photos saves itself)
     S.reload = id; // reopen fresh after the background save
+    captureLook([S.openedVia || id], id);
     jobs.hold([id]);
     done.then(() => jobs.add([id], true));
   }
@@ -5584,7 +5648,13 @@ function thumbStep(kind) {
 }
 /** big tiles get Immich's preview instead of the small thumbnail (which would look blurry) */
 const thumbBig = (kind) => THUMB_STEPS[thumbStep(kind)] * (S.mobile ? 104 : 180) * Math.min(2, devicePixelRatio || 1) > 330;
-function thumbSrc(id, kind) { return `/api/thumb/${id}` + (thumbBig(kind) ? '?size=preview' : ''); }
+/** v: Immich's thumbhash – a new picture gets a new address, the browser never shows an old one */
+function thumbSrc(id, kind, v) {
+  const look = lookUrl(id);
+  if (look) return look;
+  const q = [kind === 'big' || thumbBig(kind) ? 'size=preview' : '', v ? 'v=' + encodeURIComponent(v) : ''].filter(Boolean).join('&');
+  return `/api/thumb/${id}` + (q ? '?' + q : '');
+}
 function applyThumbSize(kind) {
   const k = THUMB_STEPS[thumbStep(kind)];
   document.body.style.setProperty(kind === 'album' ? '--as' : '--ts', String(k));
@@ -5595,7 +5665,7 @@ function applyThumbSize(kind) {
   $$(sel).forEach((c) => {
     const img = c.querySelector('img');
     const id = c.dataset.id || (S.albums || []).find((x) => x.id === c.dataset.album)?.thumb;
-    if (img && id) { const src = thumbSrc(id, kind); if (!img.src.endsWith(src)) img.src = src; }
+    if (img && id) { const src = thumbSrc(id, kind, c.dataset.v); if (!img.src.endsWith(src)) img.src = src; }
   });
 }
 function setThumbStep(kind, step) {
@@ -6080,11 +6150,16 @@ async function doSave({ mode, stack }) {
   $('#btn-save').classList.add('busy');
   $('#btn-save .lbl').textContent = 'Speichert…';
   toast('<span class="spinner"></span> Wird in voller Auflösung entwickelt und hochgeladen…', { html: true, ms: 600000 });
-  const id = S.id;
+  const id = S.id, tile = S.openedVia || S.id;
+  savingNow.add(id);
+  captureLook([tile], id);
   try {
     const res = await api(`/api/export/${id}`, { method: 'POST', json: { recipe: S.recipe, format: settings.format, quality: settings.quality, mode, editId: S.target, stack } });
     S.lib.stale = true;
     pre.delete(id);
+    // the new version will be the tile: the same picture until Immich has one
+    const lk = savingLook.get(tile);
+    if (lk && res.editId && res.editId !== tile) savingLook.set(res.editId, { ...lk });
     if (S.id === id) {
       S.info.versions = res.versions; S.info.editId = res.editId; S.target = res.editId; S.info.draft = null;
       renderVersions();
@@ -6096,6 +6171,8 @@ async function doSave({ mode, stack }) {
   } catch (e) {
     toast('Speichern fehlgeschlagen: ' + e.message, { error: true, ms: 10000 });
   } finally {
+    savingNow.delete(id);
+    syncSavingCells();
     S.saving = false;
     btns.forEach((b) => { b.disabled = false; });
     $('#btn-save').classList.remove('busy');

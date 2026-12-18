@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import gc
 import hashlib
+import io
 import json
 import re
 import logging
@@ -1338,14 +1339,45 @@ async def set_meta(body: dict = Body(...)):
     return out
 
 
+LOOK_DIR = DATA / "looks"  # pictures of just saved versions, until Immich has made its own
+
+
+def _keep_look(new_id: str, out, mime: str):
+    """a small picture of the saved file: shown while Immich still works on its thumbnail"""
+    if not mime.startswith("image/"):
+        return
+    try:
+        from PIL import Image, ImageOps
+        LOOK_DIR.mkdir(parents=True, exist_ok=True)
+        for f in LOOK_DIR.iterdir():
+            if time.time() - f.stat().st_mtime > 86400:
+                f.unlink(missing_ok=True)
+        src = io.BytesIO(out) if isinstance(out, (bytes, bytearray)) else str(out)
+        with Image.open(src) as im:
+            im.draft("RGB", (1440, 1440))
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((1440, 1440))
+            tmp = LOOK_DIR / f"{new_id}.part"
+            im.save(tmp, "JPEG", quality=85)
+            tmp.replace(LOOK_DIR / f"{new_id}.jpg")
+    except Exception as e:
+        log.info("no look picture for %s: %s", new_id, e)
+
+
 @app.get("/api/thumb/{asset_id}")
 async def thumb(asset_id: str, size: str = "thumbnail"):
     if size not in ("thumbnail", "preview", "fullsize"):
         size = "thumbnail"
+    look = LOOK_DIR / f"{asset_id}.jpg" if re.fullmatch(r"[0-9a-fA-F-]{8,64}", asset_id) else None
     r = await immich.stream_thumbnail(asset_id, size)
     if r.status_code >= 400:
         await r.aclose()
+        if look and look.exists():
+            # just saved: Immich has no thumbnail yet – ours, not to be kept by the browser
+            return FileResponse(look, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
         raise HTTPException(r.status_code, "thumbnail unavailable")
+    if look and look.exists():
+        look.unlink(missing_ok=True)  # Immich's own is there
     headers = {"Cache-Control": "private, max-age=86400"}
     return StreamingResponse(
         r.aiter_bytes(), media_type=r.headers.get("content-type", "image/jpeg"), headers=headers,
@@ -2882,6 +2914,7 @@ async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe
     new_id = up["id"]
     if up.get("status") == "duplicate":
         log.info("upload was a duplicate of %s", new_id)
+    await run_in_threadpool(_keep_look, new_id, out, mime)
 
     warnings = []
 
