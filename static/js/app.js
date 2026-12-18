@@ -3719,8 +3719,8 @@ function buildPanels() {
   // ------------------------------------------------ crop
   const aspectSel = h('select', { id: 'aspect' },
     ...[['free', 'Frei'], ['orig', 'Original'], ['1', '1 : 1'], ['1.25', '4 : 5 / 5 : 4'], ['1.3333', '3 : 4 / 4 : 3'], ['1.5', '2 : 3 / 3 : 2'], ['1.7778', '9 : 16 / 16 : 9']]
-      .map(([v, l]) => h('option', { value: v }, l)));
-  aspectSel.addEventListener('change', () => { applyAspect(); });
+      .map(([v, l]) => h('option', { value: v, selected: v === 'orig' ? '' : null }, l)));
+  aspectSel.addEventListener('change', () => { S.aspectFor = S.id; applyAspect(); });
   panelsEl.append(M(panel('crop', 'Zuschneiden & Ausrichten', [
     h('div', { class: 'btnrow m-only' },
       h('button', { onclick: cancelCrop }, 'Abbrechen'),
@@ -3736,7 +3736,7 @@ function buildPanels() {
     h('div', { class: 'row gap' }, h('span', { class: 'muted' }, 'Seitenverhältnis'), aspectSel),
     slider('geometry.angle', 'Winkel', -45, 45, 0.1, { onRefresh: () => {} }),
     h('div', { class: 'hint d-only' }, 'Im Werkzeug: Rahmen ziehen, Ecken/Kanten anpassen. Enter übernimmt, Esc bricht ab.'),
-    h('div', { class: 'hint m-only' }, 'Rahmen verschieben oder an Ecken und Kanten ziehen. Für den Winkel waagerecht über den Regler wischen.'),
+    h('div', { class: 'hint m-only' }, 'Rahmen verschieben oder an Ecken und Kanten ziehen, mit zwei Fingern verschieben und größer/kleiner ziehen. Für den Winkel waagerecht über den Regler wischen.'),
   ], resetGroup(['geometry'], 'Zuschnitt zurückgesetzt')), 'crop'));
 }
 
@@ -3833,7 +3833,7 @@ function makeCurveEditor(cv) {
 // ====================================================================== tools
 function setTool(t) {
   if (S.tool === 'crop' && t !== 'crop') commit('Zuschnitt');
-  if (t === 'crop') S.cropBackup = clone(S.recipe.geometry);
+  if (t === 'crop') { S.cropBackup = clone(S.recipe.geometry); syncAspect(); }
   S.tool = t;
   stage.classList.toggle('pick', t === 'wb' || t === 'focus');
   $('#overlay').classList.toggle('hidden', t !== 'crop');
@@ -5170,6 +5170,19 @@ function aspectRatio() {
   const curLandscape = g.crop[2] * w1 >= g.crop[3] * h1;
   return curLandscape ? r : 1 / r;
 }
+/** the ratio chooser when the crop tool opens: "Original" (the default) unless the photo
+ *  is already cut to another ratio – then that one (or "Frei"); a choice made for this photo stays */
+function syncAspect() {
+  const sel = $('#aspect');
+  if (!sel || !S.px || S.aspectFor === S.id) return;
+  const g = S.recipe.geometry, [w1, h1] = geoDims();
+  const r = (g.crop[2] * w1) / (g.crop[3] * h1);
+  const near = (a) => Math.abs(r / a - 1) < 0.01;
+  sel.value = 'orig';
+  if (near(aspectRatio())) return;
+  const hit = ['1', '1.25', '1.3333', '1.5', '1.7778'].find((v) => near(+v) || near(1 / +v));
+  sel.value = hit || 'free';
+}
 function applyAspect() {
   const ar = aspectRatio(); // pixel aspect w/h
   if (!ar) return;
@@ -5256,9 +5269,42 @@ function drawCropOverlay() {
 (() => {
   const svg = $('#overlay');
   let st = null;
+  // two fingers (anywhere on the photo): move the frame and make it bigger or smaller, in its aspect ratio
+  const fingers = new Map();
+  let pin = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (S.tool !== 'crop' || !S.px || e.pointerType === 'mouse') return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2) return;
+    e.preventDefault();
+    st = null; // a frame drag with the first finger becomes the two-finger gesture
+    const [a, b] = [...fingers.values()], cr = canvas.getBoundingClientRect();
+    pin = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
+      crop: S.recipe.geometry.crop.slice(), W: cr.width, H: cr.height };
+  }, true);
+  stage.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    f.x = e.clientX; f.y = e.clientY;
+    if (!pin || fingers.size < 2) return;
+    const [a, b] = [...fingers.values()], g = S.recipe.geometry;
+    const [x, y, w, hh] = pin.crop;
+    const s = clamp(Math.hypot(a.x - b.x, a.y - b.y) / pin.d0, Math.max(0.03 / w, 0.03 / hh), Math.min(1 / w, 1 / hh));
+    const nw = w * s, nh = hh * s;
+    const cx = x + w / 2 + ((a.x + b.x) / 2 - pin.mx) / pin.W, cy = y + hh / 2 + ((a.y + b.y) / 2 - pin.my) / pin.H;
+    const cand = [clamp(cx - nw / 2, 0, 1 - nw), clamp(cy - nh / 2, 0, 1 - nh), nw, nh];
+    g.crop = cropValid(cand, g.angle) ? cand : fitCrop(cand, g.angle);
+    drawCropOverlay();
+  }, true);
+  const fingerUp = (e) => {
+    if (!fingers.delete(e.pointerId)) return;
+    if (pin && fingers.size < 2) { pin = null; rememberCrop(); }
+  };
+  stage.addEventListener('pointerup', fingerUp, true);
+  stage.addEventListener('pointercancel', fingerUp, true);
   svg.addEventListener('pointerdown', (e) => {
     const hnd = e.target.getAttribute?.('data-h');
-    if (!hnd) return;
+    if (!hnd || pin) return;
     e.preventDefault();
     const cr = canvas.getBoundingClientRect();
     st = { hnd, x: e.clientX, y: e.clientY, crop: S.recipe.geometry.crop.slice(), W: cr.width, H: cr.height };

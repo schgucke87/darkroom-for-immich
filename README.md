@@ -48,7 +48,7 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   offener Blende – Tiefe per KI aus dem Foto geschätzt, Fokuspunkt per Klick, live in der Vorschau
 - **KI-Retusche:** störende Objekte wegmalen (*Reparieren → Entfernen (KI)*, LaMa) und KI-Masken
   **Himmel** und **Motiv** für lokale Anpassungen
-- **Zuschneiden & Ausrichten:** freies und festes Seitenverhältnis, Gerade-Ausrichten mit automatischer Begrenzung, 90°-Drehen, Spiegeln
+- **Zuschneiden & Ausrichten:** Seitenverhältnis standardmäßig *Original* (ist das Foto schon auf ein anderes zugeschnitten, steht dieses bzw. *Frei* da), frei oder fest; mit zwei Fingern lässt sich der Rahmen verschieben und größer/kleiner ziehen (das Seitenverhältnis bleibt); Gerade-Ausrichten mit automatischer Begrenzung, 90°-Drehen, Spiegeln
 - Vorher/Nachher, Verlauf mit Rückgängig/Wiederholen, Vorgaben (eigene speichern), Einstellungen kopieren/einfügen, Histogramm mit Clipping-Anzeige
 - Automatische Entwürfe: Ungespeicherte Änderungen bleiben pro Foto erhalten, auch nach einem
   Neustart, und werden beim nächsten Öffnen wiederhergestellt. „Speichern“ speichert immer nur das
