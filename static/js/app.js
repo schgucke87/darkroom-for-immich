@@ -1241,6 +1241,7 @@ function updateSelBar() {
   $('#sel-denoise').disabled = !n;
   $('#sel-delorig').disabled = !n;
   $('#sel-versions').disabled = !n;
+  $('#sel-delete').disabled = !n;
   $('#sel-compare').disabled = n < 2 || n > 4;
   $('#sel-compare').title = n > 4 ? 'Bis zu 4 Fotos vergleichen' : 'Ausgewählte Fotos nebeneinander vergleichen (C)';
 }
@@ -1286,6 +1287,53 @@ $('#sel-export').addEventListener('click', () => { const ids = photoIds([...S.se
 $('#sel-merge').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Zusammenfügen'); if (ids.length >= 2) mergeDialog(ids); });
 $('#sel-denoise').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Entrauschen'); if (ids.length) denoiseDialog(ids); });
 $('#sel-delorig').addEventListener('click', () => { if (S.sel.size) deleteOriginalsDialog([...S.sel]); });
+$('#sel-delete').addEventListener('click', () => { if (S.sel.size) deletePhotosDialog([...S.sel]); });
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Delete' || S.view !== 'library' || !S.selecting || !S.sel.size) return;
+  if (!$('#modal').classList.contains('hidden') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  e.preventDefault();
+  deletePhotosDialog([...S.sel]);
+});
+
+// "Löschen": the selected photos into Immich's trash - a tile with its whole stack and its versions
+async function deletePhotosDialog(ids) {
+  modal([h('h3', {}, 'Fotos löschen'), h('p', { class: 'hint' }, h('span', { class: 'spinner' }), ' Prüfe Stapel und Versionen…')]);
+  let res;
+  try { res = await api('/api/delete/check', { method: 'POST', json: { ids } }); } catch (e) { modal(null); toast('Prüfung fehlgeschlagen: ' + e.message, { error: true }); return; }
+  const cancel = h('button', { onclick: () => modal(null) }, res.photos ? 'Abbrechen' : 'Schließen');
+  const ext = res.externalCount ? h('p', { class: 'hint' }, `${res.externalCount} ${res.externalCount === 1 ? 'Foto liegt' : 'Fotos liegen'} in einer externen Bibliothek und ${res.externalCount === 1 ? 'bleibt' : 'bleiben'} (Löschen gibt dort keinen Platz frei): ${res.external.slice(0, 5).join(', ')}${res.externalCount > 5 ? ' …' : ''}`) : null;
+  if (!res.photos) { modal([h('h3', {}, 'Nichts zu löschen'), ext, h('div', { class: 'actions' }, cancel)]); return; }
+  const P = (n) => `${n} ${n === 1 ? 'Foto' : 'Fotos'}`, F = (n) => `${n} ${n === 1 ? 'Datei' : 'Dateien'}`;
+  const extra = res.files - res.photos;
+  const go = h('button', { class: 'danger', id: 'del-go' }, `${F(res.files)} in den Papierkorb`);
+  const status = h('div', { class: 'hint' });
+  go.addEventListener('click', async () => {
+    go.disabled = true; cancel.disabled = true;
+    status.replaceChildren(h('span', { class: 'spinner' }), ' Wird verschoben…');
+    try {
+      const r = await api('/api/delete', { method: 'POST', json: { ids } });
+      modal(null);
+      setSelecting(false);
+      toast(`${P(r.photos)} gelöscht (${F(r.trashed)}) – im Papierkorb von Immich wiederherstellbar.${r.warnings?.length ? ' Hinweise: ' + r.warnings.join('; ') : ''}`, { ms: 8000 });
+      loadGrid(true);
+    } catch (e) {
+      status.textContent = 'Fehler: ' + e.message;
+      go.disabled = false; cancel.disabled = false;
+    }
+  });
+  modal([
+    h('h3', {}, `${P(res.photos)} löschen?`),
+    h('p', {}, extra > 0
+      ? `Mit ihren Stapeln und gespeicherten Versionen sind das ${F(res.files)}${res.raws ? `, davon ${res.raws} RAW` : ''}${res.versions ? ` und ${res.versions} ${res.versions === 1 ? 'Version' : 'Versionen'}` : ''} – zusammen ${fmtMB(res.bytes)}.`
+      : `${F(res.files)}${res.raws ? `, davon ${res.raws} RAW` : ''} – zusammen ${fmtMB(res.bytes)}.`),
+    h('ul', { class: 'hint' },
+      h('li', {}, 'Alles kommt in den Papierkorb von Immich und lässt sich dort wiederherstellen, bis er geleert wird.'),
+      extra > 0 ? h('li', {}, 'Nur einzelne Dateien eines Stapels löschen: „Versionen…“ in der Auswahl.') : null),
+    ext, status,
+    h('div', { class: 'actions' }, cancel, go),
+  ]);
+  setTimeout(() => go.focus(), 30);
+}
 $('#sel-versions').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Versionen'); if (ids.length) versionsDialog(ids); });
 
 // "Originale löschen": the originals of the selected photos go to the Immich

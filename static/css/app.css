@@ -1297,3 +1297,5 @@ body.selecting .grid.list .cell.row .c-pick .pick, .grid.list .cell.row:hover .c
 #aspect-toggle.square .ar-sq { display: inline; }
 #aspect-toggle.square .ar-orig { display: none; }
 body.lib-list #aspect-toggle { display: none; }
+
+.sel-bar button.sel-danger:not(:disabled) { color: #ff8a8a; border-color: rgba(255, 107, 107, .45); }

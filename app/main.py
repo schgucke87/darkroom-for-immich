@@ -1801,6 +1801,105 @@ async def families(body: dict = Body(...)):
     return {"families": uniq}
 
 
+async def _delete_plan(ids: list[str]) -> dict:
+    """What deleting the selected photos takes: a tile stands for its whole stack (RAW, JPEG,
+    versions …) and an original for its saved versions. Photos of external libraries stay
+    (deleting them frees nothing, Immich would find them again)."""
+    files: dict[str, dict] = {}
+    metas: dict[str, dict] = {}
+    external, stacks, photos = [], set(), 0
+    sem = asyncio.Semaphore(6)
+
+    async def meta_of(i):
+        if i not in metas:
+            async with sem:
+                metas[i] = await immich.get_metadata(i, META_KEY) or {}
+        return metas[i]
+
+    for sel in ids:
+        _draft_path(sel)  # validates the id
+        try:
+            a = await immich.asset(sel)
+        except ImmichError:
+            continue
+        if a.get("isTrashed"):
+            continue
+        if a.get("libraryId"):
+            external.append(a.get("originalFileName") or sel)
+            continue
+        photos += 1
+        group = {sel: a}
+        sid = (a.get("stack") or {}).get("id")
+        if sid:
+            try:
+                st = await immich.stack(sid)
+                stacks.add(sid)
+                for m in st.get("assets") or []:
+                    if not m.get("isTrashed") and not m.get("libraryId"):
+                        group[m["id"]] = m
+            except ImmichError:
+                pass
+        for m in list(group):
+            for v in await _live_versions(await meta_of(m)):
+                if v["editId"] not in group:
+                    try:
+                        b = await immich.asset(v["editId"])
+                        if not b.get("isTrashed"):
+                            group[v["editId"]] = b
+                    except ImmichError:
+                        pass
+        files.update(group)
+    # a version whose original stays: deleted as a version (the original's list is updated)
+    alone = []
+    for i in files:
+        src = (await meta_of(i)).get("sourceId")
+        if src and src != i and src not in files:
+            alone.append((src, i))
+    versions = sum(1 for i in files if metas.get(i, {}).get("sourceId"))
+    return {"files": files, "alone": alone, "external": external, "stacks": stacks, "photos": photos, "versions": versions}
+
+
+@app.post("/api/delete/check")
+async def delete_check(body: dict = Body(...)):
+    ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:5000]
+    p = await _delete_plan(ids)
+    fs = p["files"].values()
+    return {"photos": p["photos"], "files": len(p["files"]), "raws": sum(1 for a in fs if FR.is_raw(a)),
+            "versions": p["versions"],
+            "bytes": sum(((a.get("exifInfo") or {}).get("fileSizeInByte") or 0) for a in fs),
+            "external": p["external"][:50], "externalCount": len(p["external"])}
+
+
+@app.post("/api/delete")
+async def delete_photos(body: dict = Body(...)):
+    """The selected photos into Immich's trash (restorable there), with their stacks and
+    saved versions; drafts of them go too."""
+    ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:5000]
+    p = await _delete_plan(ids)
+    alone = {e for _, e in p["alone"]}
+    bulk = [i for i in p["files"] if i not in alone]
+    warnings, done = [], 0
+    for src, e in p["alone"]:
+        try:
+            await delete_version(src, e)
+            done += 1
+        except Exception as ex:
+            warnings.append(f"{p['files'][e].get('originalFileName')}: {getattr(ex, 'detail', ex)}")
+    for k in range(0, len(bulk), 200):
+        await immich.trash(bulk[k:k + 200])
+        done += len(bulk[k:k + 200])
+    for i in p["files"]:
+        _draft_path(i).unlink(missing_ok=True)
+    for sid in p["stacks"]:
+        try:
+            await immich.delete_stack(sid)
+        except Exception:
+            pass  # gone with its photos
+    _stacks_changed()
+    log.info("deleted %d photos (%d files)", p["photos"], done)
+    return {"photos": p["photos"], "trashed": done, "external": len(p["external"]), "warnings": warnings}
+
+
 @app.post("/api/families/delete")
 async def families_delete(body: dict = Body(...)):
     """Delete photos picked in the overview: saved versions as versions, other photos of a
