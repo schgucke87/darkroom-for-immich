@@ -2845,18 +2845,54 @@ function fitInfo() {
   const sc = S.px.fullW / S.px.w;
   const fullW = pw * sc, fullH = ph * sc; // full-res output px
   const sw = stage.clientWidth, sh = stage.clientHeight - fsH(stage);
-  const pad = S.tool === 'crop' ? 40 : 16;
+  const pad = S.tool === 'crop' ? (S.mobile ? 24 : 40) : 16;
   return { fullW, fullH, sw, sh, fitZ: Math.min((sw - 2 * pad) / fullW, (sh - 2 * pad) / fullH) };
+}
+/** crop on a touch screen: the frame always as big as the view allows, the photo zoomed to it */
+function cropFillView() {
+  const { fullW, fullH, sw, sh } = fitInfo();
+  const pad = S.mobile ? 24 : 40;
+  const [x, y, w, hh] = S.recipe.geometry.crop;
+  return { z: Math.min((sw - 2 * pad) / (w * fullW), (sh - 2 * pad) / (hh * fullH)), c: [x + w / 2, y + hh / 2] };
+}
+/** after a corner was dragged: the frame grows back to full size, the photo zooms along */
+function cropRefit() {
+  const from = S.cropView, to = cropFillView(), t0 = performance.now();
+  if (!from) { layout(); draw(); return; }
+  const step = (t) => {
+    if (S.tool !== 'crop') { S.cropView = null; return; }
+    const k = Math.min(1, (t - t0) / 220), e = 1 - (1 - k) ** 3;
+    S.cropView = k < 1 ? { z: from.z * (to.z / from.z) ** e, c: [from.c[0] + (to.c[0] - from.c[0]) * e, from.c[1] + (to.c[1] - from.c[1]) * e] } : null;
+    layout(); draw();
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+/** where the whole photo is on the screen (in crop mode it may be bigger than the view) */
+function imgRect() {
+  const cr = canvas.getBoundingClientRect();
+  const W = cr.width / (viewRect[2] - viewRect[0]), H = cr.height / (viewRect[3] - viewRect[1]);
+  return { left: cr.left - viewRect[0] * W, top: cr.top - viewRect[1] * H, width: W, height: H };
 }
 function layout() {
   if (!S.px || S.view !== 'develop') return;
   const { fullW, fullH, sw, sh, fitZ } = fitInfo();
   const dpr = window.devicePixelRatio || 1;
   let cw, chh, left, top;
-  const z = S.zoom === 'fit' || S.tool === 'crop' ? fitZ : S.zoom;
+  let z = S.zoom === 'fit' || S.tool === 'crop' ? fitZ : S.zoom;
+  const fill = S.tool === 'crop' && S.cropFill;
+  if (fill) { // the crop fills the view, in its middle: the photo zoomed and moved to it
+    const v = S.cropView || cropFillView();
+    z = v.z; S.center = v.c.slice();
+  }
   S.curZ = z;
   const dispW = fullW * z, dispH = fullH * z;
-  if (dispW <= sw && dispH <= sh) {
+  if (fill) {
+    const ix = sw / 2 - S.center[0] * dispW, iy = sh / 2 - S.center[1] * dispH; // the whole photo's place
+    const l = Math.max(0, ix), t = Math.max(0, iy), r = Math.min(sw, ix + dispW), b = Math.min(sh, iy + dispH);
+    cw = Math.max(1, r - l); chh = Math.max(1, b - t); left = l; top = t;
+    viewRect = [(l - ix) / dispW, (t - iy) / dispH, (l - ix + cw) / dispW, (t - iy + chh) / dispH];
+  } else if (dispW <= sw && dispH <= sh) {
     cw = dispW; chh = dispH; left = (sw - cw) / 2; top = (sh - chh) / 2; viewRect = [0, 0, 1, 1];
     S.center = [0.5, 0.5];
   } else {
@@ -3800,7 +3836,7 @@ function buildPanels() {
     h('div', { class: 'row gap' }, h('span', { class: 'muted' }, 'Seitenverhältnis'), aspectSel),
     slider('geometry.angle', 'Winkel', -45, 45, 0.1, { onRefresh: () => {} }),
     h('div', { class: 'hint d-only' }, 'Im Werkzeug: Rahmen ziehen, Ecken/Kanten anpassen. Enter übernimmt, Esc bricht ab.'),
-    h('div', { class: 'hint m-only' }, 'Rahmen verschieben oder an Ecken und Kanten ziehen, mit zwei Fingern verschieben und größer/kleiner ziehen. Für den Winkel waagerecht über den Regler wischen.'),
+    h('div', { class: 'hint m-only' }, 'Foto im Rahmen verschieben, mit zwei Fingern hinein- und herauszoomen, an Ecken und Kanten ziehen. Für den Winkel waagerecht über den Regler wischen.'),
   ], resetGroup(['geometry'], 'Zuschnitt zurückgesetzt')), 'crop'));
 }
 
@@ -3897,7 +3933,7 @@ function makeCurveEditor(cv) {
 // ====================================================================== tools
 function setTool(t) {
   if (S.tool === 'crop' && t !== 'crop') commit('Zuschnitt');
-  if (t === 'crop') { S.cropBackup = clone(S.recipe.geometry); syncAspect(); }
+  if (t === 'crop') { S.cropBackup = clone(S.recipe.geometry); syncAspect(); S.cropFill = S.mobile || coarse.matches; S.cropView = null; }
   S.tool = t;
   stage.classList.toggle('pick', t === 'wb' || t === 'focus');
   $('#overlay').classList.toggle('hidden', t !== 'crop');
@@ -5306,7 +5342,7 @@ const angleWatcher = () => {
 function drawCropOverlay() {
   const svg = $('#overlay');
   if (S.tool !== 'crop' || !S.px) { svg.innerHTML = ''; return; }
-  const sr = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+  const sr = stage.getBoundingClientRect(), cr = imgRect();
   const ox = cr.left - sr.left, oy = cr.top - sr.top, W = cr.width, Hh = cr.height;
   const [x, y, w, hh] = S.recipe.geometry.crop;
   const X = ox + x * W, Y = oy + y * Hh, CW = w * W, CH = hh * Hh;
@@ -5333,7 +5369,7 @@ function drawCropOverlay() {
 (() => {
   const svg = $('#overlay');
   let st = null;
-  // two fingers (anywhere on the photo): move the frame and make it bigger or smaller, in its aspect ratio
+  // two fingers (anywhere on the photo): the frame stays, the photo zooms and moves under it
   const fingers = new Map();
   let pin = null;
   stage.addEventListener('pointerdown', (e) => {
@@ -5341,24 +5377,31 @@ function drawCropOverlay() {
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (fingers.size !== 2) return;
     e.preventDefault();
-    st = null; // a frame drag with the first finger becomes the two-finger gesture
-    const [a, b] = [...fingers.values()], cr = canvas.getBoundingClientRect();
-    pin = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
-      crop: S.recipe.geometry.crop.slice(), W: cr.width, H: cr.height };
+    if (st && S.cropView) { S.cropView = null; } // a frame drag with the first finger becomes the gesture
+    st = null;
+    if (!S.cropFill) { S.cropFill = true; layout(); draw(); }
+    const [a, b] = [...fingers.values()], F = $('#overlay .frame')?.getBoundingClientRect();
+    if (!F || !F.width) return;
+    const [x, y, w, hh] = S.recipe.geometry.crop, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    // the point of the photo between the fingers
+    pin = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), F, crop: [x, y, w, hh],
+      px: x + ((mx - F.left) / F.width) * w, py: y + ((my - F.top) / F.height) * hh };
   }, true);
   stage.addEventListener('pointermove', (e) => {
     const f = fingers.get(e.pointerId);
     if (!f) return;
     f.x = e.clientX; f.y = e.clientY;
     if (!pin || fingers.size < 2) return;
-    const [a, b] = [...fingers.values()], g = S.recipe.geometry;
-    const [x, y, w, hh] = pin.crop;
-    const s = clamp(Math.hypot(a.x - b.x, a.y - b.y) / pin.d0, Math.max(0.03 / w, 0.03 / hh), Math.min(1 / w, 1 / hh));
-    const nw = w * s, nh = hh * s;
-    const cx = x + w / 2 + ((a.x + b.x) / 2 - pin.mx) / pin.W, cy = y + hh / 2 + ((a.y + b.y) / 2 - pin.my) / pin.H;
-    const cand = [clamp(cx - nw / 2, 0, 1 - nw), clamp(cy - nh / 2, 0, 1 - nh), nw, nh];
+    const [a, b] = [...fingers.values()], g = S.recipe.geometry, F = pin.F;
+    const [, , w0, h0] = pin.crop;
+    // apart = zoom in (a smaller part of the photo fills the frame), together = zoom out (at most the whole photo)
+    const s = clamp(Math.hypot(a.x - b.x, a.y - b.y) / pin.d0, Math.max(w0, h0), Math.min(w0 / 0.03, h0 / 0.03));
+    const w = w0 / s, hh = h0 / s;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const x = pin.px - ((mx - F.left) / F.width) * w, y = pin.py - ((my - F.top) / F.height) * hh;
+    const cand = [clamp(x, 0, 1 - w), clamp(y, 0, 1 - hh), w, hh];
     g.crop = cropValid(cand, g.angle) ? cand : fitCrop(cand, g.angle);
-    drawCropOverlay();
+    layout(); draw();
   }, true);
   const fingerUp = (e) => {
     if (!fingers.delete(e.pointerId)) return;
@@ -5370,8 +5413,10 @@ function drawCropOverlay() {
     const hnd = e.target.getAttribute?.('data-h');
     if (!hnd || pin) return;
     e.preventDefault();
-    const cr = canvas.getBoundingClientRect();
+    const cr = imgRect();
     st = { hnd, x: e.clientX, y: e.clientY, crop: S.recipe.geometry.crop.slice(), W: cr.width, H: cr.height };
+    // full-size frame: the photo holds still while a corner or edge is dragged
+    if (S.cropFill && hnd !== 'move') S.cropView = { z: S.curZ, c: S.center.slice() };
     svg.setPointerCapture(e.pointerId);
   });
   svg.addEventListener('pointermove', (e) => {
@@ -5382,13 +5427,16 @@ function drawCropOverlay() {
     let x2 = x + w, y2 = y + hh;
     const MIN = 0.03;
     if (st.hnd === 'move') {
-      const nx = clamp(x + dx, 0, 1 - w), ny = clamp(y + dy, 0, 1 - hh);
+      // full-size frame: the photo follows the finger under the frame (the frame moves the other way over the photo)
+      const k = S.cropFill ? -1 : 1;
+      const nx = clamp(x + k * dx, 0, 1 - w), ny = clamp(y + k * dy, 0, 1 - hh);
       // slide as far as allowed
       let lo = 0, hi = 1;
       const cand = (t) => [x + (nx - x) * t, y + (ny - y) * t, w, hh];
       if (cropValid(cand(1), g.angle)) lo = 1;
       else for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (cropValid(cand(m), g.angle)) lo = m; else hi = m; }
       g.crop = cand(lo);
+      if (S.cropFill) { layout(); draw(); return; }
     } else {
       if (st.hnd.includes('w')) x = Math.min(x2 - MIN, x + dx);
       if (st.hnd.includes('e')) x2 = Math.max(x + MIN, x2 + dx);
@@ -5420,7 +5468,7 @@ function drawCropOverlay() {
     }
     drawCropOverlay();
   });
-  const end = () => { if (st) { st = null; rememberCrop(); } };
+  const end = () => { if (st) { st = null; rememberCrop(); if (S.cropView) cropRefit(); } };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
 })();
@@ -6405,7 +6453,7 @@ function init() {
   // keep crop valid when the angle slider moves
   const angleCtl = controlsByPath['geometry.angle'];
   const origRefresh = angleCtl.refresh;
-  angleCtl.refresh = () => { angleWatcher(); origRefresh(); if (S.tool === 'crop') drawCropOverlay(); };
+  angleCtl.refresh = () => { angleWatcher(); origRefresh(); if (S.tool === 'crop') { if (S.cropFill) { layout(); draw(); } else drawCropOverlay(); } };
   new ResizeObserver(() => { layout(); draw(); }).observe(stage);
   checkStatus();
   srvLoad.start();
