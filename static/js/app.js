@@ -592,6 +592,7 @@ const LIST_COLS = [
   { key: 'type', label: 'Typ', cls: 'c-type' },
   { key: 'size', label: 'Größe', cls: 'c-size num' },
   { key: 'dims', label: 'Pixel', cls: 'c-dims num' },
+  { key: 'mp', label: 'MP', cls: 'c-mp num', title: 'Megapixel' },
   { key: 'camera', label: 'Kamera', cls: 'c-cam' },
   { key: 'lens', label: 'Objektiv', cls: 'c-lens' },
   { key: 'exp', label: 'Aufnahme', cls: 'c-exp' },
@@ -602,7 +603,7 @@ const place = (a) => [a.city, a.country].filter(Boolean).join(', ');
 const camera = (a) => { const mk = a.make || '', md = a.model || ''; return md.toLowerCase().startsWith(mk.toLowerCase()) ? md : `${mk} ${md}`.trim(); };
 const SORT_VAL = {
   name: (a) => a.name || '', date: (a) => a.date || '', type: (a) => extOf(a.name), size: (a) => a.size ?? null,
-  dims: (a) => (a.w && a.h ? a.w * a.h : null), camera: (a) => camera(a), lens: (a) => a.lens || '',
+  dims: (a) => (a.w && a.h ? a.w * a.h : null), mp: (a) => (a.w && a.h ? a.w * a.h : null), camera: (a) => camera(a), lens: (a) => a.lens || '',
   exp: (a) => a.iso ?? null, rating: (a) => (a.favorite ? 0.5 : 0) + (a.rating ?? 0), place: (a) => place(a),
 };
 const listClientSort = () => S.lib.sort.key !== 'date' || S.lib.sort.dir !== S.lib.order;
@@ -623,7 +624,7 @@ function listHead() {
   const { key, dir } = S.lib.sort;
   return h('div', { class: 'list-head' }, h('span', { class: 'c-pick' }), h('span', { class: 'c-thumb' }),
     ...LIST_COLS.map((c) => {
-      const b = h('button', { class: c.cls + (c.key === key ? ' on' : ''), 'data-sort': c.key, title: `Nach „${c.label}“ sortieren` },
+      const b = h('button', { class: c.cls + (c.key === key ? ' on' : ''), 'data-sort': c.key, title: `Nach „${c.title || c.label}“ sortieren` },
         c.label, c.key === key ? h('span', { class: 'arr' }, dir === 'asc' ? ' ▲' : ' ▼') : null);
       b.addEventListener('click', () => setSort(c.key));
       return b;
@@ -631,7 +632,7 @@ function listHead() {
 }
 function setSort(key) {
   const L = S.lib, s = L.sort;
-  const down = ['date', 'size', 'dims', 'rating', 'exp'].includes(key); // the most / newest first
+  const down = ['date', 'size', 'dims', 'mp', 'rating', 'exp'].includes(key); // the most / newest first
   L.sort = { key, dir: s.key === key ? (s.dir === 'asc' ? 'desc' : 'asc') : down ? 'desc' : 'asc' };
   localStorage.setItem('darkroom-list-sort', JSON.stringify(L.sort));
   if (!L.next || L.items.length >= LIST_CAP) { relayGrid(); return; } // everything is here: sort it here
@@ -660,7 +661,8 @@ function listRow(a) {
     h('span', { class: 'c-date' }, dt),
     h('span', { class: 'c-type' }, extOf(a.name)),
     h('span', { class: 'c-size num' }, fmtSize(a.size)),
-    h('span', { class: 'c-dims num', title: mp ? `${mp.toFixed(1)} Megapixel` : '' }, a.w && a.h ? `${a.w} × ${a.h}` : ''),
+    h('span', { class: 'c-dims num' }, a.w && a.h ? `${a.w} × ${a.h}` : ''),
+    h('span', { class: 'c-mp num', title: mp ? `${mp.toFixed(2).replace('.', ',')} Megapixel` : '' }, mp ? (mp < 1 ? mp.toFixed(2) : mp.toFixed(1)).replace('.', ',') : ''),
     h('span', { class: 'c-cam' }, camera(a)),
     h('span', { class: 'c-lens' }, a.lens || ''),
     h('span', { class: 'c-exp' }, fmtExp(a)),

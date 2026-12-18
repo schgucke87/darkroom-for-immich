@@ -52,6 +52,7 @@ const first = (await rows()).length;
 ok(first >= 250 && first < total, `first page only (${first} of ${total})`);
 await page.screenshot({ path: `${out}/listview.png` });
 
+ok(/5202 × 3464/.test(r0) && /\b18,0\b/.test(r0), 'pixels and megapixels');
 // sorting by size needs every photo: loaded on, then sorted
 await page.click('.list-head [data-sort="size"]');
 await page.waitForFunction((n) => document.querySelectorAll('#grid .cell.row').length === n, total, { timeout: 60000 });
@@ -63,6 +64,10 @@ ok(/▼/.test(await page.textContent('.list-head [data-sort="size"]')), 'arrow a
 await page.click('.list-head [data-sort="size"]');
 ids = await rows();
 ok(sizeOf[ids[0]] === Math.min(...Object.values(sizeOf)) && ids.length === total, 'size again: smallest first');
+await page.click('.list-head [data-sort="mp"]');
+ids = await rows();
+const px = await page.$$eval('#grid .cell.row .c-mp', (l) => l.map((x) => parseFloat(x.textContent.replace(',', '.')) || 0));
+ok(px.length === total && px[0] >= 18 && px.every((p, i) => !i || px[i - 1] >= p), 'megapixels: most first ' + px.slice(0, 3));
 await page.click('.list-head [data-sort="name"]');
 ids = await rows();
 const names = ids.map((i) => nameOf[i]);

@@ -219,7 +219,7 @@ Sie greift über die Immich-API auf deine Bibliothek zu. Das **Original bleibt i
     (z. B. für HDR, Bewerten, Export).
   - *Raster* – alle Fotos ohne Tagesgruppen.
   - *Liste* (nur am Computer) – eine Zeile je Foto: Miniatur, Dateiname (mit RAW/Stapel/Entwurf/XMP),
-    Aufnahmedatum, Typ, Dateigröße, Pixel, Kamera, Objektiv, Aufnahmedaten (Blende, Zeit, ISO,
+    Aufnahmedatum, Typ, Dateigröße, Pixel, Megapixel, Kamera, Objektiv, Aufnahmedaten (Blende, Zeit, ISO,
     Brennweite), Bewertung/Favorit und Ort. Maus über die Miniatur zeigt das Foto groß. Ein Klick
     auf eine Spaltenüberschrift sortiert danach, ein zweiter dreht die Richtung (▲/▼; wird gemerkt).
     Nach Datum sortiert Immich, Seite für Seite. Für jede andere Spalte lädt Darkroom erst alle

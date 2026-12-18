@@ -1261,7 +1261,7 @@ body.mobile .seg .vs-list { display: none; }
 body.lib-list .lib-bar .size-ctl { display: none; }
 
 /* list view */
-.grid.list { display: block; --list-cols: 26px 56px minmax(180px, 2.2fr) 128px 48px 76px 96px minmax(130px, 1.3fr) minmax(110px, 1.3fr) minmax(150px, 1.3fr) 80px minmax(90px, 1fr); }
+.grid.list { display: block; --list-cols: 26px 56px minmax(180px, 2.2fr) 128px 48px 76px 96px 48px minmax(130px, 1.3fr) minmax(110px, 1.3fr) minmax(150px, 1.3fr) 80px minmax(90px, 1fr); }
 .grid.list .list-head, .grid.list .cell.row { display: grid; grid-template-columns: var(--list-cols); align-items: center; gap: 0 10px; }
 .grid.list .list-head { position: sticky; top: -12px; z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 4px; }
 .grid.list .list-head button { background: none; border: 0; padding: 2px 0; text-align: left; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
