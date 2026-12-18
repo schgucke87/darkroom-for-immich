@@ -954,6 +954,113 @@ async def search(body: dict = Body(...)):
     return {"items": items, "nextPage": next_page}
 
 
+# ---------------------------------------------------------------- every background task in one list
+_task_seen: dict[str, dict] = {}  # key -> {"run": seen running, "end": first seen finished}
+_tasks_cleared = {"t": 0.0}
+TASK_KEEP = 1800  # finished tasks stay in the list for half an hour
+
+
+def _task_state(key: str, running: bool, job: bool = False) -> float | None:
+    """when a task finished (None while it runs). Tool scans only count once they were seen
+    running here (their state lies around from earlier runs); jobs exist only once started."""
+    s = _task_seen.setdefault(key, {"run": False, "end": None})
+    if running:
+        s.update(run=True, end=None)
+        return None
+    if not (s["run"] or job):
+        return 0.0
+    if s["end"] is None:
+        s["end"] = time.time()
+    return s["end"]
+
+
+def _all_tasks() -> list[dict]:
+    out = []
+
+    def add(key, kind, label, running, *, job=False, failed=False, progress=None, text="", **extra):
+        end = _task_state(key, running, job)
+        if end == 0.0 or (end and (time.time() - end > TASK_KEEP or end <= _tasks_cleared["t"])):
+            return
+        state = "running" if running else "failed" if failed else "done"
+        out.append({"key": key, "kind": kind, "label": label, "state": state, "end": end,
+                    "progress": None if progress is None else max(0.0, min(1.0, float(progress))), "text": text, **extra})
+
+    def frac(d, t):
+        return d / t if t else None
+
+    for j in list(merges.jobs.values()):
+        kind = j.get("kind")
+        label = {"denoise": "Entrauschen", "hdr": "HDR zusammenfügen", "pano": "Panorama zusammenfügen"}.get(kind, "Zusammenfügen")
+        run = j["state"] in ("queued", "running")
+        n = j.get("total") or 0
+        if run:
+            text = (j.get("step") or "") + (f" · {j.get('done', 0)} von {n}" if kind == "denoise" and n > 1 else "")
+        else:
+            text = j.get("error") or (f"{n} Fotos" if n > 1 else j.get("name") or "")
+        opn = [x for x in (j.get("newIds") or ([j["newId"]] if j.get("newId") else [])) if x]
+        add(f"merge-{j['id']}", kind or "merge", label, run, job=True, failed=j["state"] == "failed",
+            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued")
+    for j in list(downloads.jobs.values()):
+        run = j["state"] in ("queued", "running")
+        add(f"dl-{j['id']}", "export", "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
+            progress=frac(j["done"], j["total"]), text=f"{j['done']} von {j['total']}" + (f" · {len(j['errors'])} Fehler" if j.get("errors") else ""),
+            file=f"/api/download/{j['id']}/file" if j["state"] == "done" else None, name=j.get("name"))
+    for j in list(video_jobs.jobs.values()):
+        run = j["state"] in ("queued", "running")
+        res = j.get("result") or {}
+        add(f"video-{j['id']}", "video", "Video speichern", run, job=True, failed=j["state"] in ("failed", "error"),
+            progress=j.get("progress"), text=j.get("error") or j.get("step") or "", open=[x for x in [res.get("editId") if isinstance(res, dict) else None] if x])
+    st = rot_scan.state
+    add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
+    add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
+        progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
+    st = fake_scan.state
+    add("fake-scan", "scan", "Falsche RAWs: Suche", st["running"], failed=bool(st.get("error")), tool="fakeraw",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or (f"{st['done']} von {st['total']}" if st["running"] else f"{len(st.get('items') or [])} gefunden"))
+    add("fake-fix", "fix", "Falsche RAWs: Korrigieren", _fakefix["running"], failed=bool(_fakefix.get("failed")), tool="fakeraw",
+        progress=frac(_fakefix["done"], _fakefix["total"]), text=f"{_fakefix['done']} von {_fakefix['total']}")
+    st = importer.state
+    add("imp-scan", "scan", "Import: Ordner prüfen", st["running"], failed=bool(st.get("error")), tool="import",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Dateien"))
+    st = importer.apply_state
+    add("imp-apply", "import", "Import nach Immich", st["running"], failed=bool(st.get("failed")), tool="import",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=f"{st.get('done', 0)} von {st.get('total', 0)}" + (f" · {len(st['failed'])} fehlgeschlagen" if st.get("failed") else ""))
+    add("presets", "scan", "XMP/AAE neu einlesen", _refresh["running"], tool="import",
+        progress=frac(_refresh.get("done", 0), _refresh.get("total", 0)), text=f"{_refresh.get('done', 0)} von {_refresh.get('total', 0)}")
+    order = {"running": 0, "failed": 1, "done": 2}
+    out.sort(key=lambda t: (order[t["state"]], -(t["end"] or 0)))
+    return out
+
+
+_TASK_STARTS = {"/api/fakeraw/scan": "fake-scan", "/api/fakeraw/fix": "fake-fix", "/api/import/scan": "imp-scan",
+                "/api/import/apply": "imp-apply", "/api/import/refresh-presets": "presets",
+                "/api/rotation/scan": "rot-scan", "/api/rotation/fix": "rot-fix"}
+
+
+@app.middleware("http")
+async def _note_task_start(request: Request, call_next):
+    """a tool's scan or fix started: in the task list even when it ends before anyone asks"""
+    resp = await call_next(request)
+    key = _TASK_STARTS.get(request.url.path) if request.method == "POST" else None
+    if key and resp.status_code < 400:
+        _task_seen[key] = {"run": True, "end": None}
+    return resp
+
+
+@app.get("/api/tasks")
+async def tasks_list():
+    """background tasks besides saving (that is /api/batch): what runs, what just finished"""
+    return {"tasks": _all_tasks()}
+
+
+@app.post("/api/tasks/clear")
+async def tasks_clear():
+    """take the finished ones off the list"""
+    _tasks_cleared["t"] = time.time()
+    return {"tasks": _all_tasks()}
+
+
 _buckets_cache: dict[str, tuple[float, list]] = {}
 
 

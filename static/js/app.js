@@ -52,9 +52,12 @@ async function api(path, opts = {}) {
     try { const j = await r.json(); msg = j.error || j.detail || msg; } catch { /* ignore */ }
     throw new Error(msg);
   }
+  // a background task was started: show it in the task list at once
+  if (o.method === 'POST' && TASK_START.test(path)) setTimeout(() => tasks.refresh(), 150);
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r;
 }
+const TASK_START = /^\/api\/(merge|denoise|download|video\/[^/]+\/export|rotation\/(scan|fix)|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
 
 function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   const t = $('#toast');
@@ -1686,11 +1689,8 @@ const jobs = {
   render() {
     const st = this.state;
     if (!st) return;
-    const el = $('#jobs');
     const total = st.pending + st.done + st.failed.length;
-    el.classList.toggle('hidden', !st.pending);
-    el.innerHTML = `<span class="spinner"></span>${S.mobile ? '' : 'Speichert '}${st.done + st.failed.length + 1}/${total}`;
-    el.title = `${st.pending} Foto(s) werden im Hintergrund in Immich gespeichert – antippen für die Warteschlange`;
+    renderTaskBadge();
     if (this.popOpen) this.renderPop();
     if (st.seq !== this.seq) {
       this.seq = st.seq;
@@ -1721,8 +1721,7 @@ Object.assign(jobs, {
     }
   },
   renderPop() {
-    const st = this.state, pop = $('#jobs-pop');
-    if (!st) return;
+    const st = this.state || { queue: [], failed: [], saved: [], pending: 0, done: 0 }, pop = $('#jobs-pop');
     const nm = (id) => st.names?.[id] || S.lib.items.find((a) => a.id === id)?.name || 'Foto';
     const row = (id, cls, status, extra) => h('div', { class: `jp-row ${cls}`, 'data-id': id },
       h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy' }),
@@ -1737,16 +1736,93 @@ Object.assign(jobs, {
     st.failed.slice().reverse().forEach((f) => rows.push(row(f.id, 'fail', `Fehlgeschlagen: ${f.error}`)));
     st.saved.slice(-8).reverse().forEach((id) => rows.push(row(id, 'ok', 'Gespeichert ✓')));
     pop.innerHTML = '';
-    pop.append(h('div', { class: 'jp-head' }, st.pending ? `Speichern: ${st.done + st.failed.length} von ${st.pending + st.done + st.failed.length} fertig` : 'Warteschlange leer',
-      h('button', { class: 'icon-btn jp-close', 'aria-label': 'Schließen', onclick: () => this.togglePop(false) }, '✕')),
-      rows.length ? h('div', { class: 'jp-list' }, ...rows) : h('div', { class: 'hint' }, 'Nichts zu speichern.'));
+    const tl = tasks.list, run = tl.filter((t) => t.state === 'running').length, fin = tl.length - run;
+    const head = run && st.pending ? `${run + 1} Aufgaben laufen` : run ? (run === 1 ? '1 Aufgabe läuft' : `${run} Aufgaben laufen`)
+      : st.pending ? `Speichern: ${st.done + st.failed.length} von ${st.pending + st.done + st.failed.length} fertig` : 'Hintergrundaufgaben';
+    pop.append(h('div', { class: 'jp-head' }, head,
+      h('button', { class: 'icon-btn jp-close', 'aria-label': 'Schließen', onclick: () => this.togglePop(false) }, '✕')));
+    const list = h('div', { class: 'jp-list' });
+    if (tl.length) list.append(...tl.map(taskRow));
+    if (rows.length) {
+      if (tl.length) list.append(h('div', { class: 'jp-sec' }, 'Speichern in Immich'));
+      list.append(...rows);
+    }
+    pop.append(tl.length || rows.length ? list : h('div', { class: 'hint jp-empty' }, 'Keine Hintergrundaufgaben.'));
+    if (fin) pop.append(h('div', { class: 'jp-foot' }, h('button', { class: 'small', id: 'jp-clear', onclick: async () => {
+      try { tasks.set((await api('/api/tasks/clear', { method: 'POST' })).tasks); } catch (e) { toast(e.message, { error: true }); }
+    } }, 'Fertige ausblenden')));
   },
 });
+// ---------------------------------------------------------------- other background tasks (denoise, merge, export, scans, import …)
+const TASK_ICON = { denoise: '✦', hdr: '◐', pano: '▭', merge: '◐', export: '⇩', video: '▶', scan: '⌕', fix: '↻', import: '⇪' };
+const tasks = {
+  list: [], timer: null, seen: new Map(), // key -> state last time (for the "fertig" message)
+  set(list) {
+    for (const t of list) {
+      const was = this.seen.get(t.key);
+      if (was === 'running' && t.state !== 'running' && !$('#modal:not(.hidden)')) {
+        toast(t.state === 'failed' ? `${t.label}: fehlgeschlagen – ${t.text}` : `${t.label}: fertig${t.text ? ' – ' + t.text : ''}`, { error: t.state === 'failed', ms: 6000 });
+        if (t.open?.length) S.lib.stale = true;
+      }
+      this.seen.set(t.key, t.state);
+    }
+    this.list = list;
+    renderTaskBadge();
+    if (jobs.popOpen) jobs.renderPop();
+    this.schedule();
+  },
+  async refresh() {
+    try { this.set((await api('/api/tasks')).tasks); } catch { this.schedule(); }
+  },
+  /** quick while something runs, now and then otherwise (tasks started on another device) */
+  schedule() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.refresh(), this.list.some((t) => t.state === 'running') ? 1500 : 20000);
+  },
+};
+function taskRow(t) {
+  const pct = t.progress != null ? Math.round(t.progress * 100) : null;
+  const acts = [];
+  if (t.state === 'done' && t.open?.length) acts.push(h('button', { class: 'small', onclick: (e) => { e.stopPropagation(); jobs.togglePop(false); S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${t.open[0]}`; } }, t.open.length > 1 ? `Öffnen (${t.open.length})` : 'Öffnen'));
+  if (t.state === 'done' && t.file) acts.push(h('a', { class: 'button small', href: t.file, download: t.name || '' }, 'Herunterladen'));
+  if (t.tool) acts.push(h('button', { class: 'small', onclick: (e) => { e.stopPropagation(); jobs.togglePop(false); location.hash = `#/tools/${t.tool}`; } }, 'Anzeigen'));
+  const status = t.state === 'running' ? (t.queued ? 'Wartet …' : t.text || 'Läuft …') : t.state === 'failed' ? `Fehlgeschlagen${t.text ? ': ' + t.text : ''}` : `Fertig${t.text ? ' · ' + t.text : ''}`;
+  return h('div', { class: `jp-row jp-task ${t.state === 'running' ? 'run' : t.state === 'failed' ? 'fail' : 'ok'}`, 'data-key': t.key },
+    t.state === 'done' && t.open?.length ? h('img', { src: `/api/thumb/${t.open[0]}`, alt: '', loading: 'lazy' })
+      : h('span', { class: 'jp-ico', 'aria-hidden': 'true' }, TASK_ICON[t.kind] || '•'),
+    h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, t.label + (t.state === 'running' && pct != null ? ` · ${pct} %` : '')),
+      h('span', { class: 'jp-st', title: status }, status),
+      t.state === 'running' ? h('span', { class: 'jp-bar' + (pct == null ? ' indet' : '') }, h('i', { style: `width:${pct ?? 30}%` })) : null),
+    acts.length ? h('span', { class: 'jp-acts' }, ...acts) : null,
+    t.state === 'running' ? h('span', { class: 'spinner' }) : null);
+}
+/** the indicator in the top bar: saving and every other task; stays (quietly) while finished ones are listed */
+function renderTaskBadge() {
+  const el = $('#jobs'), st = jobs.state, tl = tasks.list;
+  const saving = st?.pending || 0, run = tl.filter((t) => t.state === 'running'), failed = tl.some((t) => t.state === 'failed');
+  const n = run.length + (saving ? 1 : 0);
+  el.classList.toggle('hidden', !n && !tl.length);
+  el.classList.toggle('idle', !n);
+  el.classList.toggle('has-fail', !n && failed);
+  let txt;
+  if (!n) txt = failed ? '! Aufgaben' : '✓ Aufgaben';
+  else if (n > 1) txt = `${n} Aufgaben`;
+  else if (saving) txt = `${S.mobile ? '' : 'Speichert '}${st.done + st.failed.length + 1}/${st.pending + st.done + st.failed.length}`;
+  else {
+    const t = run[0], pct = t.progress != null ? ` ${Math.round(t.progress * 100)} %` : '';
+    txt = S.mobile ? (pct.trim() || TASK_ICON[t.kind] || '…') : `${t.label}${pct}`;
+  }
+  el.replaceChildren(...(n ? [h('span', { class: 'spinner' })] : []), h('span', { class: 'jobs-txt' }, txt));
+  el.title = n ? 'Läuft im Hintergrund – antippen für die Aufgabenliste' : 'Hintergrundaufgaben: fertig – antippen für die Liste';
+  el.setAttribute('aria-label', el.title);
+}
+window.__darkroomTasks = tasks; // (tests)
+tasks.refresh();
 window.__darkroomJobs = jobs; // (tests)
 $('#jobs').addEventListener('click', (e) => { e.stopPropagation(); jobs.togglePop(); });
 $('#jobs-pop').addEventListener('click', (e) => {
   const r = e.target.closest('.jp-row');
-  if (!r || e.target.closest('button')) return;
+  if (!r || !r.dataset.id || e.target.closest('button, a')) return;
   jobs.togglePop(false);
   S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${r.dataset.id}`;
 });

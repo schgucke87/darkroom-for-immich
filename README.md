@@ -516,7 +516,16 @@ Entwicklung. Ein Tipp auf die Anzeige „Speichert 2/5“ oben öffnet ein klein
 Vorschaubildern: was gerade gespeichert wird, was wartet (✕ nimmt ein Foto aus der Schlange, sein
 Entwurf bleibt), was fertig oder fehlgeschlagen ist; ein Tipp auf ein Foto öffnet es im Editor.
 
-API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch` / `DELETE /api/batch/{id}`.
+**Alle Hintergrundaufgaben** erscheinen in derselben Anzeige oben: KI-Entrauschen, HDR/Panorama,
+Export, Video speichern, die Suchen und Korrekturen der Werkzeuge (falsch gedreht, falsche RAWs),
+Import und „XMP/AAE neu einlesen“ – auch wenn sie auf einem anderen Gerät gestartet wurden. Läuft
+eine, steht dort z. B. „Entrauschen 40 %“, bei mehreren „3 Aufgaben“. Der Tipp darauf öffnet die
+Aufgabenliste mit Fortschrittsbalken; fertige bleiben eine halbe Stunde darin (Anzeige dann
+„✓ Aufgaben“, bei Fehlern „! Aufgaben“) mit *Öffnen* (das neue DNG/Video), *Herunterladen* (Export)
+oder *Anzeigen* (das Werkzeug). Ist eine Aufgabe fertig, meldet Darkroom das kurz.
+*Fertige ausblenden* leert die Liste.
+
+API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch` / `DELETE /api/batch/{id}`, `GET /api/tasks`, `POST /api/tasks/clear`.
 
 ## Einstellungen
 
