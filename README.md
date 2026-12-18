@@ -746,6 +746,12 @@ bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter
 Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom
 (`/data/import-exif.json`), ein erneuter Scan liest nur neue oder geänderte Dateien.
 
+**Voreinstellungen neu einlesen:** übersetzt die XMP/AAE-Dateien schon zugeordneter Originale (mit
+Abzeichen) erneut und ersetzt ihre Voreinstellung – etwa nach einer Korrektur in Darkroom (Dezember 2026:
+ein eigener Weißabgleich aus XMP wurde vorher nicht übernommen). Gefunden werden die Dateien über Name
+und Größe in den bereits durchsuchten Ordnern des Import-Ordners; Originale mit gespeicherter Version
+bleiben unberührt. Die Meldung sagt, wie viele sich geändert haben und was.
+
 **Große Vorschau:** Mit der Maus über einer Miniatur (Original, Immich-Foto, Kandidat) erscheint
 sie groß daneben, mit Name bzw. Ähnlichkeit; am Handy die Miniatur gedrückt halten.
 

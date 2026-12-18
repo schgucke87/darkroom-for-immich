@@ -12,6 +12,12 @@ const fmtDate = (s) => (s ? new Date(s).toLocaleDateString('de-DE', { year: 'num
 
 export function initTools(ctx) {
   const { $, h, api, toast, modal } = ctx;
+  // a yes / no question in the modal
+  const confirmDlg = (title, text, yes) => new Promise((res) => {
+    const no = h('button', { onclick: () => { modal(null); res(false); } }, 'Abbrechen');
+    const go = h('button', { class: 'primary', id: 'confirm-go', onclick: () => { modal(null); res(true); } }, yes);
+    modal([h('h3', {}, title), h('p', { class: 'hint' }, text), h('div', { class: 'actions' }, no, go)]);
+  });
 
   // ------------------------------------------------------------------ tool: originals with edits
   const cleanupTool = {
@@ -572,6 +578,11 @@ export function initTools(ctx) {
       const goBtn = h('button', { class: 'primary', disabled: !sel.length || busy },
         ap?.running ? `Lade hoch… ${ap.done}/${ap.total}` : `${sel.length} zuordnen`);
       goBtn.addEventListener('click', () => this.confirm(sel));
+      // start settings of imported originals read again from their XMP / AAE
+      const refBtn = scan?.scannedAt && allScan.some((it) => it.xmp || it.aae) ? h('button', { id: 'imp-refresh', class: 'small', disabled: busy || st.refreshing,
+        title: 'Die Voreinstellungen schon zugeordneter Originale aus ihren XMP/AAE-Dateien im Import-Ordner neu übersetzen – z. B. nach einer Korrektur in Darkroom. Gespeicherte Versionen bleiben unberührt.' },
+      st.refreshing ? `Lese neu ein … ${st.refreshing}` : 'Voreinstellungen neu einlesen') : null;
+      refBtn?.addEventListener('click', () => this.refreshPresets());
       const singleBtn = allScan.some((it) => it.status === 'unsure' || it.status === 'none') ? h('button', { id: 'imp-single', disabled: !selSingle.length || busy,
         title: 'Die ausgewählten unsicheren / partnerlosen Dateien ohne Zuordnung als eigene Fotos hochladen – auf Wunsch je Ordner in ein Album' },
       `${selSingle.length} ohne Zuordnung importieren`) : null;
@@ -615,7 +626,7 @@ export function initTools(ctx) {
           simOn ? h('button', { class: 'small', title: 'Schwelle aus', onclick: () => { st.simOp = 'ge'; st.simVal = 0; this.render(); } }, '✕') : null);
       }
       const filtered = items.length !== inTab.length ? h('span', { class: 'muted', id: 'imp-filtered' }, `${items.length} von ${inTab.length}`) : null;
-      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, tabs, kindSel, multiSel, simBox, filtered, h('span', { class: 'grow' }),
+      const bar = h('div', { class: 'tool-bar' }, pickBtn, scanBtn, refBtn, tabs, kindSel, multiSel, simBox, filtered, h('span', { class: 'grow' }),
         scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.files} ${scan.files === 1 ? 'Datei' : 'Dateien'} · ausgewählt: `, h('b', {}, String(new Set([...sel, ...selSingle]).size))) : null, singleBtn, goBtn);
 
       const list = h('div', { class: 'pair-list' });
@@ -641,6 +652,38 @@ export function initTools(ctx) {
       if (scan?.scannedAt) list.append(h('div', { class: 'muted small-text', style: 'padding:10px 4px' }, `Stand: ${new Date(scan.scannedAt * 1000).toLocaleString('de-DE')}`));
       el.append(head, bar, this.dirPanel(allScan, dirOf), list);
       this.zoom(list);
+    },
+
+    async refreshPresets() {
+      const st = this.state;
+      if (!await confirmDlg('Voreinstellungen neu einlesen?',
+        'Für alle zugeordneten Originale mit XMP/AAE-Abzeichen werden die Begleitdateien im Import-Ordner neu übersetzt und die Voreinstellung ersetzt. ' +
+        'Originale mit gespeicherter Version bleiben, wie sie sind; ein offener Entwurf auch (er beruht dann auf der alten Voreinstellung).', 'Neu einlesen')) return;
+      st.refreshing = '…';
+      this.render();
+      try {
+        let r = await api('/api/import/refresh-presets', { method: 'POST' });
+        while (r.running) {
+          await new Promise((res) => setTimeout(res, 600));
+          r = await api('/api/import/refresh-presets');
+          st.refreshing = r.total ? `${r.done}/${r.total}` : '…';
+          if (this.el?.isConnected) this.render();
+        }
+        const x = r.result || {};
+        const n = x.changed?.length || 0;
+        const what = [...new Set((x.changed || []).flatMap((c) => c.keys))].map((k) => ({ temp: 'Weißabgleich', tint: 'Weißabgleich', geometry: 'Zuschnitt/Drehung', exposure: 'Belichtung',
+          contrast: 'Kontrast', highlights: 'Lichter', shadows: 'Tiefen', whites: 'Weiß', blacks: 'Schwarz', texture: 'Textur', clarity: 'Klarheit', dehaze: 'Dunst',
+          vibrance: 'Dynamik', saturation: 'Sättigung', hsl: 'Farbmischer', grading: 'Color Grading', curve: 'Gradationskurve', sharpen: 'Schärfen',
+          nr: 'Rauschreduzierung', vignette: 'Vignette', grain: 'Körnung', lens: 'Objektivkorrektur', masks: 'Masken' }[k] || k));
+        toast([n ? `${n} ${n === 1 ? 'Voreinstellung' : 'Voreinstellungen'} aktualisiert (${[...new Set(what)].join(', ')}).` : 'Keine Voreinstellung hat sich geändert.',
+          x.same ? `${x.same} unverändert.` : '', x.versions ? `${x.versions} mit gespeicherter Version übersprungen.` : '',
+          x.missing ? `${x.missing} ohne XMP/AAE im durchsuchten Import-Ordner.` : '', x.failed ? `${x.failed} fehlgeschlagen (Protokoll).` : ''].filter(Boolean).join(' '),
+        { ms: 10000, error: !!x.failed });
+      } catch (e) {
+        toast('Fehler: ' + e.message, { error: true });
+      }
+      st.refreshing = null;
+      this.render();
     },
 
     // the big picture of a thumbnail: on hover (mouse), on a long press (touch)

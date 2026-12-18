@@ -169,6 +169,24 @@ await page.waitForFunction((id) => location.hash === `#/view/${id}` && document.
 ok(await page.evaluate((id) => document.querySelector('#v-vers-strip .vv-item.current')?.dataset.id === id, nA.id), 'picker: switch to the camera original');
 pk = await picker(tB);
 ok(!pk.hidden && pk.items.length === 2, 'picker also without XMP: ' + pk.title);
+// start settings read again: a stale one (as before a fix in the translation) is replaced
+{
+  const cur = (await state()).meta[`${nA.id}:darkroom`];
+  await fetch(`${mock}/api/assets/${nA.id}/metadata`, { method: 'PUT', headers: H,
+    body: JSON.stringify({ items: [{ key: 'darkroom', value: { ...cur, presetRecipe: { ...cur.presetRecipe, exposure: 0.1, temp: 7 } } }] }) });
+  await page.goto(base + '/#/tools/import');
+  await page.waitForSelector('#imp-refresh');
+  await page.click('#imp-refresh');
+  await page.click('#confirm-go');
+  await page.waitForFunction(() => /1 Voreinstellung aktualisiert \(exposure, temp\)|1 Voreinstellung aktualisiert \(.*Weißabgleich/.test(document.body.textContent), null, { timeout: 30000 });
+  const fixed = (await state()).meta[`${nA.id}:darkroom`];
+  ok(Math.abs(fixed.presetRecipe.exposure - 0.5) < 1e-6 && fixed.presetRecipe.temp === undefined && fixed.importedFor === tA && fixed.presetFrom === 'IMG_6000.xmp',
+    're-read: start settings from the XMP again, the rest kept ' + JSON.stringify([fixed.presetRecipe.exposure, fixed.presetRecipe.temp, fixed.importedFor]));
+  const again = (await api('/api/import/refresh-presets', {})).body;
+  let r = again;
+  for (let i = 0; i < 60 && r.running; i++) { await page.waitForTimeout(200); r = (await api('/api/import/refresh-presets')).body; }
+  ok(r.result.changed.length === 0 && r.result.same === 1, 'a second time: nothing to change ' + JSON.stringify(r.result));
+}
 // saving a version: the badge goes
 const sv = (await api(`/api/export/${nA.id}`, { recipe: { exposure: 0.5 }, mode: 'duplicate' })).body;
 ok(sv?.editId, 'version saved');
@@ -176,6 +194,11 @@ await page.goto(base + '/#/');
 await page.reload();
 await page.waitForSelector('#grid .cell img');
 ok(!(await page.$('#grid .tag.preset')), 'no XMP badge after saving a version');
+{
+  let r = (await api('/api/import/refresh-presets', {})).body;
+  for (let i = 0; i < 60 && r.running; i++) { await page.waitForTimeout(200); r = (await api('/api/import/refresh-presets')).body; }
+  ok(r.result.changed.length === 0 && r.result.versions + r.result.same <= 1, 'with a saved version: left alone ' + JSON.stringify(r.result));
+}
 pk = await picker(sv.editId);
 ok(pk.title === '3 im Stapel' && pk.items.map((i) => i[0]).join() === [nA.id, sv.editId, tA].join() && pk.del === 2, 'picker with a version (version + JPG deletable, not the CR2): ' + JSON.stringify(pk));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));

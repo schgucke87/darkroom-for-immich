@@ -3825,6 +3825,75 @@ async def import_apply(body: dict = Body(...)):
     return _import_view()
 
 
+# start settings from XMP / AAE read again (e.g. after a fix in the translation)
+_refresh = {"running": False, "done": 0, "total": 0, "result": None}
+
+
+async def _refresh_presets():
+    st = _refresh
+    res = {"changed": [], "same": 0, "versions": 0, "missing": 0, "failed": 0}
+    try:
+        # the import folder's files with a sidecar, by name and size (as Immich has them)
+        by = {}
+        for rel, ex in importer.exif.items():
+            if ex.get("xmp") or ex.get("aae"):
+                by.setdefault((rel.rsplit("/", 1)[-1].lower(), ex.get("size")), rel)
+        ids = list(presets.ids)
+        st["total"] = len(ids)
+        sem = asyncio.Semaphore(4)
+
+        async def one(aid):
+            async with sem:
+                try:
+                    a = await immich.asset(aid)
+                    if a.get("isTrashed"):
+                        return
+                    meta = await immich.get_metadata(aid, META_KEY) or {}
+                    if _versions(meta):
+                        res["versions"] += 1  # a saved version: start settings no longer used
+                        return
+                    size = (a.get("exifInfo") or {}).get("fileSizeInByte")
+                    rel = by.get(((a.get("originalFileName") or "").lower(), size))
+                    if not rel:
+                        res["missing"] += 1
+                        return
+                    path = importer.resolve(rel)
+                    value, _, _ = await _sidecar_value(rel, path, {}, False, True)
+                    if not value.get("presetRecipe"):
+                        res["missing"] += 1
+                        return
+                    keys = ("presetRecipe", "presetNotes", "presetFrom", "presetKind")
+                    if all(meta.get(k) == value.get(k) for k in keys):
+                        res["same"] += 1
+                        return
+                    old = meta.get("presetRecipe") or {}
+                    diff = sorted(k for k in set(old) | set(value["presetRecipe"]) if old.get(k) != value["presetRecipe"].get(k))
+                    await immich.put_metadata(aid, META_KEY, {**meta, **{k: value[k] for k in keys if k in value}})
+                    presets.add(aid, value.get("presetKind") or "XMP")
+                    res["changed"].append({"id": aid, "name": a.get("originalFileName"), "keys": diff})
+                except Exception as e:
+                    log.warning("refresh presets %s: %s", aid, e)
+                    res["failed"] += 1
+                finally:
+                    st["done"] += 1
+        await asyncio.gather(*(one(i) for i in ids))
+    finally:
+        st |= {"running": False, "result": res}
+
+
+@app.post("/api/import/refresh-presets")
+async def refresh_presets_start():
+    if not _refresh["running"]:
+        _refresh.update(running=True, done=0, total=0, result=None)
+        asyncio.create_task(_refresh_presets())
+    return _refresh
+
+
+@app.get("/api/import/refresh-presets")
+async def refresh_presets_state():
+    return _refresh
+
+
 @app.post("/api/import/choose")
 async def import_choose(body: dict = Body(...)):
     """another candidate as the partner (for unsure ones with several photos of that name)"""
