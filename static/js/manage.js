@@ -517,9 +517,9 @@ export function versionsDialog(ids) {
   const all = () => fams.flatMap((f) => f.members);
   const byId = (id) => all().find((m) => m.id === id);
   const del = h('button', { class: 'danger', id: 'vd-delete', disabled: true }, 'Löschen');
-  const quick = (label, id, title, pick) => h('button', { class: 'small', id, title, onclick: () => {
+  const quick = (label, id, title, pick, raws = false) => h('button', { class: 'small', id, title, onclick: () => {
     picked.clear();
-    for (const f of fams) for (const m of pick(f)) if (m.deletable) picked.add(m.id);
+    for (const f of fams) for (const m of pick(f)) if (m.deletable || (raws && m.rawWithDenoised)) picked.add(m.id);
     render();
     if (!picked.size) C.toast('Dafür gibt es in der Auswahl nichts zu löschen.');
   } }, label);
@@ -530,8 +530,8 @@ export function versionsDialog(ids) {
       'Je Foto bleibt die zuletzt gespeicherte Version (und jedes RAW); ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert. Fotos ohne gespeicherte Version bleiben, wie sie sind.',
       (f) => { const n = newest(f); return n ? f.members.filter((m) => m.id !== n.id) : []; }),
     quick('Nur entrauschtes RAW behalten', 'vd-denoised',
-      'Je Foto mit entrauschtem RAW: Versionen und andere Fotos des Stapels (JPEG …) werden markiert. Das entrauschte RAW und das Kamera-RAW bleiben.',
-      (f) => (f.members.some((m) => m.raw && m.denoised) ? f.members : [])),
+      'Je Foto mit entrauschtem RAW: Versionen, andere Fotos des Stapels (JPEG …) und das Kamera-RAW werden markiert. Nur das entrauschte RAW bleibt.',
+      (f) => (f.members.some((m) => m.raw && m.denoised) ? f.members : []), true),
     h('button', { class: 'small', id: 'vd-none', onclick: () => { picked.clear(); render(); } }, 'Markierung aufheben'),
     h('span', { class: 'grow' }), info);
   function render() {
@@ -547,10 +547,13 @@ export function versionsDialog(ids) {
       const strip = h('div', { class: 'vd-strip' });
       for (const m of f.members) {
         const on = picked.has(m.id);
-        const cb = h('input', { type: 'checkbox', disabled: !m.deletable || busy, checked: on, title: m.deletable ? 'Zum Löschen markieren' : m.why });
+        // a camera RAW only through "keep the denoised RAW"; once marked it can be unmarked
+        const can = m.deletable || (m.rawWithDenoised && on);
+        const cb = h('input', { type: 'checkbox', disabled: !can || busy, checked: on,
+          title: can ? 'Zum Löschen markieren' : m.rawWithDenoised ? 'Kamera-RAW: nur über „Nur entrauschtes RAW behalten“' : m.why });
         cb.addEventListener('change', () => { if (cb.checked) picked.add(m.id); else picked.delete(m.id); render(); });
-        const sub = [m.type === 'version' && m.savedAt ? fmtD(m.savedAt) : '', m.top ? 'oben' : '', m.raw ? '🔒 RAW' : '', !m.raw && !m.deletable ? m.why : ''].filter(Boolean).join(' · ');
-        strip.append(h('label', { class: 'vd-item' + (on ? ' picked' : '') + (m.deletable ? '' : ' locked'), 'data-id': m.id, title: m.name },
+        const sub = [m.type === 'version' && m.savedAt ? fmtD(m.savedAt) : '', m.top ? 'oben' : '', m.raw ? (on ? 'RAW wird gelöscht' : '🔒 RAW') : '', !m.raw && !m.deletable ? m.why : ''].filter(Boolean).join(' · ');
+        strip.append(h('label', { class: 'vd-item' + (on ? ' picked' : '') + (can ? '' : ' locked'), 'data-id': m.id, title: m.name },
           h('img', { src: `/api/thumb/${m.id}`, loading: 'lazy', alt: '', class: 'imp-zoom', 'data-big': `/api/thumb/${m.id}?size=preview`,
             'data-cap': `${m.label} · ${m.name}${m.savedAt ? ' · gespeichert ' + fmtD(m.savedAt) : ''}` }),
           h('span', { class: 'vd-lab' }, cb, h('span', {}, m.label)),
@@ -574,14 +577,15 @@ export function versionsDialog(ids) {
     render();
   }
   del.addEventListener('click', async () => {
-    const items = [...picked].map(byId).filter((m) => m && m.deletable && !m.raw);
+    const items = [...picked].map(byId).filter((m) => m && ((m.deletable && !m.raw) || m.rawWithDenoised));
     if (!items.length) return;
-    const vs = items.filter((m) => m.type === 'version').length;
-    if (!confirm(`${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'} löschen?${vs ? ` (davon ${vs} gespeicherte ${vs === 1 ? 'Version' : 'Versionen'})` : ''}\n\nSie kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen. RAW-Dateien bleiben.`)) return;
+    const vs = items.filter((m) => m.type === 'version').length, rs = items.filter((m) => m.raw).length;
+    const parts = [vs ? `${vs} gespeicherte ${vs === 1 ? 'Version' : 'Versionen'}` : '', rs ? `${rs} Kamera-RAW` : ''].filter(Boolean);
+    if (!confirm(`${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'} löschen?${parts.length ? ` (davon ${parts.join(', ')})` : ''}\n\nSie kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen.${rs ? ' Das entrauschte RAW bleibt.' : ' RAW-Dateien bleiben.'}`)) return;
     busy = true; render();
     del.textContent = 'Lösche …';
     try {
-      const r = await C.api('/api/families/delete', { method: 'POST', json: { items: items.map((m) => ({ id: m.id, source: m.type === 'version' ? m.source : null })) } });
+      const r = await C.api('/api/families/delete', { method: 'POST', json: { items: items.map((m) => ({ id: m.id, source: m.type === 'version' ? m.source : null, raw: !!m.raw })) } });
       C.toast(`${r.ok.length} gelöscht – in Immichs Papierkorb wiederherstellbar.${r.failed.length ? ` ${r.failed.length} fehlgeschlagen: ${r.failed[0].error}` : ''}`, { error: !!r.failed.length, ms: 8000 });
       C.changed?.();
     } catch (e) { C.toast('Löschen fehlgeschlagen: ' + e.message, { error: true }); }
@@ -592,7 +596,7 @@ export function versionsDialog(ids) {
   const close = h('button', { onclick: () => { hideZoom?.(); C.modal(null); } }, 'Schließen');
   C.modal([h('div', { class: 'vd-dialog', id: 'vd-dialog' },
     h('h3', {}, `Versionen · ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'}`),
-    h('p', { class: 'hint small-text' }, 'Alle Fotos der Stapel und gespeicherten Versionen der Auswahl. Maus über eine Miniatur (am Handy gedrückt halten) zeigt sie groß. Markierte kommen in den Papierkorb von Immich; RAW-Dateien (🔒) bleiben immer.'),
+    h('p', { class: 'hint small-text' }, 'Alle Fotos der Stapel und gespeicherten Versionen der Auswahl. Maus über eine Miniatur (am Handy gedrückt halten) zeigt sie groß. Markierte kommen in den Papierkorb von Immich; RAW-Dateien (🔒) bleiben – ein Kamera-RAW nur nicht bei „Nur entrauschtes RAW behalten“.'),
     bar, body,
     h('div', { class: 'actions' }, close, del))], { size: 'wide vd-box' });
   hideZoom = attachZoom(body);

@@ -55,7 +55,8 @@ ok(r.families.length === 2, 'the CR2 family once, plus the lone JPEG: ' + r.fami
 const fam = r.families.find((f) => f.members.some((m) => m.id === cr2.id));
 const mem = Object.fromEntries(fam.members.map((m) => [m.id, m]));
 ok(fam.members.length === 5, 'family: CR2, 2 versions, JPEG, DNG ' + JSON.stringify(fam.members.map((m) => m.name)));
-ok(!mem[cr2.id].deletable && mem[cr2.id].raw, 'camera RAW locked: ' + mem[cr2.id].why);
+ok(!mem[cr2.id].deletable && mem[cr2.id].raw && mem[cr2.id].rawWithDenoised, 'camera RAW locked, deletable only with the denoised RAW: ' + mem[cr2.id].why);
+ok(!mem[nr].rawWithDenoised, 'the denoised RAW never');
 ok(!mem[nr].deletable && mem[nr].raw && mem[nr].denoised, 'denoised DNG locked and marked denoised');
 ok(mem[v1].deletable && mem[v2].deletable && mem[v1].type === 'version' && mem[v1].source === cr2.id, 'versions deletable, with their original');
 ok(mem[sib].deletable && mem[sib].type === 'member', 'the JPEG of the stack is deletable');
@@ -63,6 +64,12 @@ const lone = r.families.find((f) => f !== fam);
 ok(lone.members.length === 1 && lone.members[0].type === 'single' && !lone.members[0].deletable, 'a photo without versions: nothing to delete');
 const bad = await api('/api/families/delete', { items: [{ id: cr2.id }] });
 ok(!bad.body.ok.length && /RAW/.test(bad.body.failed[0]?.error), 'server refuses to delete a RAW: ' + JSON.stringify(bad.body));
+let bad2 = (await api('/api/families/delete', { items: [{ id: nr, raw: true }] })).body;
+ok(!bad2.ok.length, 'nor the denoised RAW with raw:true');
+bad2 = (await api('/api/families/delete', { items: [{ id: cr2.id, raw: true }, { id: nr, raw: true }] })).body;
+ok(!bad2.ok.length && bad2.failed.length === 2, 'nor both RAWs at once');
+st = await state();
+ok(!st.assets[cr2.id].isTrashed && !st.assets[nr].isTrashed, 'RAWs untouched');
 
 // ---------------------------------------------------------------- UI
 await page.reload();
@@ -83,7 +90,8 @@ await page.click('#vd-latest');
 ok(JSON.stringify(await picked()) === JSON.stringify([v1, sib].sort()), 'newest only: older version and JPEG marked');
 ok((await page.textContent('#vd-delete')) === '2 löschen', 'delete button counts');
 await page.click('#vd-denoised');
-ok(JSON.stringify(await picked()) === JSON.stringify([v1, v2, sib].sort()), 'denoised only: both versions and the JPEG marked');
+ok(JSON.stringify(await picked()) === JSON.stringify([v1, v2, sib, cr2.id].sort()), 'denoised only: versions, JPEG and camera RAW marked');
+ok(!(await page.isDisabled(`.vd-item[data-id="${cr2.id}"] input`)) && await page.isDisabled(`.vd-item[data-id="${nr}"] input`), 'marked camera RAW can be unmarked, denoised RAW stays locked');
 await page.click('#vd-none');
 ok((await picked()).length === 0 && await page.isDisabled('#vd-delete'), 'cleared');
 // hover shows the big picture
@@ -101,5 +109,15 @@ ok(st.assets[v1].isTrashed && st.assets[sib].isTrashed, 'older version and JPEG 
 ok(!st.assets[v2].isTrashed && !st.assets[cr2.id].isTrashed && !st.assets[nr].isTrashed, 'newest version and both RAWs kept');
 const m = st.meta[`${cr2.id}:darkroom`];
 ok(m && (m.versions || []).length === 1 && m.versions[0].editId === v2, 'version list of the original updated');
+// now keep only the denoised RAW: the last version and the camera RAW go
+await page.click('#vd-denoised');
+ok(JSON.stringify(await picked()) === JSON.stringify([v2, cr2.id].sort()), 'denoised only: newest version and camera RAW');
+await page.screenshot({ path: `${out}/versionsoverview_denoised.png` });
+await page.click('#vd-delete');
+await page.waitForFunction(() => !document.querySelector('.vd-item.picked') && !document.querySelector('#vd-delete:not([disabled])') && document.querySelectorAll('#vd-list .vd-item').length === 2, null, { timeout: 15000 }).catch(() => null);
+st = await state();
+ok(st.assets[v2].isTrashed && st.assets[cr2.id].isTrashed && !st.assets[nr].isTrashed, 'camera RAW and version in the trash, denoised RAW kept');
+r = (await api('/api/families', { ids: [nr] })).body;
+ok(r.families.length === 1 && r.families[0].members.some((x) => x.id === nr), 'the denoised RAW still works: ' + JSON.stringify(r.families[0].members.map((x) => x.name)));
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

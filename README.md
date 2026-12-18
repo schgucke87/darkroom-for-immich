@@ -605,11 +605,13 @@ darüber bzw. am Handy gedrückt halten zeigt sie groß). Einzelne lassen sich m
 Papierkorb von Immich verschieben. Zwei Schnellwahlen:
 - **Nur die aktuellste Version behalten** – je Foto bleibt die zuletzt gespeicherte Version;
   ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert.
-- **Nur entrauschtes RAW behalten** – bei Fotos mit KI-entrauschtem RAW werden Versionen und
-  andere Fotos des Stapels markiert.
+- **Nur entrauschtes RAW behalten** – bei Fotos mit KI-entrauschtem RAW werden Versionen,
+  andere Fotos des Stapels und das Kamera-RAW markiert; nur das entrauschte DNG bleibt.
 
-RAW-Dateien (Kamera-RAW und entrauschtes DNG) bleiben immer – auch wenn es zwei gibt; der
-Server lehnt sie ab, egal was markiert wird. Ebenso bleibt ein Foto, auf dem Versionen aufbauen.
+RAW-Dateien (🔒) lassen sich nicht einzeln markieren. Ein Kamera-RAW löscht nur „Nur entrauschtes
+RAW behalten“, und der Server prüft dabei, dass im Stapel ein entrauschtes RAW bleibt; das
+entrauschte RAW selbst wird nie gelöscht. Ein Foto, auf dem Versionen aufbauen, geht nur
+zusammen mit diesen Versionen.
 
 ## Sicherung
 

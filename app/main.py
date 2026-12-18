@@ -1702,8 +1702,9 @@ async def _family_for(a: dict, meta: dict) -> tuple[dict | None, dict | None]:
 @app.post("/api/families")
 async def families(body: dict = Body(...)):
     """For selected photos: every photo of their stacks / version families, with what it
-    is and whether it may be deleted here. RAW files never (also a second one, e.g. the
-    denoised DNG); nor a photo saved versions build on."""
+    is and whether it may be deleted here. RAW files not one by one (also a second one, e.g.
+    the denoised DNG); a camera RAW only with "keep the denoised RAW" (rawWithDenoised);
+    nor a photo saved versions build on."""
     ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:1000]
     for i in ids:
         _draft_path(i)  # validates the ids
@@ -1734,6 +1735,8 @@ async def families(body: dict = Body(...)):
             M = {m: (x if isinstance(x, dict) else {}) for m, x in zip(mids, metas)}
             top = fam.get("top")
             out = []
+            has_dn = any(E.is_raw_name(A[m].get("originalFileName") or "") and not A[m].get("isTrashed")
+                         and (M[m].get("merged") or {}).get("kind") == "denoise" for m in mids)
 
             def add(i, label, typ, **kw):
                 name = A[i].get("originalFileName") or ""
@@ -1742,6 +1745,8 @@ async def families(body: dict = Body(...)):
                      "time": A[i].get("fileCreatedAt"), "denoised": ((M[i].get("merged") or {}).get("kind") == "denoise")} | kw
                 if e["raw"]:
                     e |= {"deletable": False, "why": "RAW bleibt"}
+                    if has_dn and not e["denoised"]:
+                        e["rawWithDenoised"] = True
                 elif typ == "original" and fam["versions"]:
                     e |= {"deletable": False, "why": "Grundlage der Versionen"}
                 elif typ == "member" and kw.get("versions"):
@@ -1776,16 +1781,41 @@ async def families(body: dict = Body(...)):
 @app.post("/api/families/delete")
 async def families_delete(body: dict = Body(...)):
     """Delete photos picked in the overview: saved versions as versions, other photos of a
-    stack as stack members. RAW files are refused here whatever the client sends."""
+    stack as stack members, versions first. RAW files are refused here whatever the client
+    sends - except a camera RAW sent with raw:true whose stack keeps a denoised RAW that is
+    not deleted too ("keep only the denoised RAW"); those go last, after their versions."""
     items = [x for x in body.get("items") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)][:2000]
+    gone = {x["id"] for x in items}
+    items.sort(key=lambda x: (2 if x.get("raw") else 0 if x.get("source") else 1))
     ok, failed = [], []
+
+    async def raw_allowed(i: str, a: dict) -> bool:
+        meta = await immich.get_metadata(i, META_KEY) or {}
+        if (meta.get("merged") or {}).get("kind") == "denoise":
+            return False  # the denoised RAW itself stays
+        _, fam = await _family_for(a, meta)
+        if not fam:
+            return False
+        mids = {fam["original"], *(v["editId"] for v in fam["versions"]), *(o["id"] for o in fam.get("others") or [])} - {i} - gone
+        for m in mids:
+            try:
+                b = await immich.asset(m)
+                if b.get("isTrashed") or not E.is_raw_name(b.get("originalFileName") or ""):
+                    continue
+                if ((await immich.get_metadata(m, META_KEY) or {}).get("merged") or {}).get("kind") == "denoise":
+                    return True
+            except Exception:
+                continue
+        return False
+
     for x in items:
         i, src = x["id"], x.get("source")
         try:
             _draft_path(i)
             a = await immich.asset(i)
             if E.is_raw_name(a.get("originalFileName") or ""):
-                raise HTTPException(400, "RAW-Dateien werden hier nicht gelöscht")
+                if not (x.get("raw") is True and not src and await raw_allowed(i, a)):
+                    raise HTTPException(400, "RAW-Dateien werden hier nicht gelöscht (Kamera-RAW nur, wenn ein entrauschtes RAW bleibt)")
             if isinstance(src, str) and src and src != i:
                 _draft_path(src)
                 r = await delete_version(src, i)
