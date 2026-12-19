@@ -2946,6 +2946,8 @@ async def _nr_check(asset_id: str, a: dict, ctx, rec: dict, p: dict) -> dict:
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
     if (meta.get("merged") or {}).get("kind") == "denoise":
         return {"want": False, "why": "ist schon entrauscht", "noise": None, "have": None, "self": True}
+    if not FR.is_raw(a):  # a JPEG is already denoised by the camera / phone: not worth a DNG
+        return {"want": False, "why": "kein RAW", "noise": None, "have": None}
     noise = None
     if p.get("nr") == "detect":
         probe = await run_in_threadpool(AU.auto_tone_core, ctx, rec, p)
@@ -2964,6 +2966,8 @@ async def noise_check(asset_id: str, body: dict = Body(...)):
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
     if (meta.get("merged") or {}).get("kind") == "denoise":
         return {"want": False, "why": "ist schon entrauscht", "self": True}
+    if not FR.is_raw(a):
+        return {"want": False, "why": "kein RAW", "raw": False}
     ctx = await run_in_threadpool(AU.Ctx, await proxy_bytes(asset_id, int(body.get("size") or PROXY_SIZE)))
     ctx.iso = AU.num((a.get("exifInfo") or {}).get("iso"))
     noise = await run_in_threadpool(AU.noise_level, ctx.img, 2 ** max(0.0, AU.num(body.get("ev"))))

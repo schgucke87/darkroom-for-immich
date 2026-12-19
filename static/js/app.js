@@ -676,11 +676,20 @@ function fmtExp(a) {
   const sh = t == null ? '' : typeof t === 'string' ? `${t} s` : t >= 1 ? `${+t.toFixed(1)} s` : `1/${Math.round(1 / t)} s`;
   return [a.fNumber ? `f/${+(+a.fNumber).toFixed(1)}` : '', sh, a.iso ? `ISO ${a.iso}` : '', a.focal ? `${Math.round(a.focal)} mm` : ''].filter(Boolean).join(' · ');
 }
+/** the file-type tag of a tile: RAW, DNG, or what Darkroom made (KI-entrauscht, HDR, Panorama) */
+function rawTag(a, long = true) {
+  const n = a.name || '';
+  if (/-Enhanced-NR\.dng$/i.test(n)) return h('span', { class: 'tag raw nr', title: 'KI-entrauscht (DNG, wird wie ein RAW entwickelt)' }, long ? '✦ Entrauscht' : '✦ NR');
+  if (/-HDR\.dng$/i.test(n)) return h('span', { class: 'tag raw', title: 'HDR aus mehreren Fotos (DNG)' }, 'HDR');
+  if (/-Pano\.dng$/i.test(n)) return h('span', { class: 'tag raw', title: 'Panorama (DNG)' }, 'Pano');
+  if (/\.dng$/i.test(n)) return h('span', { class: 'tag raw', title: 'DNG (RAW)' }, 'DNG');
+  return a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null;
+}
 function listRow(a) {
   const d = a.date ? new Date(a.date) : null;
   const dt = d && !isNaN(d) ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) : '';
   const mp = a.w && a.h ? a.w * a.h / 1e6 : 0;
-  const badges = [a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
+  const badges = [rawTag(a, false), a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
     a.stack ? h('span', { class: 'tag', title: 'Stapel' }, `▤ ${a.stack}`) : null, a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎') : null,
     a.preset ? h('span', { class: 'tag preset' }, a.preset === true ? 'XMP' : a.preset) : null].filter(Boolean);
   const c = h('div', { class: 'cell row' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : '') + (lookSaving(a.id) ? ' saving' : ''), 'data-id': a.id, 'data-v': a.thumbhash || null, title: a.name || '' },
@@ -908,7 +917,7 @@ function cell(a) {
     savingLook.has(a.id) ? lookBadge() : null,
     !lookSaving(a.id) && S.taskOn?.get(a.id) ? taskBadge(S.taskOn.get(a.id)) : null,
     a.video ? h('span', { class: 'media-badge', title: 'Video' }, h('span', { class: 'play-ico' }), fmtDur(a.duration)) : a.live ? h('span', { class: 'media-badge live', title: 'Live-Foto' }, 'LIVE') : null,
-    h('div', { class: 'tags' }, a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null, a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
+    h('div', { class: 'tags' }, rawTag(a), a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
       a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎ Entwurf') : null,
       a.preset ? h('span', { class: 'tag preset', title: `Voreinstellungen aus ${a.preset === 'AAE' ? 'Apple Fotos (AAE-Datei)' : a.preset === 'XMP+AAE' ? 'XMP- und AAE-Datei' : 'einer XMP-Datei'} liegen vor (Original im Stapel) – sie gelten beim Öffnen im Editor` }, a.preset === true ? 'XMP' : a.preset) : null,
       gpsTag(a.gps)),

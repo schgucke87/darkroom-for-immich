@@ -26,7 +26,9 @@ const cr2 = await byName('IMG_0001.CR2'), nef = await byName('DSC_0002.NEF'), jp
 for (const [a, iso] of [[cr2, 3200], [nef, 6400], [jpg, 400]]) await fetch(`${mock}/mock/exif/${a.id}`, { method: 'PUT', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ iso }) });
 
 // 1. measuring
-for (const a of [cr2, nef, jpg]) {
+const jr = await post(`/api/noise/${jpg.id}`, { profile: { nr: 'iso', nrIso: 100 }, ev: 0 });
+ok(!jr.want && jr.why === 'kein RAW', 'JPEG: only RAW files are denoised by a profile');
+for (const a of [cr2, nef]) {
   const r = await post(`/api/noise/${a.id}`, { profile: { nr: 'detect' }, ev: 0 });
   ok(typeof r.noise === 'number' && r.noise >= 0 && r.noise < 20 && typeof r.want === 'boolean', `${a.originalFileName}: noise ${r.noise} (${r.why})`);
 }
@@ -94,7 +96,20 @@ t = await waitTask(`auto-${job.id}`);
 ok(t && /3 Fotos als Entwurf · 1 davon KI-entrauscht/.test(t.text), 'batch: ' + (t && t.text));
 const nefDn = await dngsOf(nef.id), cr2Dn = await dngsOf(cr2.id), jpgDn = await dngsOf(jpg.id);
 ok(nefDn.length === 1 && cr2Dn.length === 1, 'NEF denoised, the CR2 kept its one DNG (used again)');
-ok(jpgDn.length === 0, 'the JPEG at ISO 400 stays as it is');
+ok(jpgDn.length === 0, 'the JPEG stays as it is');
 ok(t.drafts.includes(nefDn[0].id) && t.drafts.includes(cr2Dn[0].id) && !t.drafts.includes(nef.id), 'drafts on the DNGs, not on the originals');
+// 5. the tiles: the denoised DNG has its own tag, the camera RAW keeps "RAW"
+await page.goto(base + '/');
+await page.waitForSelector('.cell img');
+await page.evaluate(() => window.__darkroomLib?.reload?.());
+const tagOf = async (id) => (await page.$(`.cell[data-id="${id}"] .tags .tag.raw`)) ? page.textContent(`.cell[data-id="${id}"] .tags .tag.raw`) : null;
+const libIds = await page.$$eval('.cell', (cs) => cs.map((c) => c.dataset.id));
+const shown = [cr2.id, ...cr2Dn.map((x) => x.id)].filter((i) => libIds.includes(i));
+for (const i of shown) {
+  const tg = await tagOf(i);
+  ok(i === cr2.id ? tg === 'RAW' : /Entrauscht/.test(tg), `tile tag ${i === cr2.id ? 'original' : 'DNG'}: ${tg}`);
+}
+ok(shown.length >= 1, `tiles checked: ${shown.length}`);
+await page.screenshot({ path: `${out}/denoiseauto-tiles.png` });
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

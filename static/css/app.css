@@ -146,6 +146,7 @@ main { height: calc(100% - 44px); }
 .cell .tags { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
 .cell .tag { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: rgba(0,0,0,.65); color: #ddd; }
 .cell .tag.raw { color: var(--accent2); }
+.cell .tag.nr { color: #9fe3c0; }
 .cell .tag.draft { color: #ffd27a; }
 button.auto-btn.busy, #m-bar [data-act=auto].busy { border-color: var(--accent); color: #fff; box-shadow: 0 0 0 1px var(--accent); animation: autobusy 1s ease-in-out infinite; }
 @keyframes autobusy { 50% { box-shadow: 0 0 0 3px rgba(78,166,255,.35); background: var(--sel2); } }

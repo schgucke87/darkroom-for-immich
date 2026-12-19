@@ -125,6 +125,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   dort, wo scharf gestellt wird. *Ergebnis überblenden*: Auto und KI-Masken gleiten in gut einer
   halben Sekunde in das neue Ergebnis statt zu springen (nicht beim Verarbeiten mehrerer Fotos und
   nicht bei „Bewegung reduzieren“ im System).
+- **Dateityp auf den Kacheln:** *RAW* für Kamera-RAWs, *DNG* für DNG-Dateien, *✦ Entrauscht* für
+  KI-entrauschte DNGs („…-Enhanced-NR.dng“), *HDR* und *Pano* für zusammengefügte (in der Liste kurz *✦ NR*).
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ ganz links in der unteren Leiste – farbig hervorgehoben –, der kleine Pfeil daneben oder „Auto“ lange drücken) wählst du,
   wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *KI-Automatik + Entrauschen* (dasselbe, und verrauschte Fotos werden vorher KI-entrauscht, siehe unten), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
@@ -148,7 +150,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   oder *Ab einem ISO-Wert* (800 … 25600), dazu die Stärke.
 - **KI-Entrauschen im Auto-Profil:** Ein Profil mit „KI-Entrauschen vorher“ (mitgeliefert:
   *KI-Automatik + Entrauschen*, ab deutlichem Rauschen) entrauscht ein Foto zuerst wie
-  „KI-Entrauschen…“ – es entsteht ein neues DNG „…-Enhanced-NR.dng“ oben im Stapel, das Original
+  „KI-Entrauschen…“ – nur RAW-Dateien (JPEGs hat Kamera oder Handy schon entrauscht; für sie bleibt
+  „KI-Entrauschen…“ von Hand) –, es entsteht ein neues DNG „…-Enhanced-NR.dng“ oben im Stapel, das Original
   bleibt – und wendet die Automatik dann auf das neue DNG an. Das **Rauschen wird gemessen**:
   in der Vorschau in den ruhigsten Flächen (Struktur zählt so kaum mit), so wie es *nach* dem
   Aufhellen durch die Automatik zu sehen ist – ein unterbelichtetes Foto mit ISO 800, das um zwei
