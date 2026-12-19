@@ -114,9 +114,53 @@ async def _startup():
     geotag.start()
     backups.start(run_in_threadpool)
     _bg(_push_loop())
+    _bg(_resume_jobs())
 
 
 _bg_tasks: set = set()
+
+# ------------------------------------------------------------------ jobs that survive a restart / update
+# Saving to Immich, "Auto verbessern" for many photos and KI-Entrauschen keep their queues in
+# DATA_DIR/jobs; after a restart they go on where they stopped (what was done is not done again).
+JOBS_DIR = DATA / "jobs"
+
+
+def _jobs_save(name: str, data):
+    try:
+        JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        p = JOBS_DIR / f"{name}.json"
+        if not data:
+            p.unlink(missing_ok=True)
+            return
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        tmp.replace(p)
+    except OSError as e:
+        log.warning("jobs %s not kept: %s", name, e)
+
+
+def _jobs_load(name: str):
+    try:
+        return json.loads((JOBS_DIR / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+async def _resume_jobs():
+    await asyncio.sleep(2)
+    try:
+        q = _jobs_load("save-queue") or []
+        for e in q:
+            if isinstance(e, dict) and isinstance(e.get("id"), str):
+                batch.add([e["id"]], {k: v for k, v in e.items() if k != "id"})
+        if q:
+            log.info("resumed saving: %d photos", len(q))
+        for j in (_jobs_load("auto") or {}).values():
+            auto_jobs.resume(j)
+        for jid, j in (_jobs_load("denoise") or {}).items():
+            merges.resume_denoise(jid, j)
+    except Exception:  # noqa: BLE001
+        log.exception("resuming jobs")
 
 
 def _bg(coro):
@@ -2893,12 +2937,16 @@ class Batch:
                       + ([self.running["id"]] if self.running else [])},
         }
 
+    def _persist(self):
+        _jobs_save("save-queue", ([self.running] if self.running else []) + self.queue)
+
     def remove(self, i: str) -> bool:
         """take a waiting photo out of the queue (its draft stays)"""
         n = len(self.queue)
         self.queue = [j for j in self.queue if j["id"] != i]
         if len(self.queue) != n:
             self.seq += 1
+            self._persist()
             return True
         return False
 
@@ -2911,6 +2959,7 @@ class Batch:
                 self.queue.append({"id": i, **opts})
                 known.add(i)
                 asyncio.create_task(self._name(i))
+        self._persist()
         if not self.task or self.task.done():
             self.task = asyncio.create_task(self.run())
 
@@ -2931,6 +2980,7 @@ class Batch:
             finally:
                 self.running = None
                 self.seq += 1
+                self._persist()
 
     async def save(self, job: dict):
         oid = await _original_of(job["id"])
@@ -3160,11 +3210,33 @@ class AutoJobs:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
-                              "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": []}
-        t = asyncio.create_task(self.run(j, prof, size, opts))
+                              "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": [],
+                              "processed": [], "prof": prof, "size": size, "opts": opts}
+        self._go(j)
+        return self.public(j)
+
+    def _go(self, j: dict):
+        self.persist()
+        t = asyncio.create_task(self.run(j, j["prof"], j["size"], j["opts"]))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
-        return self.public(j)
+
+    KEEP = ("id", "ids", "names", "done", "failed", "stop", "save", "t", "denoised", "processed", "prof", "size", "opts")
+
+    def persist(self):
+        _jobs_save("auto", {k: {f: j[f] for f in self.KEEP} for k, j in self.jobs.items() if j["state"] in ("queued", "running") and not j["stop"]})
+
+    def resume(self, saved: dict):
+        """after a restart: the photos not yet worked on (a photo cut off mid-way comes again;
+        its denoised DNG, if it got to Immich, is used again)"""
+        if saved.get("stop") or not saved.get("ids") or saved.get("id") in self.jobs:
+            return
+        j = self.jobs[saved["id"]] = {**{f: saved.get(f) for f in self.KEEP}, "state": "queued", "i": 0, "cur": [], "results": {}, "notes": {}}
+        for f in ("done", "failed", "denoised", "processed"):
+            j[f] = list(j.get(f) or [])
+        j["names"] = j.get("names") or {}
+        log.info("resumed Auto verbessern %s: %d of %d photos left", j["id"], len(set(j["ids"]) - set(j["processed"])), len(j["ids"]))
+        self._go(j)
 
     async def run(self, j: dict, prof: dict, size: int, opts: dict):
         async with self.lock:
@@ -3174,6 +3246,8 @@ class AutoJobs:
                 while not j["stop"] and j["i"] < len(j["ids"]):
                     aid = j["ids"][j["i"]]
                     j["i"] += 1
+                    if aid in j["processed"]:
+                        continue  # (done before a restart)
                     j["cur"].append(aid)
                     try:
                         r = j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts, lambda t, aid=aid: j["notes"].__setitem__(aid, t))
@@ -3186,9 +3260,12 @@ class AutoJobs:
                     finally:
                         j["cur"].remove(aid)
                         j["notes"].pop(aid, None)
+                        j["processed"].append(aid)
+                        self.persist()
 
             await asyncio.gather(*(worker() for _ in range(min(auto_workers(), len(j["ids"])))))
             j["state"] = "done"
+            self.persist()
 
     def public(self, j: dict) -> dict:
         return {k: j[k] for k in ("id", "state", "ids", "i", "cur", "done", "failed", "stop", "save")}
@@ -3219,6 +3296,7 @@ async def auto_batch_cancel(job_id: str):
     if not j:
         raise HTTPException(404, "Unbekannter Auftrag")
     j["stop"] = True
+    auto_jobs.persist()  # (a restart now does not take it up again)
     return auto_jobs.public(j)
 
 
@@ -3769,14 +3847,27 @@ class Merges:
     def public(self, j: dict) -> dict:
         return {k: j.get(k) for k in ("id", "kind", "state", "progress", "step", "error", "newId", "name", "newIds", "done", "total", "device", "fellBack")}
 
-    def start(self, kind: str, ids: list[str], opts: dict) -> dict:
+    def start(self, kind: str, ids: list[str], opts: dict, jid: str | None = None, extra: dict | None = None) -> dict:
         for k in [k for k, j in self.jobs.items() if time.time() - j["t"] > 7200]:
             del self.jobs[k]
-        jid = uuid.uuid4().hex[:12]
+        jid = jid or uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "kind": kind, "state": "queued", "progress": 0.0, "step": "Wartet…", "error": None,
-                              "newId": None, "name": None, "t": time.time(), "ids": list(ids)}
+                              "newId": None, "name": None, "t": time.time(), "ids": list(ids), "opts": opts, **(extra or {})}
+        self.persist()
         asyncio.create_task(self.run(j, ids, opts))
         return self.public(j)
+
+    def persist(self):
+        """KI-Entrauschen jobs go on after a restart (HDR / panorama are started again by hand)"""
+        _jobs_save("denoise", {k: {"ids": j["ids"], "opts": j["opts"], "doneSrc": j.get("doneSrc") or [], "newIds": j.get("newIds") or []}
+                               for k, j in self.jobs.items() if j["kind"] == "denoise" and j["state"] in ("queued", "running")})
+
+    def resume_denoise(self, jid: str, saved: dict):
+        if jid in self.jobs or not saved.get("ids"):
+            return
+        log.info("resumed KI-Entrauschen %s: %d done before", jid, len(saved.get("doneSrc") or []))
+        self.start("denoise", saved["ids"], saved.get("opts") or {}, jid=jid,
+                   extra={"resumed": True, "doneSrc": list(saved.get("doneSrc") or []), "newIds0": list(saved.get("newIds") or [])})
 
     async def run(self, j: dict, ids: list[str], opts: dict):
         async with self.lock:  # one merge at a time (memory)
@@ -3787,6 +3878,7 @@ class Merges:
             except Exception as e:
                 log.exception("merge failed")
                 j.update(state="failed", error=str(getattr(e, "detail", e))[:300])
+            self.persist()
 
     async def _run(self, j: dict, ids: list[str], opts: dict):
         kind = j["kind"]
@@ -3882,9 +3974,19 @@ class Merges:
         """One new DNG per photo ("…-Enhanced-NR.dng"), stacked with it; the
         photo's develop settings are carried over as a draft."""
         src_ids = list(dict.fromkeys([await _original_of(i) for i in ids]))
-        j.update(total=len(src_ids), done=0, newIds=[], device=DN.info().get("device"))
+        j.update(total=len(src_ids), done=0, newIds=list(j.get("newIds0") or []), device=DN.info().get("device"))
+        j.setdefault("doneSrc", [])
         for n, sid in enumerate(src_ids):
+            if sid in j["doneSrc"]:  # (before a restart)
+                j["done"] = n + 1
+                continue
             a = await immich.asset(sid)
+            if j.get("resumed") and (have := await _denoised_of(a)):  # cut off after its DNG reached Immich
+                j["newIds"].append(have)
+                j["doneSrc"].append(sid)
+                j["done"] = n + 1
+                self.persist()
+                continue
             base = n / len(src_ids)
             span = 1 / len(src_ids)
 
@@ -3900,6 +4002,8 @@ class Merges:
             j["newIds"].append(new_id)
             j.update(newId=new_id, name=name)
             j["done"] = n + 1
+            j["doneSrc"].append(sid)
+            self.persist()
 
 
 async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
