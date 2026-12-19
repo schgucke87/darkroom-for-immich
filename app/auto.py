@@ -26,7 +26,7 @@ MASK_ADJ = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks",
 # ---------------------------------------------------------------- profiles (as in app.js)
 AUTO_DEF = {"ev": 0, "contrast": 0, "tone": 50, "highlights": 100, "shadows": 100, "whites": 100, "blacks": 100, "dehaze": 100,
             "vibrance": 100, "scene": True, "saturation": 5, "wb": 60, "warmth": 0, "detail": 100, "sky": 100, "subject": 60,
-            "background": 80, "bokeh": 0}
+            "background": 80, "bokeh": 0, "nr": "off", "nrIso": 3200, "nrLevel": "clear", "nrStrength": 50}
 # key, min, max, step (the bounds the KI-Automatik keeps a profile in)
 AUTO_PARAMS = [("ev", -1, 1, 0.05), ("contrast", -30, 30, 1), ("tone", 0, 100, 5), ("highlights", 0, 200, 5), ("shadows", 0, 200, 5),
                ("whites", 0, 200, 5), ("blacks", 0, 200, 5), ("dehaze", 0, 200, 5), ("vibrance", 0, 200, 5), ("saturation", -100, 50, 1),
@@ -60,6 +60,52 @@ def constants() -> dict:
     """for the test that keeps these tables equal to app.js"""
     return {"AUTO_DEF": AUTO_DEF, "AUTO_PARAMS": [{"k": k, "min": a, "max": b, "step": s} for k, a, b, s in AUTO_PARAMS],
             "SCENE_ADJ": SCENE_ADJ, "SCENE_LABEL": SCENE_LABEL, "MAX_MASKS": MAX_MASKS, "MASK_ADJ": MASK_ADJ}
+
+
+# ---------------------------------------------------------------- noise (KI-Entrauschen before the automatic)
+# noise_level() of a preview from which on a profile with nr "detect" denoises first. Measured on
+# Canon RAWs with photon noise added for higher ISOs: ISO 400 about 0.7, 1600 about 1.2,
+# 3200 about 1.7, 6400 about 2.4, 12800 about 3.6 (brightened by +1 EV: times 1.4)
+NOISE_LEVELS = {"light": 1.1, "clear": 1.5, "strong": 2.2}
+NOISE_NAMES = {"light": "leicht", "clear": "deutlich", "strong": "stark"}
+_LAPLACE = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float32)  # noise sigma s -> std 6 s
+
+
+def noise_level(img: np.ndarray, gain: float = 1.0) -> float:
+    """How strong the noise is in a (linear) preview after brightening by gain: the noise of
+    the brightness in a square-root scale (there photon noise is about equally strong
+    in dark and bright parts), 0-255 like an 8-bit image, in the calmest fifth of the
+    16x16 blocks that are neither black nor white (structure only adds to it)."""
+    import cv2
+
+    y = img[..., 0] * 0.2627 + img[..., 1] * 0.6780 + img[..., 2] * 0.0593
+    v = np.sqrt(np.clip(y * np.float32(gain), 0, 1)) * np.float32(255)
+    r = cv2.filter2D(v, -1, _LAPLACE)[1:-1, 1:-1]
+    v = v[1:-1, 1:-1]
+    b = 16
+    hh, ww = (r.shape[0] // b) * b, (r.shape[1] // b) * b
+    if hh < b or ww < b:
+        return 0.0
+    sd = r[:hh, :ww].reshape(hh // b, b, ww // b, b).std(axis=(1, 3))
+    mv = v[:hh, :ww].reshape(hh // b, b, ww // b, b).mean(axis=(1, 3))
+    ok = (mv > 25) & (mv < 230)
+    if ok.sum() < 20:
+        return 0.0
+    return round(float(np.percentile(sd[ok], 20)) / 6, 2)
+
+
+def wants_denoise(p: dict, iso: float, noise: float | None) -> tuple[bool, str]:
+    """(denoise first?, why) for a profile's nr setting: "iso" from nrIso on, "detect" from
+    the noise measured (nrLevel: light / clear / strong)"""
+    mode = p.get("nr")
+    if mode == "iso":
+        lim = max(100.0, num(p.get("nrIso")) or 3200.0)
+        return (bool(iso) and iso >= lim), (f"ISO {iso:.0f}" if iso else "ISO unbekannt")
+    if mode == "detect" and noise is not None:
+        lv = p.get("nrLevel") if p.get("nrLevel") in NOISE_LEVELS else "clear"
+        found = next((NOISE_NAMES[k] for k in ("strong", "clear", "light") if noise >= NOISE_LEVELS[k]), "kaum")
+        return noise >= NOISE_LEVELS[lv], f"Rauschen {found} ({noise:.1f})".replace(".", ",")
+    return False, ""
 
 
 # ---------------------------------------------------------------- JavaScript arithmetic

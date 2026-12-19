@@ -1017,11 +1017,12 @@ def _all_tasks() -> list[dict]:
         run = j["state"] in ("queued", "running")
         n, done, bad = len(j["ids"]), len(j["done"]), len(j["failed"])
         if run:
-            cur = ", ".join(x for x in (j["names"].get(i, "") for i in j["cur"]) if x)
+            cur = ", ".join(x for x in (j["names"].get(i, "") + (f" ({j['notes'][i]})" if j["notes"].get(i) else "") for i in j["cur"]) if x)
             text = (f"Wird nach {'diesem Foto' if len(j['cur']) < 2 else 'diesen Fotos'} beendet …" if j["stop"]
                     else f"{max(1, min(j['i'], n))} von {n}" + (f" · {cur}" if cur else ""))
         else:
             text = (f"{done} {'Foto' if done == 1 else 'Fotos'} {'werden gespeichert' if j['save'] else 'als Entwurf'}"
+                    + (f" · {len(j['denoised'])} davon KI-entrauscht" if j["denoised"] else "")
                     + (f" · {bad} nicht möglich ({', '.join(f['name'] for f in j['failed'][:3])}{' …' if bad > 3 else ''})" if bad else "")
                     + (" · abgebrochen" if j["stop"] else ""))
         waiting = list(j["ids"][j["i"]:]) if run and not j["stop"] else []
@@ -1029,7 +1030,7 @@ def _all_tasks() -> list[dict]:
             progress=(done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
             assets=list(j["cur"]) if run else None, waiting=waiting if run else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
-            drafts=list(j["done"]) if not j["save"] else None, saving=j["save"])
+            drafts=list(j["done"]) if not j["save"] else None, saving=j["save"], open=list(j["denoised"]) or None)
     st = rot_scan.state
     add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
@@ -2803,7 +2804,7 @@ def _save_opts(body: dict) -> dict:
     }
 
 
-async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict) -> dict:
+async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict, note=None) -> dict:
     """The automatic for one photo, as the editor does it when "Auto" is pressed (app.js
     autoTone): opens what the editor would open (draft, saved version, XMP start settings),
     measures on the same preview, keeps the result as a draft and, if wanted, saves it."""
@@ -2858,6 +2859,23 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
             sc = None
         p = AU.smart_profile(prof, sc)
         found = p.get("found")
+    if p.get("nr") in ("detect", "iso"):  # KI-Entrauschen first, the automatic then on the new DNG
+        chk = await _nr_check(asset_id, a, ctx, rec, p)
+        if chk["want"] and (chk["have"] or DN.info()["available"]):
+            new_id = chk["have"]
+            if not new_id:
+                if note:
+                    note("wartet aufs Entrauschen …")
+                async with merges.lock:  # one denoise / merge at a time (memory, graphics card)
+                    new_id, _ = await _denoise_photo(a, {"strength": max(0.0, min(100.0, AU.num(p.get("nrStrength")) or 50.0)), "stack": True},
+                                                     lambda f, t="": note and note(f"Entrauschen {round(float(f) * 100)} %"))
+            if note:
+                note("")
+            # (the profile as found for this photo: the new file is not recognised again)
+            res = await _auto_one(new_id, {**p, "nr": "off"}, size, save, opts, note)
+            return {**res, "found": found, "denoised": {"from": asset_id, "id": new_id, "new": not chk["have"], "why": chk["why"]}}
+        if chk["want"]:
+            log.info("auto %s: %s, but KI-Entrauschen is not available", asset_id, chk["why"])
     ai = RT.info()
     avail = {k for k in ("sky", "subject", "depth") if (ai.get(k) or {}).get("available")}
     ctx.ai_ok = avail
@@ -2904,6 +2922,56 @@ def auto_workers() -> int:
     return max(1, min(8, n or (os.cpu_count() or 2) // 2))
 
 
+async def _denoised_of(a: dict) -> str | None:
+    """the KI-entrauschte DNG of this photo in its stack, if there is one"""
+    sid = (a.get("stack") or {}).get("id")
+    if not sid:
+        return None
+    try:
+        st = await immich.stack(sid)
+    except ImmichError:
+        return None
+    for m in st.get("assets", []):
+        if m["id"] == a["id"] or m.get("isTrashed"):
+            continue
+        mm = (await immich.get_metadata(m["id"], META_KEY) or {}).get("merged") or {}
+        if mm.get("kind") == "denoise" and a["id"] in (mm.get("sources") or []):
+            return m["id"]
+    return None
+
+
+async def _nr_check(asset_id: str, a: dict, ctx, rec: dict, p: dict) -> dict:
+    """does the profile want this photo denoised first (ISO or the noise measured after the
+    automatic's brightening)? have: its denoised DNG, if there is one already"""
+    meta = await immich.get_metadata(asset_id, META_KEY) or {}
+    if (meta.get("merged") or {}).get("kind") == "denoise":
+        return {"want": False, "why": "ist schon entrauscht", "noise": None, "have": None, "self": True}
+    noise = None
+    if p.get("nr") == "detect":
+        probe = await run_in_threadpool(AU.auto_tone_core, ctx, rec, p)
+        noise = await run_in_threadpool(AU.noise_level, ctx.img, 2 ** max(0.0, AU.num(probe.get("exposure"))))
+    want, why = AU.wants_denoise(p, ctx.iso, noise)
+    return {"want": want, "why": why, "noise": noise, "have": await _denoised_of(a) if want else None}
+
+
+@app.post("/api/noise/{asset_id}")
+async def noise_check(asset_id: str, body: dict = Body(...)):
+    """for the editor: would this profile denoise the photo first? ev: the exposure the
+    automatic chose there (the noise is measured as it shows after brightening)"""
+    prof = body.get("profile") if isinstance(body.get("profile"), dict) else {}
+    p = {**AU.AUTO_DEF, **{k: v for k, v in prof.items() if k in AU.AUTO_DEF}}
+    a = await immich.asset(asset_id)
+    meta = await immich.get_metadata(asset_id, META_KEY) or {}
+    if (meta.get("merged") or {}).get("kind") == "denoise":
+        return {"want": False, "why": "ist schon entrauscht", "self": True}
+    ctx = await run_in_threadpool(AU.Ctx, await proxy_bytes(asset_id, int(body.get("size") or PROXY_SIZE)))
+    ctx.iso = AU.num((a.get("exifInfo") or {}).get("iso"))
+    noise = await run_in_threadpool(AU.noise_level, ctx.img, 2 ** max(0.0, AU.num(body.get("ev"))))
+    want, why = AU.wants_denoise(p, ctx.iso, noise)
+    return {"want": want, "why": why, "noise": noise, "iso": ctx.iso or None, "have": await _denoised_of(a) if want else None,
+            "available": DN.info()["available"]}
+
+
 class AutoJobs:
     """"Auto verbessern" for many photos: several photos at a time (AUTO_WORKERS, half the CPU cores),
     one job at a time"""
@@ -2918,7 +2986,7 @@ class AutoJobs:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
-                              "stop": False, "save": save, "t": time.time(), "results": {}}
+                              "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": []}
         t = asyncio.create_task(self.run(j, prof, size, opts))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
@@ -2934,13 +3002,16 @@ class AutoJobs:
                     j["i"] += 1
                     j["cur"].append(aid)
                     try:
-                        j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts)
-                        j["done"].append(aid)
+                        r = j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts, lambda t, aid=aid: j["notes"].__setitem__(aid, t))
+                        j["done"].append(r["id"])
+                        if (r.get("denoised") or {}).get("new"):
+                            j["denoised"].append(r["id"])
                     except Exception as e:
                         log.exception("auto %s failed", aid)
                         j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
                     finally:
                         j["cur"].remove(aid)
+                        j["notes"].pop(aid, None)
 
             await asyncio.gather(*(worker() for _ in range(min(auto_workers(), len(j["ids"])))))
             j["state"] = "done"
@@ -3650,61 +3721,69 @@ class Merges:
                 if DN.info().get("fellBack"):
                     j["fellBack"] = True
 
-            prog(0, "wird geladen…")
-            data = await original_bytes(a)
-            dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
-            out = await run_in_threadpool(DN.denoise, dec.img, float(opts.get("strength", 50)), prog)
+            new_id, name = await _denoise_photo(a, opts, prog)
             j["device"] = DN.info().get("device")
-            look = dec.look
-            del dec
-            h, w = out.shape[:2]
-            prog(1, "DNG wird geschrieben…")
-            dng = await run_in_threadpool(MG.write_dng, out, look=look)
-            del out
-            src = _orig_path(a)
-            if not src.exists():
-                await original_bytes(a)
-            rx = a.get("exifInfo") or {}
-            extra = [f"-EXIF:LensModel={rx['lensModel']}"] if rx.get("lensModel") else []
-            dng = await run_in_threadpool(_exif_into_dng, src.read_bytes(), a.get("originalFileName", "x.jpg"), dng, w, h, True, extra)
-            stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
-            name = f"{stem}-Enhanced-NR.dng"
-            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            up = await immich.upload(dng, name, "image/x-adobe-dng", file_created_at=a.get("fileCreatedAt") or now, file_modified_at=now,
-                                     metadata=[{"key": META_KEY, "value": {"merged": {"kind": "denoise", "sources": [sid], "savedAt": now, "options": opts}}}])
-            new_id = up["id"]
             j["newIds"].append(new_id)
             j.update(newId=new_id, name=name)
-            try:
-                await immich.copy_asset(sid, new_id)
-                if tids := [t["id"] for t in a.get("tags") or []]:
-                    await immich.tags_assign(tids, [new_id])
-                upd = {k: rx[k] for k in ("description", "rating") if rx.get(k) not in (None, "")}
-                if rx.get("latitude") is not None and rx.get("longitude") is not None:
-                    upd |= {"latitude": rx["latitude"], "longitude": rx["longitude"]}
-                if upd:
-                    await immich.update_asset(new_id, upd)
-                if opts.get("stack", True):
-                    # on top of the photo's stack, keeping what is already in it
-                    mates = []
-                    if (a.get("stack") or {}).get("id"):
-                        st = await immich.stack(a["stack"]["id"])
-                        mates = [m["id"] for m in st.get("assets", []) if m["id"] not in (sid, new_id) and not m.get("isTrashed")]
-                    await _stack([new_id, sid] + mates)
-                    _stacks_changed()
-            except ImmichError as e:
-                log.warning("denoise post-processing: %s", e)
-            # development continues on the new file: the photo's settings (raw
-            # sources), with the manual noise reduction off
-            rec = None
-            if FR.is_raw(a):
-                d = read_draft(sid)
-                meta = await immich.get_metadata(sid, META_KEY) or {}
-                rec = (d or {}).get("recipe") or meta.get("recipe")
-            rec = E.merge_recipe(rec, "raw")
-            rec["nr"] = {"luma": 0, "color": 0}
-            _draft_path(new_id).write_text(json.dumps({"draftV": 2, "recipe": rec, "editId": None}))
             j["done"] = n + 1
+
+
+async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
+    """KI-Entrauschen of one photo: a new DNG "…-Enhanced-NR.dng" in Immich, stacked on top of
+    it; the photo's develop settings go along as the new file's draft. Returns (new id, name)."""
+    sid = a["id"]
+    prog(0, "wird geladen…")
+    data = await original_bytes(a)
+    dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
+    out = await run_in_threadpool(DN.denoise, dec.img, float(opts.get("strength", 50)), prog)
+    look = dec.look
+    del dec
+    h, w = out.shape[:2]
+    prog(1, "DNG wird geschrieben…")
+    dng = await run_in_threadpool(MG.write_dng, out, look=look)
+    del out
+    src = _orig_path(a)
+    if not src.exists():
+        await original_bytes(a)
+    rx = a.get("exifInfo") or {}
+    extra = [f"-EXIF:LensModel={rx['lensModel']}"] if rx.get("lensModel") else []
+    dng = await run_in_threadpool(_exif_into_dng, src.read_bytes(), a.get("originalFileName", "x.jpg"), dng, w, h, True, extra)
+    stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
+    name = f"{stem}-Enhanced-NR.dng"
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    up = await immich.upload(dng, name, "image/x-adobe-dng", file_created_at=a.get("fileCreatedAt") or now, file_modified_at=now,
+                             metadata=[{"key": META_KEY, "value": {"merged": {"kind": "denoise", "sources": [sid], "savedAt": now, "options": opts}}}])
+    new_id = up["id"]
+    try:
+        await immich.copy_asset(sid, new_id)
+        if tids := [t["id"] for t in a.get("tags") or []]:
+            await immich.tags_assign(tids, [new_id])
+        upd = {k: rx[k] for k in ("description", "rating") if rx.get(k) not in (None, "")}
+        if rx.get("latitude") is not None and rx.get("longitude") is not None:
+            upd |= {"latitude": rx["latitude"], "longitude": rx["longitude"]}
+        if upd:
+            await immich.update_asset(new_id, upd)
+        if opts.get("stack", True):
+            # on top of the photo's stack, keeping what is already in it
+            mates = []
+            if (a.get("stack") or {}).get("id"):
+                st = await immich.stack(a["stack"]["id"])
+                mates = [m["id"] for m in st.get("assets", []) if m["id"] not in (sid, new_id) and not m.get("isTrashed")]
+            await _stack([new_id, sid] + mates)
+            _stacks_changed()
+    except ImmichError as e:
+        log.warning("denoise post-processing: %s", e)
+    # development continues on the new file: the photo's settings (raw
+    # sources), with the manual noise reduction off
+    rec = None
+    if FR.is_raw(a):
+        d = read_draft(sid)
+        meta = await immich.get_metadata(sid, META_KEY) or {}
+        rec = (d or {}).get("recipe") or meta.get("recipe")
+    rec = E.merge_recipe(rec, "raw")
+    rec["nr"] = {"luma": 0, "color": 0}
+    _draft_path(new_id).write_text(json.dumps({"draftV": 2, "recipe": rec, "editId": None}))
+    return new_id, name
 
 
 merges = Merges()

@@ -126,7 +126,7 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   halben Sekunde in das neue Ergebnis statt zu springen (nicht beim Verarbeiten mehrerer Fotos und
   nicht bei „Bewegung reduzieren“ im System).
 - **Auto-Profile:** Über „▾“ neben „Auto“ (auf dem Handy: „Auto“ ganz links in der unteren Leiste – farbig hervorgehoben –, der kleine Pfeil daneben oder „Auto“ lange drücken) wählst du,
-  wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
+  wie die Automatik arbeitet: *Standard*, *KI-Automatik* (siehe unten), *KI-Automatik + Unschärfe* (dasselbe, und bei Personen, Tieren, Nahaufnahmen und Essen wird der Hintergrund unscharf – bei Landschaft, Stadt usw. nicht), *KI-Automatik + Entrauschen* (dasselbe, und verrauschte Fotos werden vorher KI-entrauscht, siehe unten), *Natürlich*, *Kräftig*, *Himmel zurückholen*, *Hell & luftig*,
   *Dunkel & stimmungsvoll*, *Warm*, *Kühl*, *Pop*, *Portrait Studio* (KI: Motiv),
   *Portrait dunkler Hintergrund* (KI: Motiv und Hintergrund), beide auch als *Bokeh*-Version
   (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile
@@ -143,7 +143,23 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   unter „Farbe“: Sättigung (−100 = Schwarzweiß … +50), Weißabgleich (0–100 %) und Wärme
   (−40 kühler … +40 wärmer), unter „Details“: Schärfen & Rauschen (0–200 %), unter „KI-Masken“:
   Himmel zurückholen, Motiv aufhellen und Hintergrund abdunkeln (je 0–200 %) und Hintergrund
-  unscharf (0–100, der Wert der Objektivunschärfe); 0 = keine KI.
+  unscharf (0–100, der Wert der Objektivunschärfe); 0 = keine KI. Unter „KI-Entrauschen vorher“:
+  *Nie*, *Wenn Rauschen erkannt wird* (schon bei leichtem / bei deutlichem / nur bei starkem Rauschen)
+  oder *Ab einem ISO-Wert* (800 … 25600), dazu die Stärke.
+- **KI-Entrauschen im Auto-Profil:** Ein Profil mit „KI-Entrauschen vorher“ (mitgeliefert:
+  *KI-Automatik + Entrauschen*, ab deutlichem Rauschen) entrauscht ein Foto zuerst wie
+  „KI-Entrauschen…“ – es entsteht ein neues DNG „…-Enhanced-NR.dng“ oben im Stapel, das Original
+  bleibt – und wendet die Automatik dann auf das neue DNG an. Das **Rauschen wird gemessen**:
+  in der Vorschau in den ruhigsten Flächen (Struktur zählt so kaum mit), so wie es *nach* dem
+  Aufhellen durch die Automatik zu sehen ist – ein unterbelichtetes Foto mit ISO 800, das um zwei
+  Blenden aufgehellt wird, rauscht dann so wie eines mit ISO 3200. Zur Einordnung (APS-C-Canon,
+  richtig belichtet): ISO 400 ≈ 0,7, ISO 1600 ≈ 1,2, ISO 3200 ≈ 1,7, ISO 6400 ≈ 2,4; „leicht“ ab 1,1,
+  „deutlich“ ab 1,5, „stark“ ab 2,2. Alternativ zählt nur der ISO-Wert aus den EXIF-Daten.
+  Bei **Auto verbessern** für mehrere Fotos geschieht das von selbst (auf dem Server, ein Foto nach
+  dem anderen entrauscht; ist schon ein entrauschtes DNG im Stapel, wird es wiederverwendet). Im
+  **Editor** rechnet „Auto“ wie gewohnt sofort; würde das Profil das Foto entrauschen, bietet ein
+  Hinweis „Entrauschen + Auto“ an (läuft dann auf dem Server im Hintergrund) bzw. das schon
+  entrauschte DNG zu öffnen.
   *Standard* ist an einem von Hand entwickelten Foto abgestimmt: **Brillanz** 50 (Lichter etwa −68,
   Tiefen +48 als Grundwert, Weiß- und Schwarzpunkt holen den vollen Umfang zurück – mehr Zeichnung und
   Leuchten), Dynamik mindestens +20, Sättigung +5, dazu die KI-Masken Himmel (klar: Dunst entfernen,
@@ -1185,7 +1201,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/denoiseauto.mjs` für Auto-Profile mit KI-Entrauschen vorher (Profil-Editor, Angebot im Editor, Auto verbessern; Mock mit `DENOISE_MODEL` wie `tests/denoise.mjs`), `tests/noise_level.py` für die Rauschmessung, `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und

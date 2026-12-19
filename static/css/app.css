@@ -1031,7 +1031,8 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .auto-menu .ap-row .ap-act:hover { color: #fff; }
 .auto-menu .ap-row .ap-del:hover { color: #ff8a8a; }
 .auto-menu .ap-field { display: flex; align-items: center; gap: 10px; padding: 6px 10px 10px; }
-.auto-menu .ap-field input { flex: 1; min-width: 0; }
+.auto-menu .ap-field input, .auto-menu .ap-field select { flex: 1; min-width: 0; }
+.auto-menu .ap-field > span:first-child { min-width: 82px; }
 .auto-menu .ap-slider { display: grid; grid-template-columns: 112px 1fr 62px; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
 .auto-menu .ap-slider input { width: 100%; }
 .auto-menu .ap-val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1377,3 +1378,4 @@ body.mobile .scrub-tip { right: 26px; }
 body.selecting .cell .task-badge { left: 32px; max-width: calc(100% - 38px); }
 .cell.row .task-badge { position: static; margin-left: 6px; }
 
+.toast .toast-act { margin-left: 10px; }

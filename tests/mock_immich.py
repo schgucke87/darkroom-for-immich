@@ -444,6 +444,13 @@ def faces(id: str):
     get(id)
     return FACES.get(id, [])
 
+@app.put("/mock/exif/{aid}")
+async def mock_exif(aid: str, req: Request):
+    """test helper: more EXIF values of a photo (e.g. {"iso": 6400})"""
+    get(aid)["exifInfo"] |= await req.json()
+    return {"ok": True}
+
+
 @app.put("/mock/faces/{aid}")
 async def mock_faces(aid: str, req: Request):
     """test helper: faces of a photo, [{x1, y1, x2, y2}] as fractions of the picture"""

@@ -41,7 +41,7 @@ await open();
 await page.locator('.auto-more').click();
 await page.waitForSelector('#auto-menu');
 const names = await page.locator('#auto-menu .ap-pick').evaluateAll((b) => b.map((x) => x.dataset.id));
-ok(names.join() === 'std,smart,smart-bokeh,natural,punchy,sky,bright,moody,warm,cool,pop,portrait,portrait-bokeh,portrait-dark,portrait-dark-bokeh,bw', `built-in profiles listed (${names})`);
+ok(names.join() === 'std,smart,smart-bokeh,smart-nr,natural,punchy,sky,bright,moody,warm,cool,pop,portrait,portrait-bokeh,portrait-dark,portrait-dark-bokeh,bw', `built-in profiles listed (${names})`);
 ok(await page.locator('#auto-menu .ap-pick.current').getAttribute('data-id') === 'std', 'Standard is active');
 await page.screenshot({ path: `${out}/auto-menu.png` });
 await page.mouse.click(700, 450); // outside: closes

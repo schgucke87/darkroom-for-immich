@@ -68,6 +68,12 @@ function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
+/** a toast with a button (e.g. "Entrauschen + Auto") */
+function actionToast(msg, label, fn, { ms = 12000 } = {}) {
+  toast(msg, { ms });
+  $('#toast').append(' ', h('button', { class: 'small primary toast-act', onclick: () => { $('#toast').classList.add('hidden'); fn(); } }, label));
+}
+
 function getPath(o, p) { return p.split('.').reduce((a, k) => a[k], o); }
 function setPath(o, p, v) {
   const ks = p.split('.'); const last = ks.pop();
@@ -1599,6 +1605,9 @@ function batchAutoDialog(ids) {
   const profs = allAutoProfiles();
   const sel = h('select', { id: 'bauto-profile' }, ...profs.map((p) => h('option', { value: p.id }, p.name || 'Standard')));
   sel.value = activeAutoProfile().id;
+  const nrHint = () => { const p = profs.find((x) => x.id === sel.value); const el = $('#bauto-nr-hint'); if (el) el.hidden = !p || !['detect', 'iso'].includes(p.nr); };
+  sel.addEventListener('change', nrHint);
+  setTimeout(nrHint);
   const save = h('input', { type: 'radio', name: 'bauto-out', id: 'bauto-save', checked: !!settings.autosave });
   const draft = h('input', { type: 'radio', name: 'bauto-out', id: 'bauto-draft', checked: !settings.autosave });
   const go = h('button', { class: 'primary', id: 'bauto-go', onclick: () => {
@@ -1613,7 +1622,8 @@ function batchAutoDialog(ids) {
       h('div', { class: 'save-mode' },
         h('label', { class: 'check' }, save, h('span', {}, h('b', {}, 'Gleich in Immich speichern'), h('br'), h('span', { class: 'muted' }, 'Im Hintergrund, ein Foto nach dem anderen.'))),
         h('label', { class: 'check' }, draft, h('span', {}, h('b', {}, 'Als Entwurf'), h('br'), h('span', { class: 'muted' }, 'Erst ansehen, dann gesammelt speichern („Entwürfe“).')))),
-      h('div', { class: 'hint' }, 'Der Server stellt die Fotos nacheinander ein wie der Auto-Knopf – samt KI-Masken des Profils. Du kannst weiterarbeiten oder die App schließen; Fortschritt und Abbrechen gibt es in der Aufgabenliste oben. Bisherige Einstellungen eines Fotos werden dabei überschrieben (Zuschnitt, Masken von Hand und Reparaturen bleiben).')),
+      h('div', { class: 'hint' }, 'Der Server stellt die Fotos nacheinander ein wie der Auto-Knopf – samt KI-Masken des Profils. Du kannst weiterarbeiten oder die App schließen; Fortschritt und Abbrechen gibt es in der Aufgabenliste oben. Bisherige Einstellungen eines Fotos werden dabei überschrieben (Zuschnitt, Masken von Hand und Reparaturen bleiben).'),
+      h('div', { class: 'hint', id: 'bauto-nr-hint', hidden: true }, 'Dieses Profil KI-entrauscht verrauschte Fotos vorher: Es entsteht je ein neues DNG über dem Original, das die Automatik bekommt (das Original bleibt). Das dauert pro Foto länger, auf dem Prozessor einige Minuten.')),
     h('div', { class: 'actions' }, h('button', { onclick: () => modal(null) }, 'Abbrechen'), go),
   ]);
 }
@@ -4468,6 +4478,31 @@ function autoDetail(iso, raw, s) {
  * (live preview while a profile is edited).
  */
 function autoTone(p = activeAutoProfile(), opts = {}) {
+  const r = autoToneMain(p, opts);
+  const q = { ...AUTO_DEF, ...p };
+  if (r && r !== 'undone' && !opts.silent && !opts.scene && (q.nr === 'detect' || q.nr === 'iso')) {
+    const id = S.id;
+    Promise.resolve(q.smart ? S.autoSmartP : null).then(() => { if (S.id === id) nrOffer(q); });
+  }
+  return r;
+}
+/** a profile with "KI-Entrauschen vorher": would it denoise this photo (ISO / noise after the
+ *  automatic's brightening)? Then offer it: the server denoises and applies the automatic to the new DNG */
+async function nrOffer(p) {
+  const id = S.id;
+  let r;
+  try { r = await api(`/api/noise/${id}`, { method: 'POST', json: { profile: p, ev: +S.recipe?.exposure || 0, size: previewSize() } }); } catch { return; }
+  S.nrCheck = { id, ...r };
+  if (S.id !== id || !r.want) return;
+  if (r.have) {
+    actionToast(`${r.why} – dieses Foto ist schon KI-entrauscht.`, 'Entrauschte Fassung öffnen', () => { S.navDir = 1; location.hash = `#/edit/${r.have}`; });
+    return;
+  }
+  if (!r.available) { toast(`${r.why} – KI-Entrauschen ist auf diesem Server nicht verfügbar.`, { ms: 5000 }); return; }
+  actionToast(`${r.why}: erst KI-entrauschen? Es entsteht ein neues DNG über dem Original, das diese Automatik bekommt (auf dem Server, im Hintergrund).`,
+    'Entrauschen + Auto', async () => { await saveDraftNow(); runBatchAuto([id], p, false); });
+}
+function autoToneMain(p, opts) {
   p = { ...AUTO_DEF, ...p };
   if (!p.smart || opts.scene) return autoToneCore(p, opts);
   if (!S.px) return;
@@ -4956,7 +4991,12 @@ function renderAutoStatus() {
 // Standard: tuned on a photo developed by hand (brilliance, slightly more colour, clear sky,
 // subject a little lifted and warmer, background a little darker and calmer)
 const AUTO_DEF = { ev: 0, contrast: 0, tone: 50, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
-  saturation: 5, wb: 60, warmth: 0, detail: 100, sky: 100, subject: 60, background: 80, bokeh: 0 };
+  saturation: 5, wb: 60, warmth: 0, detail: 100, sky: 100, subject: 60, background: 80, bokeh: 0,
+  // KI-Entrauschen first: off / detect (noise measured: nrLevel) / iso (from nrIso on); then a new DNG
+  nr: 'off', nrIso: 3200, nrLevel: 'clear', nrStrength: 50 };
+const NR_MODES = { off: 'Nie', detect: 'Wenn Rauschen erkannt wird', iso: 'Ab einem ISO-Wert' };
+const NR_LEVELS = { light: 'schon bei leichtem Rauschen', clear: 'bei deutlichem Rauschen', strong: 'nur bei starkem Rauschen' };
+const NR_ISOS = [800, 1600, 3200, 6400, 12800, 25600];
 const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
 const AUTO_PARAMS = [
   { k: 'ev', label: 'Helligkeit', min: -1, max: 1, step: 0.05, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`, title: 'Verschiebt die Zielhelligkeit (in Blendenstufen)' },
@@ -4983,6 +5023,8 @@ const BUILTIN_AUTO = [
   { id: 'smart', name: 'KI-Automatik', builtin: true, smart: true },
   // the same, and with a person, animal or close-up the background goes out of focus (not with landscapes)
   { id: 'smart-bokeh', name: 'KI-Automatik + Unschärfe', builtin: true, smart: true, bokeh: 30 },
+  // the same, and a noisy photo is KI-entrauscht first (a new DNG, the automatic goes there)
+  { id: 'smart-nr', name: 'KI-Automatik + Entrauschen', builtin: true, smart: true, nr: 'detect' },
   { id: 'natural', name: 'Natürlich', builtin: true, tone: 25, contrast: -5, highlights: 70, shadows: 60, whites: 70, blacks: 70, dehaze: 50, vibrance: 50, saturation: 0, wb: 50, detail: 80, sky: 0, subject: 0, background: 0 },
   { id: 'punchy', name: 'Kräftig', builtin: true, tone: 65, contrast: 12, blacks: 140, dehaze: 150, vibrance: 170, saturation: 8, detail: 120, sky: 120, background: 100 },
   { id: 'sky', name: 'Himmel zurückholen', builtin: true, highlights: 130, whites: 80, sky: 160 },
@@ -5120,6 +5162,8 @@ function autoSummary(p) {
   if (p.bokeh) parts.push(`Hintergrund unscharf ${p.bokeh} (KI)`);
   for (const d of AUTO_PARAMS) if (d.pct && p[d.k] !== AUTO_DEF[d.k]) parts.push(p[d.k] ? `${d.label} ${p[d.k]} %${d.ai ? ' (KI)' : ''}` : `${d.label} aus`);
   if (!p.scene) parts.push('ohne Szenenerkennung');
+  if (p.nr === 'detect') parts.push(`vorher KI-Entrauschen ${NR_LEVELS[p.nrLevel] || NR_LEVELS.clear}`);
+  if (p.nr === 'iso') parts.push(`vorher KI-Entrauschen ab ISO ${p.nrIso}`);
   if (p.smart) return ['erkennt das Motiv (Immich-KI, Gesichter) und passt sich an', ...parts].join(' · ');
   return parts.join(' · ') || 'Ausgewogene Automatik';
 }
@@ -5227,6 +5271,28 @@ function editAutoProfile(p, anchor) {
     menu.append(h('label', { class: 'ap-slider' + (d.ai ? ' ap-ai' : ''), title: d.title + ' – Doppelklick: Standard' },
       h('span', {}, d.label, d.ai ? h('b', { class: 'ap-ki', title: noAi ? 'KI-Modell nicht verfügbar: wird übersprungen' : 'Nutzt KI (braucht beim ersten Mal 1–2 Sekunden)' }, noAi ? 'KI ✕' : 'KI') : ''), r, out));
   }
+  // KI-Entrauschen first (only in "Auto verbessern" for many photos it runs by itself; in the editor Auto offers it)
+  const sel = (id, opts, val, on) => {
+    const s = h('select', { id }, ...Object.entries(opts).map(([k, v]) => h('option', { value: k }, v)));
+    s.value = String(val);
+    s.addEventListener('change', () => { on(s.value); sync(); });
+    return s;
+  };
+  const nrMode = sel('ap-nr', NR_MODES, draft.nr || 'off', (v) => { draft.nr = v; });
+  const nrLevel = sel('ap-nr-level', NR_LEVELS, draft.nrLevel || 'clear', (v) => { draft.nrLevel = v; });
+  const nrIso = sel('ap-nr-iso', Object.fromEntries(NR_ISOS.map((i) => [i, `ab ISO ${i}`])), draft.nrIso || 3200, (v) => { draft.nrIso = +v; });
+  const nrAmt = h('input', { type: 'range', min: 0, max: 100, step: 5, id: 'ap-nr-strength', value: draft.nrStrength ?? 50 });
+  const nrOut = h('span', { class: 'ap-val' }, String(nrAmt.value));
+  nrAmt.addEventListener('input', () => { draft.nrStrength = +nrAmt.value; nrOut.textContent = nrAmt.value; });
+  const lvRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrLevel);
+  const isoRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrIso);
+  const amtRow = h('label', { class: 'ap-slider', title: 'Wie viel vom Ergebnis des Netzes verwendet wird' }, h('span', {}, 'Stärke'), nrAmt, nrOut);
+  const show = (el, on) => { el.style.display = on ? '' : 'none'; };
+  const sync = () => { show(lvRow, draft.nr === 'detect'); show(isoRow, draft.nr === 'iso'); show(amtRow, draft.nr === 'detect' || draft.nr === 'iso'); };
+  sync();
+  menu.append(h('div', { class: 'ap-group' }, 'KI-Entrauschen vorher'),
+    h('label', { class: 'ap-field', title: 'Erzeugt ein neues DNG „…-Enhanced-NR.dng“ über dem Original; die Automatik wird dann darauf angewendet. Im Editor bietet Auto das an, bei „Auto verbessern“ für mehrere Fotos geschieht es von selbst.' },
+      h('span', {}, 'Entrauschen'), nrMode), lvRow, isoRow, amtRow);
   menu.append(h('div', { class: 'ap-hint' }, live ? 'Vorschau am aktuellen Foto' : 'Öffne ein Foto, um die Wirkung zu sehen'));
   const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
     const nm = name.value.trim();
