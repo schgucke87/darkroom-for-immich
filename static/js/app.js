@@ -54,9 +54,15 @@ async function api(path, opts = {}) {
   }
   // a background task was started: show it in the task list at once
   if (o.method === 'POST' && TASK_START.test(path)) setTimeout(() => tasks.refresh(), 150);
+  // photos deleted, moved, added to albums …: the album counts on the left anew
+  if (o.method && o.method !== 'GET' && ALBUM_CHANGE.test(path)) albumsChanged();
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r;
 }
+const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup\/trash|version\/|versions\/|stack-member\/|replace-original\/|albums\/(add|remove)|stack-albums\/fix|fakeraw\/fix|rotation\/fix|export\/|upload\/album)/;
+let albumsTimer = 0;
+/** reload the album list a moment later (several changes in a row: once) */
+function albumsChanged(ms = 600) { clearTimeout(albumsTimer); albumsTimer = setTimeout(() => loadAlbums(), ms); }
 const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|video\/[^/]+\/export|rotation\/(scan|fix)|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
 
 function toast(msg, { error = false, ms = 4000, html = false } = {}) {
@@ -1847,6 +1853,7 @@ const tasks = {
       if (was === 'running' && t.state !== 'running' && !$('#modal:not(.hidden)')) {
         toast(t.state === 'failed' ? `${t.label}: fehlgeschlagen – ${t.text}` : `${t.label}: fertig${t.text ? ' – ' + t.text : ''}`, { error: t.state === 'failed', ms: 6000 });
         if (t.open?.length) S.lib.stale = true;
+        albumsChanged();
       }
       this.seen.set(t.key, t.state);
       if (t.kind === 'auto') { // its drafts: marked in the library as they come; its saves: the queue

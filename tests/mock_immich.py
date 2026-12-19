@@ -249,7 +249,8 @@ async def album_create(req: Request):
 
 @app.get("/api/albums")
 def albums(assetId: str | None = None):
-    return [{"id": al["id"], "albumName": al["albumName"], "assetCount": len(al["assets"]), "updatedAt": now(), "albumThumbnailAssetId": next(iter(sorted(al["assets"])), None)}
+    # like Immich: photos in the trash do not count
+    return [{"id": al["id"], "albumName": al["albumName"], "assetCount": sum(1 for x in al["assets"] if x in ASSETS and not ASSETS[x]["isTrashed"]), "updatedAt": now(), "albumThumbnailAssetId": next(iter(sorted(al["assets"])), None)}
             for al in ALBUMS.values() if not assetId or assetId in al["assets"]]
 
 def get(aid):
