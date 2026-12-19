@@ -53,11 +53,11 @@ async function api(path, opts = {}) {
     throw new Error(msg);
   }
   // a background task was started: show it in the task list at once
-  if (o.method === 'POST' && !WORKER && TASK_START.test(path)) setTimeout(() => tasks.refresh(), 150);
+  if (o.method === 'POST' && TASK_START.test(path)) setTimeout(() => tasks.refresh(), 150);
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r;
 }
-const TASK_START = /^\/api\/(merge|denoise|download|video\/[^/]+\/export|rotation\/(scan|fix)|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
+const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|video\/[^/]+\/export|rotation\/(scan|fix)|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
 
 function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   const t = $('#toast');
@@ -83,8 +83,6 @@ const H2F = (() => {
   return t;
 })();
 
-// a hidden second copy of the app that runs "Auto verbessern" for many photos (see bauto)
-const WORKER = new URLSearchParams(location.search).get('worker') === 'bauto';
 // ====================================================================== state
 const S = {
   ai: {}, eraseSeq: 0,
@@ -1368,7 +1366,7 @@ function updateSelBar() {
   $('#sel-save').textContent = drafts ? `${drafts} speichern` : 'Speichern';
   $('#sel-save').title = drafts ? 'Ungespeicherte Änderungen der ausgewählten Fotos in Immich speichern' : 'Keines der ausgewählten Fotos hat ungespeicherte Änderungen';
   $('#sel-sync').disabled = !n;
-  $('#sel-auto').disabled = !n || bauto.running;
+  $('#sel-auto').disabled = !n;
   $('#sel-kw').disabled = !n;
   $('#sel-export').disabled = !n;
   $('#sel-merge').disabled = n < 2;
@@ -1596,7 +1594,7 @@ async function openSync(ids) {
 
 // ---------------------------------------------------------------- auto for many photos
 /** Runs the automatic (with an auto profile, AI masks included) on each photo in
- *  turn, in the background (see bauto). */
+ *  turn, on the server (see runBatchAuto). */
 function batchAutoDialog(ids) {
   const profs = allAutoProfiles();
   const sel = h('select', { id: 'bauto-profile' }, ...profs.map((p) => h('option', { value: p.id }, p.name || 'Standard')));
@@ -1615,7 +1613,7 @@ function batchAutoDialog(ids) {
       h('div', { class: 'save-mode' },
         h('label', { class: 'check' }, save, h('span', {}, h('b', {}, 'Gleich in Immich speichern'), h('br'), h('span', { class: 'muted' }, 'Im Hintergrund, ein Foto nach dem anderen.'))),
         h('label', { class: 'check' }, draft, h('span', {}, h('b', {}, 'Als Entwurf'), h('br'), h('span', { class: 'muted' }, 'Erst ansehen, dann gesammelt speichern („Entwürfe“).')))),
-      h('div', { class: 'hint' }, 'Die Fotos werden im Hintergrund nacheinander wie mit dem Auto-Knopf eingestellt – samt KI-Masken des Profils. Du kannst derweil weiterarbeiten; den Fortschritt (und Abbrechen) gibt es in der Aufgabenliste oben. Bisherige Einstellungen eines Fotos werden dabei überschrieben (Zuschnitt, Masken von Hand und Reparaturen bleiben).')),
+      h('div', { class: 'hint' }, 'Der Server stellt die Fotos nacheinander ein wie der Auto-Knopf – samt KI-Masken des Profils. Du kannst weiterarbeiten oder die App schließen; Fortschritt und Abbrechen gibt es in der Aufgabenliste oben. Bisherige Einstellungen eines Fotos werden dabei überschrieben (Zuschnitt, Masken von Hand und Reparaturen bleiben).')),
     h('div', { class: 'actions' }, h('button', { onclick: () => modal(null) }, 'Abbrechen'), go),
   ]);
 }
@@ -1627,102 +1625,18 @@ const until = async (fn, ms) => {
   }
   return true;
 };
-/** Auto for many photos runs in a hidden second copy of the app (its own editor and
- *  renderer): the library and the editor stay free; progress shows in the task list. */
-const bauto = {
-  running: false, frame: null, ids: [], cur: null, i: 0, done: 0, failed: [], save: false, stop: false, task: null,
-  start(ids, prof, save) {
-    if (this.running) { toast('Auto verbessern läuft schon.'); return; }
-    Object.assign(this, { running: true, ids: [...ids], cur: null, i: 0, done: 0, failed: [], save, stop: false });
-    const names = Object.fromEntries(ids.map((id) => [id, S.lib.items.find((a) => a.id === id)?.name || '']));
-    this.job = { ids: [...ids], names, prof, save };
-    const f = (this.frame = h('iframe', { class: 'bauto-frame', 'aria-hidden': 'true', tabindex: '-1', title: 'Auto verbessern (Hintergrund)' }));
-    // (the size of this window: phone or desktop previews, as when editing here)
-    f.style.width = `${innerWidth}px`; f.style.height = `${innerHeight}px`;
-    f.src = `/?worker=bauto#/edit/${ids[0]}`;
-    document.body.append(f);
-    this.show();
-  },
-  cancel() {
-    if (!this.running || this.stop) return;
-    this.stop = true;
-    this.frame?.contentWindow?.postMessage({ bautoStop: true }, location.origin);
-    this.show();
-  },
-  /** messages from the worker */
-  msg(m) {
-    if (m.type === 'ready') { this.frame.contentWindow.postMessage({ bautoJob: this.job }, location.origin); return; }
-    if (m.type === 'item') { this.cur = m.id; this.i = m.i; }
-    if (m.type === 'one') {
-      this.done = m.done; this.cur = null;
-      if (this.save) jobs.refresh(); else markDrafts([m.id], true);
-    }
-    if (m.type === 'fail') this.failed.push(m.name || m.id);
-    if (m.type === 'end') return this.end(m);
-    this.show();
-  },
-  end(m) {
-    this.running = false; this.cur = null;
-    this.frame?.remove(); this.frame = null;
-    const done = m?.done ?? this.done, failed = m?.failed || this.failed;
-    const text = `${done} ${done === 1 ? 'Foto' : 'Fotos'} ${this.save ? 'werden gespeichert' : 'als Entwurf'}`
-      + (failed.length ? ` · ${failed.length} nicht möglich (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' …' : ''})` : '')
-      + (this.stop ? ' · abgebrochen' : '');
-    this.task = { key: 'bauto', kind: 'auto', label: 'Auto verbessern', state: !done && failed.length ? 'failed' : 'done', end: Date.now() / 1000, text, local: true };
-    toast(`Auto verbessern: ${text}`, { ms: 7000, error: !!failed.length && !done });
-    tasks.render();
-    refreshDraftCount();
-    if (this.save) jobs.refresh();
-    $('#sel-auto').disabled = !S.sel.size;
-  },
-  show() {
-    const n = this.ids.length, name = this.cur ? (this.job.names[this.cur] || '') : '';
-    this.task = { key: 'bauto', kind: 'auto', label: 'Auto verbessern', state: 'running', local: true, cancel: () => this.cancel(),
-      progress: n ? this.done / n : null,
-      text: this.stop ? 'Wird nach diesem Foto beendet …' : `${Math.min(this.i + 1, n)} von ${n}${name ? ` · ${name}` : ''}` };
-    tasks.render();
-  },
-  /** what the worker is on, and what still waits (for the tiles) */
-  busy(id) {
-    if (!this.running) return null;
-    if (id === this.cur) return 'run';
-    return !this.stop && this.ids.indexOf(id) > this.i ? 'wait' : null;
-  },
-};
-window.addEventListener('message', (e) => {
-  if (e.origin !== location.origin || !e.data?.bauto || !bauto.frame || e.source !== bauto.frame.contentWindow) return;
-  bauto.msg(e.data);
-});
-function runBatchAuto(ids, prof, save) { bauto.start(ids, prof, save); }
-
-/** the worker side: each photo opened in this (hidden) editor, measured like with the Auto button,
- *  kept as a draft or handed to the background save queue */
-async function workerBatchAuto({ ids, names, prof, save }) {
-  const b = (S.batchAuto = { stop: false });
-  const post = (m) => parent.postMessage({ bauto: true, ...m }, location.origin);
-  window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.bautoStop) b.stop = true; });
-  let done = 0;
-  const failed = [];
-  const fail = (id) => { failed.push(names[id] || id); post({ type: 'fail', id, name: names[id] || '' }); };
-  for (let i = 0; i < ids.length && !b.stop; i++) {
-    const id = ids[i];
-    post({ type: 'item', id, i });
-    S.navDir = 1; S.openedVia = null;
-    location.hash = `#/edit/${id}`;
-    // RAW: the real development, not the camera JPEG shown first (other photos: the preview is what Auto measures)
-    const ok = await until(() => S.id === id && S.px && (!S.px.quick || S.px.mode !== 'raw') && S.recipe && S.info, 180000);
-    if (!ok) { fail(id); continue; } // (a stop finishes the photo being opened)
-    if (autoTone(prof, { force: true }) !== 'applied') { fail(id); continue; }
-    if (prof.smart && S.autoSmartP) await Promise.race([S.autoSmartP, new Promise((r) => setTimeout(r, 120000))]);
-    if (S.autoAiP) await Promise.race([S.autoAiP, new Promise((r) => setTimeout(r, 180000))]);
-    if (S.id !== id) { fail(id); continue; }
-    await saveDraftNow();
-    if (save) { S.reload = id; await jobs.add([id]); }
-    done++;
-    post({ type: 'one', id, done });
-  }
-  post({ type: 'end', done, failed });
+/** Auto for many photos runs on the server (app/auto.py: the same steps and numbers as the Auto
+ *  button here); the app may be closed meanwhile. Progress, cancel and the photos it works on
+ *  come with the task list (GET /api/tasks). */
+async function runBatchAuto(ids, prof, save) {
+  const names = Object.fromEntries(ids.map((id) => [id, S.lib.items.find((a) => a.id === id)?.name || '']));
+  try {
+    await api('/api/auto/batch', { method: 'POST', json: { ids, names, profile: prof, save, size: previewSize(), format: settings.format, quality: settings.quality, stack: settings.stack } });
+    toast(`Auto verbessern: ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'} – läuft auf dem Server, Fortschritt oben in den Aufgaben.`, { ms: 4000 });
+  } catch (e) { toast('Auto verbessern: ' + e.message, { error: true }); }
 }
+/** a photo the server's automatic is working on right now */
+const autoOn = (id) => tasks.server.some((t) => t.kind === 'auto' && t.state === 'running' && (t.assets || []).includes(id));
 
 // ---------------------------------------------------------------- background saves
 const jobs = {
@@ -1829,7 +1743,7 @@ Object.assign(jobs, {
     }
     pop.append(tl.length || rows.length ? list : h('div', { class: 'hint jp-empty' }, 'Keine Hintergrundaufgaben.'));
     if (fin) pop.append(h('div', { class: 'jp-foot' }, h('button', { class: 'small', id: 'jp-clear', onclick: async () => {
-      try { if (!bauto.running) bauto.task = null; tasks.set((await api('/api/tasks/clear', { method: 'POST' })).tasks); } catch (e) { toast(e.message, { error: true }); }
+      try { tasks.set((await api('/api/tasks/clear', { method: 'POST' })).tasks); } catch (e) { toast(e.message, { error: true }); }
     } }, 'Fertige ausblenden')));
   },
 });
@@ -1837,9 +1751,10 @@ Object.assign(jobs, {
 const TASK_ICON = { auto: 'A', denoise: '✦', hdr: '◐', pano: '▭', merge: '◐', export: '⇩', video: '▶', scan: '⌕', fix: '↻', import: '⇪' };
 const tasks = {
   list: [], server: [], timer: null, seen: new Map(), // key -> state last time (for the "fertig" message)
+  autoSeen: new Map(), // auto task -> drafts marked so far
   /** the server's tasks and the ones of this page (Auto for many photos) */
   render() {
-    this.list = [...(bauto.task ? [bauto.task] : []), ...this.server];
+    this.list = this.server;
     renderTaskBadge();
     if (jobs.popOpen) jobs.renderPop();
   },
@@ -1851,6 +1766,12 @@ const tasks = {
         if (t.open?.length) S.lib.stale = true;
       }
       this.seen.set(t.key, t.state);
+      if (t.kind === 'auto') { // its drafts: marked in the library as they come; its saves: the queue
+        const n = (t.drafts || []).length;
+        if (n && n !== this.autoSeen.get(t.key)) { markDrafts(t.drafts, true); refreshDraftCount(); }
+        this.autoSeen.set(t.key, n);
+        if (t.saving && (t.state === 'running' || was === 'running') && !jobs.state?.pending) jobs.refresh(); // its saves come into the queue
+      }
     }
     this.server = list;
     this.render();
@@ -1870,7 +1791,11 @@ function taskRow(t) {
   const acts = [];
   if (t.state === 'done' && t.open?.length) acts.push(h('button', { class: 'small', onclick: (e) => { e.stopPropagation(); jobs.togglePop(false); S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${t.open[0]}`; } }, t.open.length > 1 ? `Öffnen (${t.open.length})` : 'Öffnen'));
   if (t.state === 'done' && t.file) acts.push(h('a', { class: 'button small', href: t.file, download: t.name || '' }, 'Herunterladen'));
-  if (t.cancel && t.state === 'running') acts.push(h('button', { class: 'small jp-cancel', onclick: (e) => { e.stopPropagation(); t.cancel(); } }, 'Abbrechen'));
+  if (t.cancel && t.state === 'running') acts.push(h('button', { class: 'small jp-cancel', onclick: async (e) => {
+    e.stopPropagation(); e.currentTarget.disabled = true;
+    try { await api(t.cancel, { method: 'POST' }); } catch (err) { toast(err.message, { error: true }); }
+    tasks.refresh();
+  } }, 'Abbrechen'));
   if (t.tool) acts.push(h('button', { class: 'small', onclick: (e) => { e.stopPropagation(); jobs.togglePop(false); location.hash = `#/tools/${t.tool}`; } }, 'Anzeigen'));
   const status = t.state === 'running' ? (t.queued ? 'Wartet …' : t.text || 'Läuft …') : t.state === 'failed' ? `Fehlgeschlagen${t.text ? ': ' + t.text : ''}` : `Fertig${t.text ? ' · ' + t.text : ''}`;
   return h('div', { class: `jp-row jp-task ${t.state === 'running' ? 'run' : t.state === 'failed' ? 'fail' : 'ok'}`, 'data-key': t.key },
@@ -1951,13 +1876,14 @@ function showLook(id) {
   if (vImgEl && vImgEl.dataset.id === id) vImgEl.src = url;
 }
 /** photos a task works on: id -> { run, text } (saving, Auto for many photos, denoise, HDR …) */
-const TASK_SHORT = { denoise: 'Entrauschen', hdr: 'HDR', pano: 'Panorama', merge: 'Zusammenfügen', video: 'Video' };
+const TASK_SHORT = { auto: 'Auto', denoise: 'Entrauschen', hdr: 'HDR', pano: 'Panorama', merge: 'Zusammenfügen', video: 'Video' };
 function taskOn() {
   const m = new Map();
   for (const t of tasks.server) {
-    if (t.state === 'running' && t.assets) for (const id of t.assets) m.set(id, { run: !t.queued, text: TASK_SHORT[t.kind] || t.label });
+    if (t.state !== 'running') continue;
+    for (const id of t.waiting || []) m.set(id, { run: false, text: TASK_SHORT[t.kind] || t.label });
+    for (const id of t.assets || []) m.set(id, { run: !t.queued, text: TASK_SHORT[t.kind] || t.label });
   }
-  if (bauto.running) for (const id of bauto.ids) { const b = bauto.busy(id); if (b) m.set(id, { run: b === 'run', text: 'Auto' }); }
   const st = jobs.state;
   if (st) {
     for (const id of st.queue || []) if (!m.has(id)) m.set(id, { run: false, text: 'Speichern' });
@@ -1985,7 +1911,7 @@ function syncSavingCells() {
   $$('#grid .cell[data-id]').forEach((c) => { if (savingLook.has(c.dataset.id)) c.classList.toggle('saving', lookSaving(c.dataset.id)); });
 }
 window.__darkroomLooks = savingLook; // (tests)
-if (!WORKER) tasks.refresh();
+tasks.refresh();
 window.__darkroomJobs = jobs; // (tests)
 $('#jobs').addEventListener('click', (e) => { e.stopPropagation(); jobs.togglePop(); });
 $('#jobs-pop').addEventListener('click', (e) => {
@@ -1995,7 +1921,7 @@ $('#jobs-pop').addEventListener('click', (e) => {
   S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${r.dataset.id}`;
 });
 document.addEventListener('pointerdown', (e) => { if (jobs.popOpen && !e.target.closest('#jobs-pop, #jobs')) jobs.togglePop(false); });
-if (!WORKER) jobs.refresh();
+jobs.refresh();
 
 new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) moreRows(); }, { root: $('#grid-wrap'), rootMargin: '600px' })
   .observe($('#grid-more'));
@@ -2014,9 +1940,9 @@ async function openAsset(id) {
   const ctx = (S.openToken = Symbol());
   if (!S.peeking && !pre.has(id)) showInstant(id);
   try {
-    if (bauto.busy(id) === 'run') {
+    if (autoOn(id)) {
       stageMsg('<span class="spinner"></span>Wird gerade automatisch verbessert…');
-      await until(() => bauto.busy(id) !== 'run', 300000);
+      await until(() => !autoOn(id), 300000);
       if (ctx !== S.openToken) return;
     }
     if (jobs.pendingFor(id)) {
@@ -3545,7 +3471,7 @@ function leaveAsset() {
   const id = S.id;
   const dirty = !isUnchanged();
   const done = saveDraftNow();
-  if (dirty && settings.autosave && !S.batchAuto) { // (auto for many photos saves itself)
+  if (dirty && settings.autosave) {
     S.reload = id; // reopen fresh after the background save
     captureLook([S.openedVia || id], id);
     jobs.hold([id]);
@@ -4235,7 +4161,7 @@ const fx = (() => {
  */
 const TWEEN_MS = 550;
 function startTween(from, maskIds = []) {
-  if (!fxOn('fxFade') || S.batchAuto || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!fxOn('fxFade') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   S.tween = { from, maskIds: new Set(maskIds), t0: performance.now(), id: S.id };
   const step = () => {
     if (!S.tween) return;
@@ -5073,6 +4999,9 @@ const BUILTIN_AUTO = [
   { id: 'bw', name: 'Schwarz-Weiß', builtin: true, tone: 60, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
 S.autoPresets = { active: null, presets: [] };
+// (tests: the automatic in the browser against the one on the server, tests/autoserver.mjs)
+window.__darkroomAuto = { autoTone: (...a) => autoTone(...a), profiles: () => allAutoProfiles(), AUTO_DEF, AUTO_PARAMS, SCENE_ADJ: () => SCENE_ADJ, SCENE_LABEL: () => SCENE_LABEL,
+  setScene: (id, sc) => sceneCache.set(id, sc), smartProfile: (p, sc) => smartProfile(p, sc) };
 // a built-in profile can be edited: the changed version is stored under the same id
 const BUILTIN_IDS = new Set(BUILTIN_AUTO.map((p) => p.id));
 const allAutoProfiles = () => {
@@ -6520,8 +6449,7 @@ const updates = {
     if (busy) $('#update-bar').classList.remove('hidden'); else updates.apply();
   },
   async apply() {
-    if (WORKER) return;
-    if (S.saving || importing() || bauto.running) { setTimeout(updates.apply, 2000); return; } // an import is not interrupted
+    if (S.saving || importing()) { setTimeout(updates.apply, 2000); return; } // an import is not interrupted
     $('#update-bar').classList.add('hidden');
     toast('Neue Version wird geladen…');
     await saveDraftNow();
@@ -6531,10 +6459,10 @@ const updates = {
 $('#btn-update').addEventListener('click', () => updates.apply());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') updates.check();
-  else if (updates.ready && !S.saving && !importing() && !bauto.running) updates.apply();
+  else if (updates.ready && !S.saving && !importing()) updates.apply();
 });
-if (!WORKER) setInterval(() => updates.check(), 5 * 60 * 1000);
-if ('serviceWorker' in navigator && !WORKER) {
+setInterval(() => updates.check(), 5 * 60 * 1000);
+if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
 }
 
@@ -6570,16 +6498,13 @@ function init() {
   const origRefresh = angleCtl.refresh;
   angleCtl.refresh = () => { angleWatcher(); origRefresh(); if (S.tool === 'crop') { if (S.cropFill) { layout(); draw(); } else drawCropOverlay(); } };
   new ResizeObserver(() => { layout(); draw(); }).observe(stage);
-  if (WORKER) document.body.classList.add('worker');
-  if (!WORKER) { checkStatus(); srvLoad.start(); }
+  checkStatus();
+  srvLoad.start();
   api('/api/ai').then((a) => { S.aiInfo = a; local.renderMasks(); local.renderSpots(); }).catch(() => {});
-  if (!WORKER) loadAlbums();
+  loadAlbums();
   loadPresets();
   loadAutoPresets();
   route();
-  if (WORKER) { // wait for the job from the page that opened it
-    window.addEventListener('message', (e) => { if (e.origin === location.origin && e.source === parent && e.data?.bautoJob) workerBatchAuto(e.data.bautoJob); });
-    parent.postMessage({ bauto: true, type: 'ready' }, location.origin);
-  } else if (!location.hash.startsWith('#/edit/')) loadGrid(true);
+  if (!location.hash.startsWith('#/edit/')) loadGrid(true);
 }
 init();

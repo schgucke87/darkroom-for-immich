@@ -1376,5 +1376,4 @@ body.mobile .scrub-tip { right: 26px; }
 .task-badge .tb-wait { font-size: 10px; }
 body.selecting .cell .task-badge { left: 32px; max-width: calc(100% - 38px); }
 .cell.row .task-badge { position: static; margin-left: 6px; }
-/* the hidden copy of the app that runs Auto for many photos */
-.bauto-frame { position: fixed; left: -300vw; top: 0; border: 0; visibility: hidden; pointer-events: none; }
+

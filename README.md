@@ -500,10 +500,12 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
   Fotos. Danach: **Speichern** (nur die mit Entwurf), **Auto verbessern…** oder **Einstellungen übertragen…**
 - **Auto verbessern** (Auswahl): wendet ein Auto-Profil auf jedes ausgewählte Foto an – genau wie der
-  Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund). Das läuft im Hintergrund
-  (in einer unsichtbaren zweiten Instanz der App, bei RAW wird die echte Entwicklung abgewartet):
-  Bibliothek und Editor bleiben frei, der Fortschritt steht in der Aufgabenanzeige oben, dort gibt es
-  auch *Abbrechen* (das aktuelle Foto wird noch fertig). Wer das Foto öffnet, an dem gerade gerechnet
+  Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund), der Szene der KI-Automatik
+  und dem Fokuspunkt der Bokeh-Profile. Das läuft komplett auf dem Server (`app/auto.py` rechnet
+  dieselben Schritte mit denselben Zahlen wie der Auto-Knopf im Browser, gemessen an der
+  Server-Vorschau), ein Foto nach dem anderen: Die App darf dabei geschlossen werden. Der
+  Fortschritt steht in der Aufgabenanzeige oben (auch auf anderen Geräten), das Foto, an dem gerade
+  gerechnet wird, trägt ein Schild, dort gibt es auch *Abbrechen* (das aktuelle Foto wird noch fertig). Wer das Foto öffnet, an dem gerade gerechnet
   wird, wartet kurz, bis es fertig ist. Ergebnis wahlweise
   als Entwurf oder gleich im Hintergrund in Immich gespeichert; Zuschnitt, eigene Masken und
   Reparaturen bleiben.
@@ -1182,7 +1184,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (im Hintergrund, Aufgabenliste, Schilder auf den Fotos), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und

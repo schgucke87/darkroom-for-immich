@@ -21,6 +21,7 @@ const cells = await page.$$eval('.cell', (cs) => cs.map((c) => ({ id: c.dataset.
 const pick = cells.filter((c) => /\.(CR2|NEF|jpg)$/i.test(c.name)).slice(0, 3);
 ok(pick.length === 3 && pick.some((c) => /CR2|NEF/.test(c.name)), `three photos incl. RAW: ${pick.map((c) => c.name).join(', ')}`);
 
+let key = null;
 const select = async (list) => {
   await page.waitForSelector('#btn-select', { state: 'visible' });
   await page.click('#btn-select');
@@ -34,7 +35,8 @@ ok(await page.$eval('#bauto-draft', (x) => x.checked), 'default: draft (auto-sav
 await page.selectOption('#bauto-profile', { label: 'Natürlich' });
 await page.click('#bauto-go');
 // in the background: the library stays, the task list shows it, the photo being worked on has a badge
-await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.key === 'bauto' && t.state === 'running'));
+await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.kind === 'auto' && t.state === 'running'));
+key = await page.evaluate(() => window.__darkroomTasks.list.find((t) => t.kind === 'auto' && t.state === 'running').key);
 ok(['', '#/'].includes(await page.evaluate(() => location.hash)) && await page.isVisible('#library'), 'stays in the library (no editor)');
 await page.waitForSelector('#jobs:not(.hidden)');
 ok(/Auto verbessern|Aufgaben/.test(await page.textContent('#jobs')), 'indicator in the top bar: ' + (await page.textContent('#jobs')).trim());
@@ -42,15 +44,19 @@ await page.waitForSelector('.cell .task-badge:not(.wait)', { timeout: 60000 });
 const badges = await page.$$eval('.cell .task-badge', (bs) => bs.map((b) => b.closest('.cell').dataset.id + ':' + b.textContent));
 ok(badges.some((b) => /Auto …/.test(b)) && pick.some((c) => badges.some((b) => b.startsWith(c.id))), 'badge on the photo being worked on: ' + badges.join(', '));
 await page.click('#jobs');
-await page.waitForSelector('#jobs-pop:not(.hidden) .jp-row[data-key="bauto"]');
-ok(/von 3/.test(await page.textContent('.jp-row[data-key="bauto"]')), 'task row: ' + (await page.textContent('.jp-row[data-key="bauto"] .jp-st')));
+await page.waitForSelector(`#jobs-pop:not(.hidden) .jp-row[data-key="${key}"]`);
+ok(/von 3/.test(await page.textContent(`.jp-row[data-key="${key}"]`)), 'task row: ' + (await page.textContent(`.jp-row[data-key="${key}"] .jp-st`)));
 await page.screenshot({ path: `${out}/batchauto.png` });
 await page.keyboard.press('Escape'); await page.mouse.click(300, 600);
-await page.waitForFunction(() => /Auto verbessern:/.test(document.querySelector('#toast').textContent), null, { timeout: 300000 });
-ok(/Auto verbessern: 3 Fotos als Entwurf/.test(await page.textContent('#toast')), `done: ${await page.textContent('#toast')}`);
+await page.waitForFunction(() => /Auto verbessern: fertig/.test(document.querySelector('#toast').textContent), null, { timeout: 300000 });
+ok(/3 Fotos als Entwurf/.test(await page.textContent('#toast')), `done: ${await page.textContent('#toast')}`);
 ok(['', '#/'].includes(await page.evaluate(() => location.hash)), 'still in the library');
-ok(!(await page.$('.bauto-frame')) && !(await page.$('.cell .task-badge')), 'worker gone, no badges left');
-ok(await page.evaluate(() => window.__darkroomTasks.list.some((t) => t.key === 'bauto' && t.state === 'done')), 'task list: done');
+await page.waitForTimeout(300);
+ok(!(await page.$('.cell .task-badge')), 'no badges left');
+const marked = await page.$$eval('.cell .tag.draft', (x) => x.map((t) => t.closest('.cell').dataset.id));
+ok(pick.every((c) => marked.includes(c.id)), `drafts marked in the library (${marked.length})`);
+ok(/3 Entwürfe/.test(await page.textContent('#btn-drafts-save')), 'drafts button: ' + (await page.textContent('#btn-drafts-save')));
+ok(await page.evaluate((k) => window.__darkroomTasks.list.some((t) => t.key === k && t.state === 'done'), key), 'task list: done');
 let auto = 0;
 for (const c of pick) {
   const a = await asset(c.id);
@@ -67,13 +73,15 @@ const two = pick.slice(1, 3); // two RAWs: opening takes long enough to stop in 
 await select(two);
 await page.check('#bauto-save');
 await page.click('#bauto-go');
-await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.key === 'bauto' && t.state === 'running'));
+await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.kind === 'auto' && t.state === 'running'));
+key = await page.evaluate(() => window.__darkroomTasks.list.find((t) => t.kind === 'auto' && t.state === 'running').key);
 await page.click('#jobs');
-await page.click('.jp-row[data-key="bauto"] .jp-cancel');
+await page.click(`.jp-row[data-key="${key}"] .jp-cancel`);
 await page.mouse.click(300, 600);
-await page.waitForFunction(() => !document.querySelector('.bauto-frame') && window.__darkroomTasks.list.some((t) => t.key === 'bauto' && t.state !== 'running'), null, { timeout: 300000 });
-const ctext = await page.evaluate(() => window.__darkroomTasks.list.find((t) => t.key === 'bauto').text);
+await page.waitForFunction((k) => window.__darkroomTasks.list.some((t) => t.key === k && t.state !== 'running'), key, { timeout: 300000 });
+const ctext = await page.evaluate((k) => window.__darkroomTasks.list.find((t) => t.key === k).text, key);
 ok(/1 Foto werden gespeichert · abgebrochen/.test(ctext), `cancelled after the first: ${ctext}`);
+for (let t = Date.now(); Date.now() - t < 180000 && !versionsOf(await state(), two[0].id).length;) await page.waitForTimeout(1000); // saved by the server's queue
 await page.waitForFunction(() => window.__darkroomJobs.state && !window.__darkroomJobs.state.pending, null, { timeout: 180000 });
 await page.waitForTimeout(1500);
 st = await state();

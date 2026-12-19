@@ -45,6 +45,7 @@ from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
 from . import aae as AAE
+from . import auto as AU
 from . import xmpexport as XE
 from . import video as VID
 from . import fakeraw as FR
@@ -1012,6 +1013,22 @@ def _all_tasks() -> list[dict]:
         add(f"video-{j['id']}", "video", "Video speichern", run, job=True, failed=j["state"] in ("failed", "error"),
             progress=j.get("progress"), text=j.get("error") or j.get("step") or "", open=[x for x in [res.get("editId") if isinstance(res, dict) else None] if x],
             assets=[j["assetId"]] if run else None)
+    for j in list(auto_jobs.jobs.values()):
+        run = j["state"] in ("queued", "running")
+        n, done, bad = len(j["ids"]), len(j["done"]), len(j["failed"])
+        if run:
+            cur = j["names"].get(j["cur"] or "", "")
+            text = "Wird nach diesem Foto beendet …" if j["stop"] else f"{min(j['i'] + 1, n)} von {n}" + (f" · {cur}" if cur else "")
+        else:
+            text = (f"{done} {'Foto' if done == 1 else 'Fotos'} {'werden gespeichert' if j['save'] else 'als Entwurf'}"
+                    + (f" · {bad} nicht möglich ({', '.join(f['name'] for f in j['failed'][:3])}{' …' if bad > 3 else ''})" if bad else "")
+                    + (" · abgebrochen" if j["stop"] else ""))
+        waiting = [i for i in j["ids"][j["i"] + 1:]] if run and not j["stop"] else []
+        add(f"auto-{j['id']}", "auto", "Auto verbessern", run, job=True, failed=not done and bad > 0,
+            progress=(done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
+            assets=[j["cur"]] if run and j["cur"] else ([] if run else None), waiting=waiting if run else None,
+            cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
+            drafts=list(j["done"]) if not j["save"] else None, saving=j["save"])
     st = rot_scan.state
     add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
@@ -2774,6 +2791,200 @@ class Batch:
 
 
 batch = Batch()
+
+
+# ------------------------------------------------------------------ Auto for many photos (on the server)
+def _save_opts(body: dict) -> dict:
+    return {
+        "format": "tiff" if body.get("format") == "tiff" else "jpeg",
+        "quality": max(50, min(100, int(body.get("quality") or 95))),
+        "stack": bool(body.get("stack", True)),
+    }
+
+
+async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict) -> dict:
+    """The automatic for one photo, as the editor does it when "Auto" is pressed (app.js
+    autoTone): opens what the editor would open (draft, saved version, XMP start settings),
+    measures on the same preview, keeps the result as a draft and, if wanted, saves it."""
+    info = await asset_info(asset_id)
+    wanted_id = None
+    if info.get("redirect"):  # a saved version in the library: its original, with that version
+        asset_id, wanted_id = info["redirect"], info.get("version")
+        info = await asset_info(asset_id)
+    if info["asset"].get("video"):
+        raise ValueError("Video")
+    vs = info.get("versions") or []
+    wanted = next((v for v in vs if v["editId"] == wanted_id), None)
+    target = info.get("editId")
+    draft = info.get("draft")
+    recipe = None
+    if draft:
+        recipe = draft
+        target = info.get("draftEditId") if any(v["editId"] == info.get("draftEditId") for v in vs) else None
+    elif wanted:
+        recipe, target = wanted["recipe"], wanted["editId"]
+    elif info.get("saved"):
+        recipe = info["saved"]
+    elif info.get("preset"):
+        recipe = info["preset"]
+    size = PROXY_SIZE if size <= 0 else max(512, min(PROXY_SIZE, round(size / 256) * 256))
+    ld = None
+    if RT.clean_ops((recipe or {}).get("erase")):  # removals: the patched preview, as the editor gets it
+        ld = await load(asset_id)
+        payload = await run_in_threadpool(ld.erase_proxy, recipe, size)
+    else:
+        payload = await proxy_bytes(asset_id, size)
+    ctx = await run_in_threadpool(AU.Ctx, payload)
+    mode = ctx.mode
+    rec = E.merge_recipe(recipe, mode)
+    if draft:  # a draft equal to a version is that version (nothing unsaved)
+        same = next((v for v in vs if v["editId"] == target and E.merge_recipe(v["recipe"], mode) == rec), None)
+        if not same and not target:
+            same = next((v for v in reversed(vs) if E.merge_recipe(v["recipe"], mode) == rec), None)
+        if same:
+            target = same["editId"]
+    ctx.iso = AU.num((info.get("exif") or {}).get("iso"))
+    a = await immich.asset(asset_id)
+    if rec["lens"].get("profile"):
+        ctx.lens = await run_in_threadpool(LZ.profile, a.get("exifInfo") or {}, ctx.full_w, ctx.full_h, rec["lens"].get("lensId") or None)
+    p = {**AU.AUTO_DEF, **prof}
+    found = None
+    if prof.get("smart"):
+        try:
+            sc = await SC.analyse(immich, await _original_of(asset_id), server_cfg().get("mlUrl", ""))
+        except Exception as e:
+            log.info("auto: scene %s: %s", asset_id, e)
+            sc = None
+        p = AU.smart_profile(prof, sc)
+        found = p.get("found")
+    ai = RT.info()
+    avail = {k for k in ("sky", "subject", "depth") if (ai.get(k) or {}).get("available")}
+    ctx.ai_ok = avail
+    need = AU.ai_needs(p, avail) | {k for k in RT.ai_kinds(rec) if k in avail}
+    if need:
+        ld = ld or await load(asset_id)
+        for k in ("sky", "subject"):
+            if k in need:
+                try:
+                    ctx.ai[k] = await run_in_threadpool(ld.ai_map, k)
+                except Exception:
+                    log.exception("auto: AI mask %s", k)
+        if "depth" in need:
+            try:
+                d = await run_in_threadpool(ld.depth)
+                ctx.depth = DP.decode(DP.encode(d))  # 8-bit, as the editor gets it
+            except Exception:
+                log.exception("auto: depth")
+    t0 = time.time()
+    out, res = await run_in_threadpool(AU.run, ctx, rec, p)
+    base = next((v["recipe"] for v in vs if v["editId"] == target), None) or (info.get("preset") if not vs else None)
+    unchanged = out == (E.merge_recipe(base, mode) if base else E.default_recipe(mode))
+    pth = _draft_path(asset_id)
+    if unchanged:
+        pth.unlink(missing_ok=True)
+    else:
+        pth.write_text(json.dumps({"draftV": 2, "recipe": out, "editId": target}))
+        if save:
+            batch.add([asset_id], opts)
+    log.info("auto %s: %.1fs, %s%s", asset_id, time.time() - t0, res["scene"], f", KI: {', '.join(res['ai'])}" if res["ai"] else "")
+    return {"id": asset_id, "found": found, "unchanged": unchanged, **res}
+
+
+class AutoJobs:
+    """"Auto verbessern" for many photos: one photo after the other, one job at a time"""
+
+    def __init__(self):
+        self.jobs: dict[str, dict] = {}
+        self.lock = asyncio.Lock()
+        self._tasks: set = set()
+
+    def start(self, ids: list[str], names: dict, prof: dict, save: bool, size: int, opts: dict) -> dict:
+        for k in [k for k, j in self.jobs.items() if time.time() - j["t"] > 7200 and j["state"] not in ("queued", "running")]:
+            del self.jobs[k]
+        jid = uuid.uuid4().hex[:12]
+        j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": None, "done": [], "failed": [],
+                              "stop": False, "save": save, "t": time.time(), "results": {}}
+        t = asyncio.create_task(self.run(j, prof, size, opts))
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+        return self.public(j)
+
+    async def run(self, j: dict, prof: dict, size: int, opts: dict):
+        async with self.lock:
+            j["state"] = "running"
+            for i, aid in enumerate(j["ids"]):
+                if j["stop"]:
+                    break
+                j["i"], j["cur"] = i, aid
+                try:
+                    j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts)
+                    j["done"].append(aid)
+                except Exception as e:
+                    log.exception("auto %s failed", aid)
+                    j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
+            j["cur"] = None
+            j["state"] = "done"
+
+    def public(self, j: dict) -> dict:
+        return {k: j[k] for k in ("id", "state", "ids", "i", "cur", "done", "failed", "stop", "save")}
+
+
+auto_jobs = AutoJobs()
+
+
+@app.post("/api/auto/batch")
+async def auto_batch(body: dict = Body(...)):
+    """run the automatic on these photos on the server (the app may be closed meanwhile).
+    profile: the auto profile as the app has it (KI-Automatik: smart, the scene is asked here)"""
+    ids = [str(i) for i in body.get("ids") or []]
+    if not ids:
+        raise HTTPException(400, "Keine Fotos")
+    for i in ids:
+        _draft_path(i)  # validates the id
+    prof = body.get("profile") if isinstance(body.get("profile"), dict) else {}
+    prof = {k: v for k, v in prof.items() if k in AU.AUTO_DEF or k in ("smart", "name", "id")}
+    names = {str(k): str(v)[:200] for k, v in (body.get("names") or {}).items()} if isinstance(body.get("names"), dict) else {}
+    return auto_jobs.start(ids, names, prof, bool(body.get("save")), int(body.get("size") or 0), _save_opts(body))
+
+
+@app.post("/api/auto/batch/{job_id}/cancel")
+async def auto_batch_cancel(job_id: str):
+    """stop after the photo being worked on"""
+    j = auto_jobs.jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "Unbekannter Auftrag")
+    j["stop"] = True
+    return auto_jobs.public(j)
+
+
+@app.get("/api/auto/constants")
+async def auto_constants():
+    """the automatic's tables (tests keep them equal to app.js)"""
+    return AU.constants()
+
+
+@app.post("/api/auto/test/{asset_id}")
+async def auto_test(asset_id: str, body: dict = Body(...)):
+    """the server automatic for one photo, result only (nothing stored) - for the comparison test and to try a profile"""
+    payload = await proxy_bytes(asset_id, int(body.get("size") or PROXY_SIZE))
+    ctx = await run_in_threadpool(AU.Ctx, payload)
+    rec = E.merge_recipe(body.get("recipe"), ctx.mode)
+    ctx.iso = AU.num(body.get("iso"))
+    p = {**AU.AUTO_DEF, **(body.get("profile") or {})}
+    if p.get("smart"):
+        p = AU.smart_profile(p, body.get("scene"))
+    ai = RT.info()
+    ctx.ai_ok = {k for k in ("sky", "subject", "depth") if (ai.get(k) or {}).get("available")}
+    need = AU.ai_needs(p, ctx.ai_ok)
+    if need:
+        ld = await load(asset_id)
+        for k in ("sky", "subject"):
+            if k in need:
+                ctx.ai[k] = await run_in_threadpool(ld.ai_map, k)
+        if "depth" in need:
+            ctx.depth = DP.decode(DP.encode(await run_in_threadpool(ld.depth)))
+    out, res = await run_in_threadpool(AU.run, ctx, rec, p)
+    return {"recipe": out, **res, "profile": p}
 
 
 @app.post("/api/batch")

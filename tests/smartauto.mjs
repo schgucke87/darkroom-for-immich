@@ -175,7 +175,7 @@ await page.click(`.cell[data-id="${phone}"]`);
 await page.click('#sel-auto');
 await page.selectOption('#bauto-profile', 'smart');
 await page.click('#bauto-go');
-await page.waitForFunction(() => /Auto verbessern:/.test(document.querySelector('#toast').textContent), null, { timeout: 120000 });
+await page.waitForFunction(() => /Auto verbessern: fertig/.test(document.querySelector('#toast').textContent), null, { timeout: 120000 });
 const dr = await (await fetch(`${base}/api/asset/${phone}`)).json();
 ok(dr.draft && dr.draft.temp > std3.temp, `draft made with the recognised scene (food: warmer, temp ${dr.draft?.temp} > ${std3.temp})`);
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
