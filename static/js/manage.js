@@ -528,10 +528,10 @@ export function versionsDialog(ids) {
   const bar = h('div', { class: 'vd-bar' },
     quick('Nur die aktuellste Version behalten', 'vd-latest',
       'Je Foto bleibt die zuletzt gespeicherte Version (und jedes RAW); ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert. Fotos ohne gespeicherte Version bleiben, wie sie sind.',
-      (f) => { const n = newest(f); return n ? f.members.filter((m) => m.id !== n.id) : []; }),
+      (f) => { const n = newest(f); return n ? f.members.filter((m) => m.id !== n.id && !m.raw) : []; }),
     quick('Nur entrauschtes RAW behalten', 'vd-denoised',
       'Je Foto mit entrauschtem RAW: Versionen, andere Fotos des Stapels (JPEG …) und das Kamera-RAW werden markiert. Nur das entrauschte RAW bleibt.',
-      (f) => (f.members.some((m) => m.raw && m.denoised) ? f.members : []), true),
+      (f) => (f.members.some((m) => m.raw && m.denoised) ? f.members.filter((m) => !m.denoised) : []), true),
     h('button', { class: 'small', id: 'vd-none', onclick: () => { picked.clear(); render(); } }, 'Markierung aufheben'),
     h('span', { class: 'grow' }), info);
   function render() {
@@ -552,7 +552,8 @@ export function versionsDialog(ids) {
         const cb = h('input', { type: 'checkbox', disabled: !can || busy, checked: on,
           title: can ? 'Zum Löschen markieren' : m.rawWithDenoised ? 'Kamera-RAW: nur über „Nur entrauschtes RAW behalten“' : m.why });
         cb.addEventListener('change', () => { if (cb.checked) picked.add(m.id); else picked.delete(m.id); render(); });
-        const sub = [m.type === 'version' && m.savedAt ? fmtD(m.savedAt) : '', m.top ? 'oben' : '', m.raw ? (on ? 'RAW wird gelöscht' : '🔒 RAW') : '', !m.raw && !m.deletable ? m.why : ''].filter(Boolean).join(' · ');
+        const sub = [m.type === 'version' && m.savedAt ? fmtD(m.savedAt) : '', m.top ? 'oben' : '',
+          m.raw && m.denoised ? (m.deletable ? 'KI-entrauscht' : m.why) : m.raw ? (on ? 'RAW wird gelöscht' : '🔒 RAW') : '', !m.raw && !m.deletable ? m.why : ''].filter(Boolean).join(' · ');
         strip.append(h('label', { class: 'vd-item' + (on ? ' picked' : '') + (can ? '' : ' locked'), 'data-id': m.id, title: m.name },
           h('img', { src: `/api/thumb/${m.id}`, loading: 'lazy', alt: '', class: 'imp-zoom', 'data-big': `/api/thumb/${m.id}?size=preview`,
             'data-cap': `${m.label} · ${m.name}${m.savedAt ? ' · gespeichert ' + fmtD(m.savedAt) : ''}` }),
@@ -577,11 +578,14 @@ export function versionsDialog(ids) {
     render();
   }
   del.addEventListener('click', async () => {
-    const items = [...picked].map(byId).filter((m) => m && ((m.deletable && !m.raw) || m.rawWithDenoised));
+    const items = [...picked].map(byId).filter((m) => m && ((m.deletable && (!m.raw || m.denoised)) || m.rawWithDenoised));
     if (!items.length) return;
-    const vs = items.filter((m) => m.type === 'version').length, rs = items.filter((m) => m.raw).length;
-    const parts = [vs ? `${vs} gespeicherte ${vs === 1 ? 'Version' : 'Versionen'}` : '', rs ? `${rs} Kamera-RAW` : ''].filter(Boolean);
-    if (!confirm(`${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'} löschen?${parts.length ? ` (davon ${parts.join(', ')})` : ''}\n\nSie kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen.${rs ? ' Das entrauschte RAW bleibt.' : ' RAW-Dateien bleiben.'}`)) return;
+    // a camera RAW goes only while its denoised RAW stays
+    const both = fams.find((f) => f.members.some((m) => m.rawWithDenoised && picked.has(m.id)) && f.members.some((m) => m.denoised && picked.has(m.id)));
+    if (both) { C.toast('Kamera-RAW und entrauschtes RAW eines Fotos nicht beide löschen – eins von beiden muss bleiben.', { error: true, ms: 6000 }); return; }
+    const vs = items.filter((m) => m.type === 'version').length, rs = items.filter((m) => m.raw && !m.denoised).length, ds = items.filter((m) => m.denoised).length;
+    const parts = [vs ? `${vs} gespeicherte ${vs === 1 ? 'Version' : 'Versionen'}` : '', ds ? `${ds} KI-entrauscht` : '', rs ? `${rs} Kamera-RAW` : ''].filter(Boolean);
+    if (!confirm(`${items.length} ${items.length === 1 ? 'Datei' : 'Dateien'} löschen?${parts.length ? ` (davon ${parts.join(', ')})` : ''}\n\nSie kommen in den Papierkorb von Immich und lassen sich dort wiederherstellen.${rs ? ' Das entrauschte RAW bleibt.' : ' Kamera-RAWs bleiben.'}`)) return;
     busy = true; render();
     del.textContent = 'Lösche …';
     try {
@@ -596,7 +600,7 @@ export function versionsDialog(ids) {
   const close = h('button', { onclick: () => { hideZoom?.(); C.modal(null); } }, 'Schließen');
   C.modal([h('div', { class: 'vd-dialog', id: 'vd-dialog' },
     h('h3', {}, `Versionen · ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'}`),
-    h('p', { class: 'hint small-text' }, 'Alle Fotos der Stapel und gespeicherten Versionen der Auswahl. Maus über eine Miniatur (am Handy gedrückt halten) zeigt sie groß. Markierte kommen in den Papierkorb von Immich; RAW-Dateien (🔒) bleiben – ein Kamera-RAW nur nicht bei „Nur entrauschtes RAW behalten“.'),
+    h('p', { class: 'hint small-text' }, 'Alle Fotos der Stapel und gespeicherten Versionen der Auswahl. Maus über eine Miniatur (am Handy gedrückt halten) zeigt sie groß. Markierte kommen in den Papierkorb von Immich; Kamera-RAWs (🔒) bleiben – außer bei „Nur entrauschtes RAW behalten“. KI-entrauschte DNGs lassen sich löschen (und jederzeit neu erzeugen).'),
     bar, body,
     h('div', { class: 'actions' }, close, del))], { size: 'wide vd-box' });
   hideZoom = attachZoom(body);

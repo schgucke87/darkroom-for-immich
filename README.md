@@ -696,15 +696,17 @@ jeweils den Grund. Externe Bibliotheken bleiben ebenfalls unangetastet.
 zeigt je Foto alle Dateien seines Stapels und seiner gespeicherten Versionen als Miniaturen (Maus
 darüber bzw. am Handy gedrückt halten zeigt sie groß). Einzelne lassen sich markieren und in den
 Papierkorb von Immich verschieben. Zwei Schnellwahlen:
-- **Nur die aktuellste Version behalten** – je Foto bleibt die zuletzt gespeicherte Version;
-  ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert.
+- **Nur die aktuellste Version behalten** – je Foto bleibt die zuletzt gespeicherte Version (und
+  jedes RAW); ältere Versionen und andere Fotos des Stapels (z. B. das JPEG) werden markiert.
 - **Nur entrauschtes RAW behalten** – bei Fotos mit KI-entrauschtem RAW werden Versionen,
   andere Fotos des Stapels und das Kamera-RAW markiert; nur das entrauschte DNG bleibt.
 
-RAW-Dateien (🔒) lassen sich nicht einzeln markieren. Ein Kamera-RAW löscht nur „Nur entrauschtes
-RAW behalten“, und der Server prüft dabei, dass im Stapel ein entrauschtes RAW bleibt; das
-entrauschte RAW selbst wird nie gelöscht. Ein Foto, auf dem Versionen aufbauen, geht nur
-zusammen mit diesen Versionen.
+Kamera-RAWs (🔒) lassen sich nicht einzeln markieren. Ein Kamera-RAW löscht nur „Nur entrauschtes
+RAW behalten“, und der Server prüft dabei, dass im Stapel ein entrauschtes RAW bleibt. Ein
+**KI-entrauschtes DNG** („KI-entrauscht“) lässt sich dagegen einzeln markieren und löschen – es
+lässt sich jederzeit neu erzeugen, z. B. um mit einer neueren Darkroom-Version noch einmal zu
+entrauschen; nur Kamera-RAW und entrauschtes RAW eines Fotos gehen nie beide zugleich. Ein Foto,
+auf dem Versionen aufbauen, geht nur zusammen mit diesen Versionen.
 
 ## Sicherung
 

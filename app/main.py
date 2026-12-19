@@ -2051,7 +2051,12 @@ async def families(body: dict = Body(...)):
                 e = {"id": i, "name": name, "label": label, "type": typ, "raw": E.is_raw_name(name), "top": i == top,
                      "savedAt": M[i].get("savedAt") if M[i].get("sourceId") else None,
                      "time": A[i].get("fileCreatedAt"), "denoised": ((M[i].get("merged") or {}).get("kind") == "denoise")} | kw
-                if e["raw"]:
+                if e["raw"] and e["denoised"]:  # KI-entrauscht: can be made again
+                    if (typ == "original" and fam["versions"]) or kw.get("versions"):
+                        e |= {"deletable": False, "why": "Grundlage von Versionen"}
+                    else:
+                        e["deletable"] = True
+                elif e["raw"]:
                     e |= {"deletable": False, "why": "RAW bleibt"}
                     if has_dn and not e["denoised"]:
                         e["rawWithDenoised"] = True
@@ -2189,7 +2194,7 @@ async def delete_photos(body: dict = Body(...)):
 async def families_delete(body: dict = Body(...)):
     """Delete photos picked in the overview: saved versions as versions, other photos of a
     stack as stack members, versions first. RAW files are refused here whatever the client
-    sends - except a camera RAW sent with raw:true whose stack keeps a denoised RAW that is
+    sends - except a KI-entrauschte DNG (can be made again), and a camera RAW sent with raw:true whose stack keeps a denoised RAW that is
     not deleted too ("keep only the denoised RAW"); those go last, after their versions."""
     items = [x for x in body.get("items") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)][:2000]
     gone = {x["id"] for x in items}
@@ -2220,7 +2225,8 @@ async def families_delete(body: dict = Body(...)):
         try:
             _draft_path(i)
             a = await immich.asset(i)
-            if E.is_raw_name(a.get("originalFileName") or ""):
+            denoised = ((await immich.get_metadata(i, META_KEY) or {}).get("merged") or {}).get("kind") == "denoise"
+            if E.is_raw_name(a.get("originalFileName") or "") and not denoised:
                 if not (x.get("raw") is True and not src and await raw_allowed(i, a)):
                     raise HTTPException(400, "RAW-Dateien werden hier nicht gelöscht (Kamera-RAW nur, wenn ein entrauschtes RAW bleibt)")
             if isinstance(src, str) and src and src != i:
