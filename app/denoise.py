@@ -6,6 +6,8 @@ The network was trained on sRGB images, so the linear data is brought into
 that range first: an automatic exposure lift for dark photos, a soft and
 invertible highlight roll-off (nothing is clipped) and the sRGB curve.  The
 result goes back the same way, mixed with the input by the strength.
+Bright parts get a second pass with less lift (see HI0), and the photo's own coarse
+colours are kept (keep_colours).
 """
 from __future__ import annotations
 
@@ -130,8 +132,11 @@ def _window(n: int, pad: int) -> np.ndarray:
     return w
 
 
-def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = None) -> np.ndarray:
-    """x: HxWx3 in 0..1 -> network output, same size (tiles TILE with PAD overlap)."""
+def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = None, mask: np.ndarray | None = None,
+              min_share: float = 0.0) -> np.ndarray:
+    """x: HxWx3 in 0..1 -> network output, same size (tiles TILE with PAD overlap).
+    mask (HxW): only tiles whose middle has more than min_share of it go through the
+    network, the others stay as they are."""
     H, W = x.shape[:2]
     step = TILE - 2 * PAD
     nx, ny = max(1, math.ceil((W + 0) / step)), max(1, math.ceil((H + 0) / step))
@@ -145,6 +150,13 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     if batch is None:
         batch = 1 if _on_gpu(sess) else 4
     coords = [(j * step, i * step) for j in range(ny) for i in range(nx)]
+    if mask is not None:
+        mp = np.pad(mask, ((PAD, PH - H - PAD), (PAD, PW - W - PAD)), mode="constant")
+        skip = {(y, x0) for y, x0 in coords if not mp[y + PAD:y + TILE - PAD, x0 + PAD:x0 + TILE - PAD].mean() > min_share}
+        for y, x0 in skip:
+            out[y:y + TILE, x0:x0 + TILE] += src[y:y + TILE, x0:x0 + TILE] * win[..., None]
+            wsum[y:y + TILE, x0:x0 + TILE] += win
+        coords = [c for c in coords if c not in skip]
     for b0 in range(0, len(coords), batch):
         cs = coords[b0:b0 + batch]
         inp = np.stack([src[y:y + TILE, x0:x0 + TILE].transpose(2, 0, 1) for y, x0 in cs]).astype(np.float32)
@@ -159,18 +171,68 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     return out[PAD:PAD + H, PAD:PAD + W]
 
 
+def _smooth(a, lo, hi):
+    t = np.clip((a - lo) / (hi - lo), 0, 1)
+    return (t * t * (3 - 2 * t)).astype(np.float32)
+
+
+# bright parts (lifted linear, brightest channel): from HI0 on they come from a second pass
+# with less lift (in the first one they sit in the roll-off, where the way back multiplies
+# the network's tiny errors - per channel, i.e. as coloured blotches); in that pass, from
+# ORIG0 on the photo itself is kept (real highlights: next to no noise there). Tiles with
+# only a few bright pixels skip it: those pixels keep the photo's values
+HI0, HI1 = 0.8, 1.0
+HI_SHARE = 0.02  # a tile goes through the second pass from this share of bright pixels on
+ORIG0, ORIG1 = 0.75, 0.95
+COLOUR_SIGMA = 8.0  # px: coarser than this the colours stay those of the photo
+
+
+def keep_colours(den: np.ndarray, lin: np.ndarray, sigma: float = COLOUR_SIGMA) -> np.ndarray:
+    """the network removes noise, i.e. fine detail; on bright, warmly lit surfaces it also
+    pulls the colour towards white (trained on sRGB photos) - coarser than sigma the
+    result keeps the photo's own brightness and colour per channel"""
+    import cv2
+
+    eps = np.float32(1e-4)
+    bo = cv2.GaussianBlur(np.maximum(lin, 0), (0, 0), sigma) + eps
+    bd = cv2.GaussianBlur(np.maximum(den, 0), (0, 0), sigma) + eps
+    return (den * np.clip(bo / bd, 0.5, 2.0)).astype(np.float32)
+
+
 def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": None) -> np.ndarray:
     """lin: linear Rec.2020 (engine units).  strength 0..100: 100 = network output, 50 = half way (keeps some grain)."""
     sess = session()
     t0 = time.time()
     gain = lift_for(lin)
+    m = np.maximum(lin, 0).max(axis=2) * np.float32(gain / E.RAW_BASELINE)  # lifted, brightest channel
+    hi = m > HI0
+    g2 = gain
+    if hi.mean() > 0.0005:
+        g2 = gain * min(1.0, 0.7 / max(float(np.percentile(m[hi], 99.9)), 1e-6))
+    two = g2 < gain * 0.95
+    share = 0.75 if two else 1.0
     x = to_net(lin, gain)
-    y = run_tiles(x, sess, lambda f: progress(f, "Entrauschen…"))
+    y = run_tiles(x, sess, lambda f: progress(f * share, "Entrauschen…"))
+    del x
     den = from_net(y, gain)
+    del y
+    m2 = m
+    if two:
+        x = to_net(lin, g2)
+        y = run_tiles(x, sess, lambda f: progress(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE)
+        del x
+        w = _smooth(m, HI0, HI1)[..., None]
+        den += (from_net(y, g2) - den) * w
+        del y, w
+        m2 = m * np.float32(g2 / gain)
+    w = _smooth(m2, ORIG0, ORIG1)[..., None]
+    den += (lin - den) * w
+    del w
+    den = keep_colours(den, lin)
     a = float(np.clip(strength, 0, 100)) / 100.0
     # >50 removes more, mapped so 50 is already clean
     a = min(1.0, a * 1.4)
     out = lin + (den - lin) * np.float32(a)
-    log.info("denoised %dx%d in %.1fs (%s, lift %.2f)", lin.shape[1], lin.shape[0], time.time() - t0,
-             info().get("device"), gain)
+    log.info("denoised %dx%d in %.1fs (%s, lift %.2f%s)", lin.shape[1], lin.shape[0], time.time() - t0,
+             info().get("device"), gain, f", bright parts {g2:.2f}" if two else "")
     return out.astype(np.float32)
