@@ -99,9 +99,9 @@ for (const it of [...items].reverse()) {
 // delete: every photo but the one the version builds on
 const dels = await p.$$eval('#v-vers .vv-cell', (cs) => cs.map((c) => [c.querySelector('.vv-item').dataset.id, !!c.querySelector('.vv-del')]));
 const canDel = Object.fromEntries(dels);
-ok(!canDel[dng.id] && !canDel[cr2.id] && canDel[jpg.id] && canDel[cr2v.id] && dels.filter((d) => d[1]).length === 3, `delete offered for the versions and the JPG, not DNG and CR2 (versions build on them) ${JSON.stringify(dels.map((d) => d[1]))}`);
+ok(canDel[dng.id] && !canDel[cr2.id] && canDel[jpg.id] && canDel[cr2v.id] && dels.filter((d) => d[1]).length === 4, `delete offered for the versions, the JPG and the DNG (with its version), not the CR2 (a version builds on it) ${JSON.stringify(dels.map((d) => d[1]))}`);
 const refused = await p.evaluate(async (id) => (await fetch(`/api/stack-member/${id}`, { method: 'DELETE' })).status, dng.id);
-ok(refused === 409, `server refuses deleting the DNG the version builds on (${refused})`);
+ok(refused === 409, `server refuses deleting the DNG the version builds on without withVersions (${refused})`);
 // the JPG (viewed): goes to the trash, the viewer goes on with the stack
 await p.tap(`#v-vers .vv-item[data-id="${jpg.id}"]`);
 await p.waitForFunction((id) => window.__darkroom.vid === id, jpg.id);

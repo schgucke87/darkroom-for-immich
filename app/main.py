@@ -1583,11 +1583,18 @@ async def delete_version(asset_id: str, edit_id: str):
 
 
 @app.delete("/api/stack-member/{asset_id}")
-async def delete_stack_member(asset_id: str):
+async def delete_stack_member(asset_id: str, withVersions: int = 0):
     """Delete a photo of a stack that is no Darkroom version (the phone's JPEG, the camera
     original put next to it, an AI denoise result …): into Immich's trash, the stack goes on
-    without it. Not a photo that saved versions build on - those go first."""
+    without it. Not a photo that saved versions build on - those go first (a KI-entrauschte DNG:
+    withVersions=1 takes its versions along)."""
     _draft_path(asset_id)  # validates the id
+    a0 = await immich.asset(asset_id)
+    m0 = await immich.get_metadata(asset_id, META_KEY) or {}
+    denoised = (m0.get("merged") or {}).get("kind") == "denoise"
+    if withVersions and denoised:
+        for v in await _own_versions(m0, asset_id):
+            await delete_version(asset_id, v["editId"])
     async with _export_locks.setdefault(asset_id, asyncio.Lock()):
         a = await immich.asset(asset_id)
         meta = await immich.get_metadata(asset_id, META_KEY) or {}
@@ -1888,6 +1895,10 @@ async def _own_versions(meta: dict, asset_id: str) -> list[dict]:
     return [v for v in await _live_versions(meta) if v["editId"] != asset_id]
 
 
+def _is_raw_n(name) -> bool:
+    return E.is_raw_name(name or "")
+
+
 async def _stack_family(a: dict, family: dict | None) -> dict | None:
     """The viewer's picker also shows the other photos of the stack - e.g. the
     iCloud JPEG and the camera original put next to it by 'Originale zuordnen'.
@@ -1939,6 +1950,14 @@ async def _stack_family(a: dict, family: dict | None) -> dict | None:
     k, frm = made(family["original"])
     if k:
         family["originalKind"], family["originalFrom"] = k, frm
+    dn = {i for i in names if (mm.get(i, {}).get("merged") or {}).get("kind") == "denoise" and _is_raw_n(names[i])}
+
+    def can_del(i, nv):
+        """the viewer's 🗑: plain, with its versions (a denoised DNG), or not at all"""
+        if i in dn:
+            return "withVersions" if nv else "plain"
+        return None if nv else "plain"
+    family["originalDel"] = can_del(family["original"], len(family["versions"]))
     rest = [m["id"] for m in mem if m["id"] not in known]
     src = {i: mm[i].get("sourceId") for i in rest if mm[i].get("sourceId")}
     order = []
@@ -1951,6 +1970,8 @@ async def _stack_family(a: dict, family: dict | None) -> dict | None:
     def entry(i):
         kind, frm = made(i)
         e = {"id": i, "label": kind or _ext_label(names[i]), "name": names[i], "top": i == top, "versions": len(ov.get(i, []))}
+        if not mm[i].get("sourceId"):
+            e["del"] = can_del(i, e["versions"])
         if kind:
             e["from"] = frm
         if i in src:  # a version of another photo of the stack (or of one outside it)

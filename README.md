@@ -510,7 +510,9 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   die Ansicht, 🗑 löscht eine Version (Papierkorb von Immich, wiederherstellbar; wird die gerade gezeigte
   gelöscht, erscheint die neueste übrige bzw. das Original). Auch die übrigen Fotos des Stapels (JPEG vom
   Handy, Kamera-RAW, entrauschtes DNG …) haben ein 🗑 – nur das Foto, auf dem gespeicherte Versionen
-  aufbauen, nicht, solange es diese Versionen gibt. Der Pfeil klappt die Leiste ein – das bleibt
+  aufbauen, nicht, solange es diese Versionen gibt. Ausnahme: ein KI-entrauschtes DNG geht samt den
+  darauf gespeicherten Versionen (die Rückfrage nennt sie), z. B. um mit einer neueren Darkroom-Version
+  noch einmal zu entrauschen; das Kamera-RAW bleibt dabei. Der Pfeil klappt die Leiste ein – das bleibt
   gespeichert; sie sitzt immer über dem Filmstreifen.
   Die Reihenfolge ist fest, egal welches Foto des Stapels man gerade ansieht. Vorne steht das Foto, dessen
   Version oben im Stapel liegt. Ein KI-entrauschtes DNG heißt „Entrauscht“ (z. B. „DNG aus CR2“), ein

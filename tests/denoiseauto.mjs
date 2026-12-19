@@ -126,5 +126,16 @@ await page.goto(base + '/');
 await page.waitForSelector(`.cell[data-id="${top}"]`, { timeout: 20000 });
 const topTags = await page.$$eval(`.cell[data-id="${top}"] .tags .tag`, (ts) => ts.map((t) => t.textContent));
 ok(topTags.some((t) => /Entrauscht/.test(t)), 'tile of the saved version: ' + topTags.join(', '));
+// 6. the viewer's picker of that stack (CR2, denoised DNG, the version saved on it)
+await page.goto(`${base}/#/view/${top}`);
+await page.waitForSelector('#v-vers:not(.hidden) .vv-item', { timeout: 20000 });
+const dels = Object.fromEntries(await page.$$eval('#v-vers .vv-cell', (cs) => cs.map((c) => [c.querySelector('.vv-item').dataset.id, !!c.querySelector('.vv-del')])));
+ok(dels[cr2Dn[0].id] && dels[cr2.id], 'viewer: 🗑 on the DNG (with its version) and on the CR2 (the DNG stays): ' + JSON.stringify(dels));
+page.once('dialog', (d) => { ok(/und die darauf gespeicherte Version/.test(d.message()), 'asks about the version too: ' + d.message().split('\n')[0]); d.accept(); });
+await page.click(`#v-vers .vv-cell:has(.vv-item[data-id="${cr2Dn[0].id}"]) .vv-del`);
+await page.waitForFunction((id) => window.__darkroom.vid === id, cr2.id, { timeout: 20000 }).catch(() => {});
+st = await state();
+ok(st.assets[cr2Dn[0].id].isTrashed && st.assets[top].isTrashed && !st.assets[cr2.id].isTrashed, 'DNG and its version in the trash, the CR2 stays');
+ok(await page.evaluate(() => window.__darkroom.vid) === cr2.id, 'the viewer goes on with the CR2');
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

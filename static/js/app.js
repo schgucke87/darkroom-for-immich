@@ -2398,24 +2398,28 @@ function renderViewerVersions() {
   strip.dataset.key = key;
   strip.replaceChildren();
   if (!open) return;
-  const item = (id, label, sub, v, del) => {
+  const item = (id, label, sub, v, del, onDel) => {
     const b = h('button', { class: 'vv-item' + (id === S.vid ? ' current' : ''), 'data-id': id, title: `${label} ansehen`, 'aria-current': id === S.vid ? 'true' : null,
       onclick: () => { if (id !== S.vid) replaceHash(`#/view/${id}`); } },
     h('img', { src: `/api/thumb/${id}`, alt: '', loading: 'lazy', draggable: 'false' }),
     h('span', { class: 'vv-label' }, label, sub ? h('small', {}, sub) : null));
     const wrap = h('div', { class: 'vv-cell' }, b);
     const name = v ? v.name : label;
-    if (v || del) wrap.append(h('button', { class: 'vv-del', title: `${name} löschen`, 'aria-label': `${name} löschen`, onclick: (e) => { e.stopPropagation(); if (v) viewerDeleteVersion(fam, v); else viewerDeleteMember(fam, id, label); } }, '🗑'));
+    if (v || del) wrap.append(h('button', { class: 'vv-del', title: `${name} löschen`, 'aria-label': `${name} löschen`, onclick: (e) => { e.stopPropagation(); if (onDel) onDel(); else if (v) viewerDeleteVersion(fam, v); else viewerDeleteMember(fam, id, label); } }, '🗑'));
     return wrap;
   };
   const topMark = (id) => (fam.top === id ? ' · oben' : '');
-  strip.append(item(fam.original, origLabel, fam.originalKind ? `${fam.originalExt || ''}${fam.originalFrom ? ` aus ${fam.originalFrom}` : ''}${others.length ? topMark(fam.original) : ''}` : !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null, others.length > 0 && !n));
+  const origDel = others.length > 0 && (fam.originalDel !== undefined ? !!fam.originalDel : !n);
+  // a denoised DNG with versions on it: goes with them
+  const origDelWith = fam.originalDel === 'withVersions' && n ? () => viewerDeleteMember(fam, fam.original, origLabel, n) : null;
+  strip.append(item(fam.original, origLabel, fam.originalKind ? `${fam.originalExt || ''}${fam.originalFrom ? ` aus ${fam.originalFrom}` : ''}${others.length ? topMark(fam.original) : ''}` : !others.length ? '' : fam.originalLabel ? (fam.top === fam.original ? 'oben im Stapel' : '') : `${fam.originalExt || ''}${topMark(fam.original)}`, null, origDel, origDelWith));
   for (const v of fam.versions) strip.append(item(v.editId, v.name, (v.savedAt ? new Date(v.savedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '') + (others.length ? topMark(v.editId) : ''), v));
   for (const o of others) {
     // a version of another photo of the stack (e.g. an older edit of the camera RAW): deleted as a version
     const ov = o.source ? { editId: o.id, name: o.of ? `${o.label} von ${o.of}` : o.label } : null;
-    const el = item(o.id, o.label, [o.of ? `von ${o.of}` : '', o.from ? `aus ${o.from}` : '', o.top ? (o.of ? 'oben' : 'oben im Stapel') : ''].filter(Boolean).join(' · '), null, !o.versions); // (versions build on it: those go first)
-    if (ov && el.querySelector('.vv-del')) el.querySelector('.vv-del').onclick = (e) => { e.stopPropagation(); viewerDeleteVersion({ original: o.source, versions: [], others: [], foreign: true }, ov); };
+    const onDel = ov ? () => viewerDeleteVersion({ original: o.source, versions: [], others: [], foreign: true }, ov)
+      : o.del === 'withVersions' && o.versions ? () => viewerDeleteMember(fam, o.id, o.label, o.versions) : null;
+    const el = item(o.id, o.label, [o.of ? `von ${o.of}` : '', o.from ? `aus ${o.from}` : '', o.top ? (o.of ? 'oben' : 'oben im Stapel') : ''].filter(Boolean).join(' · '), null, o.source ? true : o.del !== undefined ? !!o.del : !o.versions, onDel); // (versions build on it: those go first)
     el.querySelector('.vv-item').title = `${o.name || o.label} ansehen`;
     strip.append(el);
   }
@@ -2459,18 +2463,22 @@ async function viewerDeleteVersion(fam, v) {
   }
 }
 // a photo of the stack that is no saved version (the phone's JPEG, the camera original, a denoised DNG)
-async function viewerDeleteMember(fam, id, label) {
+async function viewerDeleteMember(fam, id, label, withVersions = 0) {
   if (jobs.pendingFor(fam.original) || jobs.pendingFor(id)) { toast('Bitte warten, bis das Speichern fertig ist.'); return; }
-  if (!confirm(`${label} aus dem Stapel löschen?\n\nDie Datei kommt in den Papierkorb von Immich und lässt sich dort wiederherstellen. Die anderen Fotos im Stapel bleiben.`)) return;
+  const what = withVersions ? `${label} und ${withVersions === 1 ? 'die darauf gespeicherte Version' : `die ${withVersions} darauf gespeicherten Versionen`}` : label;
+  if (!confirm(`${what} löschen?\n\nDie ${withVersions ? 'Dateien kommen' : 'Datei kommt'} in den Papierkorb von Immich und ${withVersions ? 'lassen' : 'lässt'} sich dort wiederherstellen. Die anderen Fotos im Stapel bleiben.`)) return;
   try {
-    const res = await api(`/api/stack-member/${id}`, { method: 'DELETE' });
+    const res = await api(`/api/stack-member/${id}${withVersions ? '?withVersions=1' : ''}`, { method: 'DELETE' });
+    if (withVersions) for (const v of fam.versions) pre.delete(v.editId);
     S.lib.stale = true;
     pre.delete(id); pre.delete(fam.original);
-    const rest = [fam.original, ...fam.versions.map((v) => v.editId), ...(fam.others || []).map((o) => o.id)].filter((x) => x !== id);
-    const next = res.top && res.top !== id ? res.top : rest[0];
-    if (S.vAnchor === id) S.vAnchor = next;
-    toast(`${label} gelöscht – in Immichs Papierkorb wiederherstellbar.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 6000 });
-    if (S.vid === id) { if (next) replaceHash(`#/view/${next}`); return; }
+    // what went: the photo, and with withVersions the versions saved on it
+    const gone = new Set([id, ...(withVersions ? [...(id === fam.original ? fam.versions.map((v) => v.editId) : []), ...(fam.others || []).filter((o) => o.source === id).map((o) => o.id)] : [])]);
+    const rest = [fam.original, ...fam.versions.map((v) => v.editId), ...(fam.others || []).map((o) => o.id)].filter((x) => !gone.has(x));
+    const next = res.top && !gone.has(res.top) ? res.top : rest[0];
+    if (gone.has(S.vAnchor)) S.vAnchor = next;
+    toast(`${what} gelöscht – in Immichs Papierkorb wiederherstellbar.${res.warnings?.length ? '<br>Hinweise: ' + res.warnings.join('; ') : ''}`, { html: true, ms: 6000 });
+    if (gone.has(S.vid)) { if (next) replaceHash(`#/view/${next}`); return; }
     const vid = S.vid; // the family changed: read it again
     const r = await api(`/api/exif/${vid}`);
     if (S.vid === vid) { S.vInfo = r; renderViewerBar(); renderViewerInfo(); }
