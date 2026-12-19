@@ -1000,7 +1000,7 @@ def _all_tasks() -> list[dict]:
             text = j.get("error") or (f"{n} Fotos" if n > 1 else j.get("name") or "")
         opn = [x for x in (j.get("newIds") or ([j["newId"]] if j.get("newId") else [])) if x]
         add(f"merge-{j['id']}", kind or "merge", label, run, job=True, failed=j["state"] == "failed",
-            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued")
+            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None)
     for j in list(downloads.jobs.values()):
         run = j["state"] in ("queued", "running")
         add(f"dl-{j['id']}", "export", "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
@@ -1010,7 +1010,8 @@ def _all_tasks() -> list[dict]:
         run = j["state"] in ("queued", "running")
         res = j.get("result") or {}
         add(f"video-{j['id']}", "video", "Video speichern", run, job=True, failed=j["state"] in ("failed", "error"),
-            progress=j.get("progress"), text=j.get("error") or j.get("step") or "", open=[x for x in [res.get("editId") if isinstance(res, dict) else None] if x])
+            progress=j.get("progress"), text=j.get("error") or j.get("step") or "", open=[x for x in [res.get("editId") if isinstance(res, dict) else None] if x],
+            assets=[j["assetId"]] if run else None)
     st = rot_scan.state
     add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
@@ -3297,7 +3298,7 @@ class Merges:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "kind": kind, "state": "queued", "progress": 0.0, "step": "Wartet…", "error": None,
-                              "newId": None, "name": None, "t": time.time()}
+                              "newId": None, "name": None, "t": time.time(), "ids": list(ids)}
         asyncio.create_task(self.run(j, ids, opts))
         return self.public(j)
 

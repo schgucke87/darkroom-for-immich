@@ -38,6 +38,10 @@ await page.click('#jobs');
 await page.waitForSelector('#jobs-pop:not(.hidden) .jp-task');
 const row = await page.$eval('#jobs-pop .jp-task', (r) => ({ cls: r.className, name: r.querySelector('.jp-name').textContent, bar: !!r.querySelector('.jp-bar') }));
 ok(/Entrauschen/.test(row.name) && (row.cls.includes('run') ? row.bar : true), 'in the list: ' + row.name);
+if (row.cls.includes('run')) {
+  const tb = await page.$eval('.cell[title="IMG_0001.CR2"]', (c) => c.querySelector('.task-badge')?.textContent || '');
+  ok(/Entrauschen/.test(tb), 'badge on the photo being denoised: ' + tb);
+}
 await page.screenshot({ path: `${out}/tasks_running.png` });
 // done: a message, the row stays with "Öffnen"
 await page.waitForFunction(() => /Entrauschen: fertig/.test(document.querySelector('#toast').textContent), null, { timeout: 300000 });

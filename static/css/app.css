@@ -163,7 +163,7 @@ body.selecting .cell .pick { display: block; }
 /* the bar, the filters and the selection bar above the photos stay in view while scrolling */
 .grid-wrap { --gw-pad: 12px; }
 body.mobile .grid-wrap { --gw-pad: 2px; }
-.lib-top { position: sticky; top: calc(-1 * var(--gw-pad)); z-index: 6; background: var(--bg); margin: calc(-1 * var(--gw-pad)) calc(-1 * var(--gw-pad)) 0; padding: var(--gw-pad) var(--gw-pad) 0; }
+.lib-top { position: sticky; top: calc(-1 * var(--gw-pad)); z-index: 6; background: var(--bg); margin: calc(-1 * var(--gw-pad)) calc(-1 * var(--gw-pad)) 0; padding: var(--gw-pad) var(--gw-pad) 14px; }
 .lib-top .filter-panel { max-height: 55vh; overflow: auto; }
 .sel-bar { z-index: 5; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; row-gap: 6px; }
 #btn-drafts-save { color: #ffd27a; border-color: rgba(255, 210, 122, .4); }
@@ -1078,10 +1078,6 @@ body.mobile #ve-save { padding: 7px 16px; border-radius: 18px; }
 .look-row[hidden] { display: none; }
 
 /* ---------- auto for many photos: progress over the editor ---------- */
-.bauto { position: fixed; left: 50%; top: calc(56px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-radius: 22px; background: var(--sel2); border: 1px solid var(--accent); box-shadow: 0 4px 20px rgba(0,0,0,.5); white-space: nowrap; font-size: 13px; }
-.bauto .spinner { width: 14px; height: 14px; }
-body.mobile .bauto { top: calc(58px + env(safe-area-inset-top)); max-width: calc(100vw - 20px); }
-#bauto-text { overflow: hidden; text-overflow: ellipsis; }
 
 /* filmstrip (viewer and editor): the photos before and after, folds away */
 .filmstrip { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; flex-direction: column; align-items: stretch; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; cursor: default; }
@@ -1372,3 +1368,13 @@ body.mobile .scrub-tip { right: 26px; }
 .cell.saving .saving-badge { display: inline-flex; }
 .cell.saving .pick { visibility: hidden; }
 .cell.row .saving-badge { display: none !important; }
+/* a photo a task works on (Auto for many photos, denoise, HDR, saving …) */
+.task-badge { position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px; border-radius: 10px; max-width: calc(100% - 12px);
+  font-size: 11px; line-height: 16px; color: #fff; background: rgba(9, 12, 18, .78); border: 1px solid var(--accent); pointer-events: none; z-index: 2; white-space: nowrap; overflow: hidden; }
+.task-badge.wait { border-color: rgba(255, 255, 255, .25); color: #d6dbe4; }
+.task-badge .spinner { width: 10px; height: 10px; flex: none; }
+.task-badge .tb-wait { font-size: 10px; }
+body.selecting .cell .task-badge { left: 32px; max-width: calc(100% - 38px); }
+.cell.row .task-badge { position: static; margin-left: 6px; }
+/* the hidden copy of the app that runs Auto for many photos */
+.bauto-frame { position: fixed; left: -300vw; top: 0; border: 0; visibility: hidden; pointer-events: none; }

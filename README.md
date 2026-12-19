@@ -500,9 +500,11 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
   Fotos. Danach: **Speichern** (nur die mit Entwurf), **Auto verbessern…** oder **Einstellungen übertragen…**
 - **Auto verbessern** (Auswahl): wendet ein Auto-Profil auf jedes ausgewählte Foto an – genau wie der
-  Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund). Die Fotos werden dazu
-  nacheinander im Editor geöffnet (bei RAW wird die echte Entwicklung abgewartet); oben läuft eine
-  Leiste mit Fortschritt und *Abbrechen* (das aktuelle Foto wird noch fertig). Ergebnis wahlweise
+  Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund). Das läuft im Hintergrund
+  (in einer unsichtbaren zweiten Instanz der App, bei RAW wird die echte Entwicklung abgewartet):
+  Bibliothek und Editor bleiben frei, der Fortschritt steht in der Aufgabenanzeige oben, dort gibt es
+  auch *Abbrechen* (das aktuelle Foto wird noch fertig). Wer das Foto öffnet, an dem gerade gerechnet
+  wird, wartet kurz, bis es fertig ist. Ergebnis wahlweise
   als Entwurf oder gleich im Hintergrund in Immich gespeichert; Zuschnitt, eigene Masken und
   Reparaturen bleiben.
 - **Einstellungen übertragen**: Vorlage ist das erste ausgewählte Foto,
@@ -534,6 +536,10 @@ Aufgabenliste mit Fortschrittsbalken; fertige bleiben eine halbe Stunde darin (A
 „✓ Aufgaben“, bei Fehlern „! Aufgaben“) mit *Öffnen* (das neue DNG/Video), *Herunterladen* (Export)
 oder *Anzeigen* (das Werkzeug). Ist eine Aufgabe fertig, meldet Darkroom das kurz.
 *Fertige ausblenden* leert die Liste.
+
+**Fotos, an denen eine Aufgabe läuft**, tragen in Bibliothek und Alben oben links ein kleines
+Schild: *Auto …*, *Entrauschen …*, *HDR …*, *Speichert …* mit Kreisel, solange gerechnet wird;
+*Auto · wartet* oder *Speichern · wartet* für die, die in der Schlange als Nächstes dran sind.
 
 API: `GET /api/drafts`, `POST /api/sync`, `POST /api/batch` / `GET /api/batch` / `DELETE /api/batch/{id}`, `GET /api/tasks`, `POST /api/tasks/clear`.
 
@@ -1176,7 +1182,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl, das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (im Hintergrund, Aufgabenliste, Schilder auf den Fotos), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
