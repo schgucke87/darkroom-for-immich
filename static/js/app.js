@@ -561,6 +561,9 @@ async function loadGrid(reset) {
     const res = await api('/api/search', { method: 'POST', json: { page: L.page, size: L.size || 120, query: L.query, albumId: L.albumId, favorites: L.fav, drafts: L.drafts, filters: L.filters,
       order: L.order, detail: list || undefined, before: L.anchor || undefined } });
     const start = L.items.length;
+    // a stack found through another of its photos may come again on a later page: once
+    const have = new Set(L.items.map((x) => x.id));
+    res.items = res.items.filter((x) => !have.has(x.id) && have.add(x.id));
     L.items.push(...res.items);
     L.next = res.nextPage;
     // the server may read several Immich pages for one answer (filters it checks itself):

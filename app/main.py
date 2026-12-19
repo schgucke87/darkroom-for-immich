@@ -967,6 +967,21 @@ async def search(body: dict = Body(...)):
     draft_stacks = {smap[d][0] for d in drafts if d in smap}
     preset_shown = dict(presets.ids) | {smap[p][0]: v for p, v in presets.ids.items() if p in smap}
     items, next_page = [], page
+    # with a filter or search a stack counts when any of its photos matches (a RAW below a saved
+    # version, a favourite in the stack …): shown is the stack, i.e. its top photo, once
+    filtered = bool(post or native or q or body.get("favorites"))
+    shown: set[str] = set()  # (across pages the app leaves out what it has already)
+    tops: dict[str, dict | None] = {}
+
+    async def top_of(pid: str) -> dict | None:
+        if pid not in tops:
+            try:
+                t = await immich.asset(pid)
+                tops[pid] = None if t.get("isTrashed") else t
+            except ImmichError:
+                tops[pid] = None
+        return tops[pid]
+
     # filters checked here can thin out a page: read on until it is reasonably full
     for _ in range(12 if post else 1):
         res = None
@@ -987,9 +1002,19 @@ async def search(body: dict = Body(...)):
                 continue
             primary, count = smap.get(a["id"], (None, 0))
             if primary and primary != a["id"]:
-                continue  # shown as part of its stack (like the Immich timeline)
-            if any(not ok(a) for ok in post):
+                if not filtered:
+                    continue  # shown as part of its stack (like the Immich timeline)
+                if primary in shown or any(not ok(a) for ok in post):
+                    continue
+                top = await top_of(primary)  # this photo matches: its stack is shown
+                if not top or _not_shown(top):
+                    continue
+                a = top
+            elif any(not ok(a) for ok in post):
                 continue
+            if a["id"] in shown:
+                continue
+            shown.add(a["id"])
             it = _slim(a)
             if detail:
                 it |= _detail(a)
