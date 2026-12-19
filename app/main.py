@@ -678,6 +678,47 @@ async def status():
         return {"ok": False, "error": str(e), "auth": auth.enabled, "source": SOURCE_URL}
 
 
+# what Immich is working on in the background (thumbnails, machine learning, …): the dot at the top
+IMMICH_QUEUES = {"thumbnailGeneration": "Miniaturen", "metadataExtraction": "Metadaten lesen", "videoConversion": "Videos umwandeln",
+                 "smartSearch": "Smart Search (KI)", "faceDetection": "Gesichter erkennen", "facialRecognition": "Gesichter zuordnen",
+                 "duplicateDetection": "Duplikate suchen", "ocr": "Texterkennung (KI)", "sidecar": "Begleitdateien", "library": "Bibliotheken scannen",
+                 "storageTemplateMigration": "Speicherorte", "editor": "Bearbeitungen"}
+_queues_cache: dict = {"t": 0.0, "v": None}
+
+
+@app.get("/api/immich-queues")
+async def immich_queues():
+    """Immich's job queues with work in them. Needs an API key of an admin with the permission
+    queue.read (Immich 2.4+) or job.read (older); otherwise available: false and why."""
+    if time.time() - _queues_cache["t"] < 4 and _queues_cache["v"] is not None:
+        return _queues_cache["v"]
+
+    def norm(name, st, paused):
+        st = st or {}
+        return {"name": name, "label": IMMICH_QUEUES[name], "active": int(st.get("active") or 0),
+                "waiting": int(st.get("waiting") or 0) + int(st.get("delayed") or 0) + int(st.get("paused") or 0), "paused": bool(paused)}
+
+    out = {"available": False, "queues": []}
+    try:
+        try:
+            raw = await immich.queues()
+            qs = [norm(q["name"], q.get("statistics"), q.get("isPaused")) for q in raw if q.get("name") in IMMICH_QUEUES]
+        except ImmichError as e:
+            if e.status not in (404, 405):
+                raise
+            raw = await immich.legacy_jobs()
+            qs = [norm(k, v.get("jobCounts"), (v.get("queueStatus") or {}).get("isPaused")) for k, v in raw.items() if k in IMMICH_QUEUES]
+        busy = [q for q in qs if q["active"] or q["waiting"]]
+        out = {"available": True, "queues": busy, "busy": bool(busy), "pending": sum(q["active"] + q["waiting"] for q in busy)}
+    except ImmichError as e:
+        out["reason"] = ("Der API-Key darf Immichs Aufgaben nicht lesen: er muss einem Admin gehören und die Berechtigung "
+                         "„queue.read“ (ältere Immich-Versionen: „job.read“) haben." if e.status in (401, 403) else f"Immich: {e}")
+    except Exception as e:  # noqa: BLE001
+        out["reason"] = f"Immich nicht erreichbar: {e}"
+    _queues_cache.update(t=time.time(), v=out)
+    return out
+
+
 # Immich's search does not report stacks, so the library would show every
 # stack member. One GET /stacks gives all of them; cached briefly.
 _stacks_cache: dict = {"t": 0.0, "map": {}}

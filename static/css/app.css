@@ -119,6 +119,16 @@ body.mobile #m-back { order: -2; }
 body.mobile:is([data-view=develop], [data-view=viewer], [data-view=vedit]) .srvload { order: -1; margin-left: 0; }
 body.mobile:is([data-view=viewer], [data-view=vedit]) #btn-install { display: none; }
 .conn.err { background: var(--danger); }
+button.conn { border: 0; padding: 0; cursor: pointer; flex: none; }
+/* Immich at work: the dot becomes a pulsing count */
+.conn.busy { width: auto; height: 18px; min-width: 18px; padding: 0 7px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; animation: conn-pulse 1.6s ease-in-out infinite; }
+@keyframes conn-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(120, 130, 255, .55); } 50% { box-shadow: 0 0 0 5px rgba(120, 130, 255, 0); } }
+@media (prefers-reduced-motion: reduce) { .conn.busy { animation: none; } }
+.imq-pop { width: 340px; }
+.imq-row { cursor: default; }
+.imq-row .jp-ico { width: 40px; display: flex; align-items: center; justify-content: center; }
+.imq-note { padding: 6px 8px 8px; font-size: 11px; }
+
 
 main { height: calc(100% - 44px); }
 .view { display: flex; height: 100%; }

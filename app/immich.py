@@ -48,6 +48,13 @@ class Immich:
     async def version(self):
         return await self._req("GET", "/server/version")
 
+    async def queues(self):
+        """Immich's job queues (admin, queue.read; from 2.4 on) - older servers: legacy_jobs()"""
+        return await self._req("GET", "/queues")
+
+    async def legacy_jobs(self):
+        return await self._req("GET", "/jobs")
+
     async def me(self):
         return await self._req("GET", "/users/me")
 

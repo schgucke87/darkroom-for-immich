@@ -365,11 +365,75 @@ async function checkStatus() {
     $('#btn-logout').classList.toggle('hidden', !s.auth);
     c.className = 'conn ' + (s.ok ? 'ok' : 'err');
     c.title = s.ok ? `Immich ${s.immich.major}.${s.immich.minor}.${s.immich.patch} · ${s.user.name}` : `Keine Verbindung: ${s.error}`;
+    S.connTitle = c.title;
+    if (s.ok) imq.refresh();
     if (!s.ok) toast('Keine Verbindung zu Immich: ' + s.error, { error: true, ms: 8000 });
   } catch (e) {
     c.className = 'conn err'; c.title = e.message;
   }
 }
+
+/** what Immich works on in the background (thumbnails, machine learning, faces …): the dot at
+ *  the top turns into a pulsing count, a click lists the queues */
+const fmtN = (n) => n.toLocaleString('de-DE');
+const imq = {
+  st: null, timer: 0, open: false,
+  async refresh() {
+    clearTimeout(this.timer);
+    if (document.visibilityState === 'visible') {
+      try { this.st = await api('/api/immich-queues'); } catch { /* keep the last */ }
+      this.render();
+    }
+    this.timer = setTimeout(() => this.refresh(), !this.st?.available ? 300000 : this.st.busy ? 5000 : 30000);
+  },
+  render() {
+    const c = $('#conn'), st = this.st;
+    if (!c || !c.classList.contains('ok') && !c.classList.contains('busy')) return;
+    const busy = !!(st?.available && st.busy);
+    c.classList.toggle('busy', busy);
+    c.classList.toggle('ok', true);
+    c.textContent = busy ? fmtN(st.pending) : '';
+    const what = busy ? st.queues.map((q) => `${q.label}: ${fmtN(q.active + q.waiting)}`).join(' · ') : '';
+    c.title = [S.connTitle, busy ? `Immich arbeitet – ${what}` : st?.available ? 'Immich hat gerade nichts zu tun' : ''].filter(Boolean).join('\n');
+    if (this.open) this.renderPop();
+  },
+  toggle(on = !this.open) {
+    this.open = on;
+    const pop = $('#imq-pop');
+    pop.classList.toggle('hidden', !on);
+    if (!on) return;
+    this.renderPop();
+    const r = $('#conn').getBoundingClientRect();
+    pop.style.top = `${r.bottom + 8}px`;
+    if (!S.mobile) pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right - pop.offsetWidth))}px`;
+    this.refresh();
+  },
+  renderPop() {
+    const pop = $('#imq-pop'), st = this.st, s = S.status;
+    pop.innerHTML = '';
+    pop.append(h('div', { class: 'jp-head' }, s?.ok ? `Immich ${s.immich.major}.${s.immich.minor}.${s.immich.patch} · verbunden` : 'Immich',
+      h('button', { class: 'icon-btn jp-close', 'aria-label': 'Schließen', onclick: () => this.toggle(false) }, '✕')));
+    const list = h('div', { class: 'jp-list' });
+    if (!st) list.append(h('div', { class: 'hint jp-empty' }, h('span', { class: 'spinner' }), ' Frage Immich …'));
+    else if (!st.available) list.append(h('div', { class: 'hint jp-empty', id: 'imq-reason' }, st.reason || 'Nicht verfügbar.'));
+    else if (!st.busy) list.append(h('div', { class: 'hint jp-empty' }, 'Immich hat gerade nichts zu tun – alle Fotos sind verarbeitet.'));
+    else {
+      list.append(h('div', { class: 'jp-sec' }, `Immich arbeitet: ${fmtN(st.pending)} offen`));
+      for (const q of st.queues) {
+        list.append(h('div', { class: 'jp-row imq-row ' + (q.active ? 'run' : 'wait'), 'data-q': q.name },
+          h('span', { class: 'jp-ico', 'aria-hidden': 'true' }, q.active && !q.paused ? h('span', { class: 'spinner' }) : '⏸'),
+          h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, q.label),
+            h('span', { class: 'jp-st' }, q.paused ? `angehalten · ${fmtN(q.waiting)} warten` : `${fmtN(q.active)} in Arbeit${q.waiting ? ` · ${fmtN(q.waiting)} warten` : ''}`))));
+      }
+      list.append(h('div', { class: 'hint imq-note' }, 'Neue Fotos bekommen erst danach Miniaturen, Smart Search, Gesichter usw. in Darkroom und Immich.'));
+    }
+    pop.append(list);
+  },
+};
+$('#conn').addEventListener('click', () => imq.toggle());
+document.addEventListener('pointerdown', (e) => { if (imq.open && !e.target.closest('#imq-pop, #conn')) imq.toggle(false); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.status?.ok) imq.refresh(); });
+window.__darkroomImq = imq;
 
 // ====================================================================== library
 async function loadAlbums() {

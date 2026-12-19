@@ -148,6 +148,32 @@ def load():
 @app.get("/api/server/version")
 def version(): return {"major": 4, "minor": 0, "patch": 0} if V4 else {"major": 3, "minor": 4, "patch": 2}
 
+# Immich's job queues: mode "new" (/queues, 2.4+), "legacy" (/jobs only) or "forbidden" (no admin key)
+QUEUES = {"mode": "new", "counts": {}}
+_QN = ["thumbnailGeneration", "metadataExtraction", "videoConversion", "faceDetection", "facialRecognition", "smartSearch",
+       "duplicateDetection", "backgroundTask", "storageTemplateMigration", "migration", "search", "sidecar", "library", "notifications", "ocr"]
+
+def _qstat(n):
+    c = QUEUES["counts"].get(n, {})
+    return {"active": c.get("active", 0), "completed": 0, "failed": 0, "delayed": 0, "waiting": c.get("waiting", 0), "paused": 0}
+
+@app.get("/api/queues")
+def queues():
+    if QUEUES["mode"] == "forbidden": return JSONResponse({"message": "Forbidden"}, status_code=403)
+    if QUEUES["mode"] == "legacy": return JSONResponse({"message": "Cannot GET /api/queues"}, status_code=404)
+    return [{"name": n, "isPaused": False, "statistics": _qstat(n)} for n in _QN]
+
+@app.get("/api/jobs")
+def jobs_legacy():
+    if QUEUES["mode"] == "forbidden": return JSONResponse({"message": "Forbidden"}, status_code=403)
+    return {n: {"jobCounts": _qstat(n), "queueStatus": {"isActive": _qstat(n)["active"] > 0, "isPaused": False}} for n in _QN}
+
+@app.put("/mock/queues")
+async def mock_queues(req: Request):
+    """test helper: {"mode": ..., "counts": {"thumbnailGeneration": {"active": 2, "waiting": 40}}}"""
+    QUEUES.update(await req.json())
+    return QUEUES
+
 @app.get("/api/users/me")
 def me(): return {"id": "u1", "name": "Test", "email": "t@example.com"}
 
