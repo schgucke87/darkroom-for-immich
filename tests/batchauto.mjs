@@ -68,25 +68,27 @@ ok(auto === 3, `all three have an automatic draft (${auto})`);
 let st = await state();
 ok(pick.every((c) => !versionsOf(st, c.id).length), 'drafts only: nothing saved to Immich');
 
-// 2. saved, cancel after the first
-const two = pick.slice(1, 3); // two RAWs: opening takes long enough to stop in between
-await select(two);
+// 2. saved, cancel: the photos already started (several at a time, AUTO_WORKERS) are finished, the rest stays
+await select(pick);
 await page.check('#bauto-save');
 await page.click('#bauto-go');
-await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.kind === 'auto' && t.state === 'running'));
+await page.waitForFunction(() => (window.__darkroomTasks.list || []).some((t) => t.kind === 'auto' && t.state === 'running' && t.assets?.length));
 key = await page.evaluate(() => window.__darkroomTasks.list.find((t) => t.kind === 'auto' && t.state === 'running').key);
 await page.click('#jobs');
 await page.click(`.jp-row[data-key="${key}"] .jp-cancel`);
+const job = await (await fetch(`${base}/api/auto/batch/${key.slice(5)}/cancel`, { method: 'POST' })).json(); // (again: what had started by then)
+const started = job.ids.slice(0, job.i), rest = job.ids.slice(job.i);
+ok(started.length >= 1 && rest.length >= 1, `cancelled with ${started.length} started, ${rest.length} not`);
 await page.mouse.click(300, 600);
 await page.waitForFunction((k) => window.__darkroomTasks.list.some((t) => t.key === k && t.state !== 'running'), key, { timeout: 300000 });
 const ctext = await page.evaluate((k) => window.__darkroomTasks.list.find((t) => t.key === k).text, key);
-ok(/1 Foto werden gespeichert · abgebrochen/.test(ctext), `cancelled after the first: ${ctext}`);
-for (let t = Date.now(); Date.now() - t < 180000 && !versionsOf(await state(), two[0].id).length;) await page.waitForTimeout(1000); // saved by the server's queue
+ok(new RegExp(`^${started.length} Fotos? werden gespeichert · abgebrochen`).test(ctext), `cancelled, the started ones finished: ${ctext}`);
+for (let t = Date.now(); Date.now() - t < 180000 && !started.every((id) => versionsOf(st, id).length);) { await page.waitForTimeout(1000); st = await state(); } // saved by the server's queue
 await page.waitForFunction(() => window.__darkroomJobs.state && !window.__darkroomJobs.state.pending, null, { timeout: 180000 });
 await page.waitForTimeout(1500);
 st = await state();
-ok(versionsOf(st, two[0].id).length === 1 && !versionsOf(st, two[1].id).length, 'first one saved to Immich, the second untouched');
-ok((await asset(two[1].id)).draft, 'the second keeps its draft from before');
+ok(started.every((id) => versionsOf(st, id).length === 1) && rest.every((id) => !versionsOf(st, id).length), 'the started ones saved to Immich, the others untouched');
+for (const id of rest) ok((await asset(id)).draft, 'the others keep their draft from before');
 
 // 3. the queue window: tap the indicator, see what is saved / waits, take one out
 const n0 = Object.fromEntries(pick.map((c) => [c.id, versionsOf(st, c.id).length]));

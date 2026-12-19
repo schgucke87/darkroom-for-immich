@@ -1017,16 +1017,17 @@ def _all_tasks() -> list[dict]:
         run = j["state"] in ("queued", "running")
         n, done, bad = len(j["ids"]), len(j["done"]), len(j["failed"])
         if run:
-            cur = j["names"].get(j["cur"] or "", "")
-            text = "Wird nach diesem Foto beendet …" if j["stop"] else f"{min(j['i'] + 1, n)} von {n}" + (f" · {cur}" if cur else "")
+            cur = ", ".join(x for x in (j["names"].get(i, "") for i in j["cur"]) if x)
+            text = (f"Wird nach {'diesem Foto' if len(j['cur']) < 2 else 'diesen Fotos'} beendet …" if j["stop"]
+                    else f"{max(1, min(j['i'], n))} von {n}" + (f" · {cur}" if cur else ""))
         else:
             text = (f"{done} {'Foto' if done == 1 else 'Fotos'} {'werden gespeichert' if j['save'] else 'als Entwurf'}"
                     + (f" · {bad} nicht möglich ({', '.join(f['name'] for f in j['failed'][:3])}{' …' if bad > 3 else ''})" if bad else "")
                     + (" · abgebrochen" if j["stop"] else ""))
-        waiting = [i for i in j["ids"][j["i"] + 1:]] if run and not j["stop"] else []
+        waiting = list(j["ids"][j["i"]:]) if run and not j["stop"] else []
         add(f"auto-{j['id']}", "auto", "Auto verbessern", run, job=True, failed=not done and bad > 0,
             progress=(done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
-            assets=[j["cur"]] if run and j["cur"] else ([] if run else None), waiting=waiting if run else None,
+            assets=list(j["cur"]) if run else None, waiting=waiting if run else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
             drafts=list(j["done"]) if not j["save"] else None, saving=j["save"])
     st = rot_scan.state
@@ -2863,18 +2864,19 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
     need = AU.ai_needs(p, avail) | {k for k in RT.ai_kinds(rec) if k in avail}
     if need:
         ld = ld or await load(asset_id)
-        for k in ("sky", "subject"):
-            if k in need:
+        async with _auto_ai_lock:  # the AI models one photo at a time (memory on the graphics card)
+            for k in ("sky", "subject"):
+                if k in need:
+                    try:
+                        ctx.ai[k] = await run_in_threadpool(ld.ai_map, k)
+                    except Exception:
+                        log.exception("auto: AI mask %s", k)
+            if "depth" in need:
                 try:
-                    ctx.ai[k] = await run_in_threadpool(ld.ai_map, k)
+                    d = await run_in_threadpool(ld.depth)
+                    ctx.depth = DP.decode(DP.encode(d))  # 8-bit, as the editor gets it
                 except Exception:
-                    log.exception("auto: AI mask %s", k)
-        if "depth" in need:
-            try:
-                d = await run_in_threadpool(ld.depth)
-                ctx.depth = DP.decode(DP.encode(d))  # 8-bit, as the editor gets it
-            except Exception:
-                log.exception("auto: depth")
+                    log.exception("auto: depth")
     t0 = time.time()
     out, res = await run_in_threadpool(AU.run, ctx, rec, p)
     base = next((v["recipe"] for v in vs if v["editId"] == target), None) or (info.get("preset") if not vs else None)
@@ -2890,8 +2892,21 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
     return {"id": asset_id, "found": found, "unchanged": unchanged, **res}
 
 
+_auto_ai_lock = asyncio.Lock()
+
+
+def auto_workers() -> int:
+    """photos worked on at the same time (each one mostly keeps one CPU core busy)"""
+    try:
+        n = int(os.environ.get("AUTO_WORKERS") or 0)
+    except ValueError:
+        n = 0
+    return max(1, min(8, n or (os.cpu_count() or 2) // 2))
+
+
 class AutoJobs:
-    """"Auto verbessern" for many photos: one photo after the other, one job at a time"""
+    """"Auto verbessern" for many photos: several photos at a time (AUTO_WORKERS, half the CPU cores),
+    one job at a time"""
 
     def __init__(self):
         self.jobs: dict[str, dict] = {}
@@ -2902,7 +2917,7 @@ class AutoJobs:
         for k in [k for k, j in self.jobs.items() if time.time() - j["t"] > 7200 and j["state"] not in ("queued", "running")]:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
-        j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": None, "done": [], "failed": [],
+        j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
                               "stop": False, "save": save, "t": time.time(), "results": {}}
         t = asyncio.create_task(self.run(j, prof, size, opts))
         self._tasks.add(t)
@@ -2912,17 +2927,22 @@ class AutoJobs:
     async def run(self, j: dict, prof: dict, size: int, opts: dict):
         async with self.lock:
             j["state"] = "running"
-            for i, aid in enumerate(j["ids"]):
-                if j["stop"]:
-                    break
-                j["i"], j["cur"] = i, aid
-                try:
-                    j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts)
-                    j["done"].append(aid)
-                except Exception as e:
-                    log.exception("auto %s failed", aid)
-                    j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
-            j["cur"] = None
+
+            async def worker():
+                while not j["stop"] and j["i"] < len(j["ids"]):
+                    aid = j["ids"][j["i"]]
+                    j["i"] += 1
+                    j["cur"].append(aid)
+                    try:
+                        j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts)
+                        j["done"].append(aid)
+                    except Exception as e:
+                        log.exception("auto %s failed", aid)
+                        j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
+                    finally:
+                        j["cur"].remove(aid)
+
+            await asyncio.gather(*(worker() for _ in range(min(auto_workers(), len(j["ids"])))))
             j["state"] = "done"
 
     def public(self, j: dict) -> dict:

@@ -503,9 +503,9 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund), der Szene der KI-Automatik
   und dem Fokuspunkt der Bokeh-Profile. Das läuft komplett auf dem Server (`app/auto.py` rechnet
   dieselben Schritte mit denselben Zahlen wie der Auto-Knopf im Browser, gemessen an der
-  Server-Vorschau), ein Foto nach dem anderen: Die App darf dabei geschlossen werden. Der
-  Fortschritt steht in der Aufgabenanzeige oben (auch auf anderen Geräten), das Foto, an dem gerade
-  gerechnet wird, trägt ein Schild, dort gibt es auch *Abbrechen* (das aktuelle Foto wird noch fertig). Wer das Foto öffnet, an dem gerade gerechnet
+  Server-Vorschau), mehrere Fotos gleichzeitig (halb so viele wie CPU-Kerne, `AUTO_WORKERS`): Die App darf dabei geschlossen werden. Der
+  Fortschritt steht in der Aufgabenanzeige oben (auch auf anderen Geräten), die Fotos, an denen gerade
+  gerechnet wird, tragen ein Schild, dort gibt es auch *Abbrechen* (die angefangenen Fotos werden noch fertig). Wer das Foto öffnet, an dem gerade gerechnet
   wird, wartet kurz, bis es fertig ist. Ergebnis wahlweise
   als Entwurf oder gleich im Hintergrund in Immich gespeichert; Zuschnitt, eigene Masken und
   Reparaturen bleiben.
@@ -962,6 +962,7 @@ Danach: *Docker → Add Container → Template: darkroom-for-immich*.
 | `CACHE_MB` | Platz für zwischengespeicherte Originale in `/data` |
 | `PROXY_CACHE_MB` | Platz für fertige Vorschauen in `/data/proxies` (Standard 1500, je 3–12 MB) |
 | `MEM_IMAGES` | Anzahl entwickelter Bilder im RAM (Standard 2, höchstens 6; je etwa 13 Byte pro Pixel: 24 MP ≈ 0,3 GB, 32 MP ≈ 0,42 GB). Lässt sich auch unter Einstellungen → „Arbeitsspeicher (Server)“ ändern; der Wert dort (gespeichert in `DATA_DIR/server_settings.json`) hat Vorrang |
+| `AUTO_WORKERS` | wie viele Fotos „Auto verbessern“ (Auswahl) gleichzeitig bearbeitet (Standard: halb so viele wie CPU-Kerne, höchstens 8; die KI-Masken laufen trotzdem nacheinander) |
 | `DENOISE_DEVICE` | Startwert fürs KI-Entrauschen: `auto` (Grafikkarte, wenn vorhanden) oder `cpu` – danach in ⚙ Einstellungen → KI-Berechnung |
 | `DENOISE_GPU_MB` | Obergrenze des Grafikspeichers fürs KI-Entrauschen (Standard 1500) |
 | `AI_GPU_MB` | Obergrenze des Grafikspeichers für Tiefenerkennung und Retusche (Standard wie `DENOISE_GPU_MB`) |
