@@ -17,6 +17,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
 const state = async () => (await fetch(mock + '/mock/state', { headers: H })).json();
 const byName = async (n) => Object.values((await state()).assets).find((a) => a.originalFileName === n && !a.isTrashed);
 const dngsOf = async (id) => { const st = await state(); return Object.values(st.assets).filter((a) => !a.isTrashed && (st.meta[`${a.id}:darkroom`]?.merged?.sources || []).includes(id) && st.meta[`${a.id}:darkroom`].merged.kind === 'denoise'); };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const post = async (path, body) => (await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
 const tasksNow = async () => (await (await fetch(base + '/api/tasks')).json()).tasks;
 const waitTask = async (key) => { for (let t = Date.now(); Date.now() - t < 300000;) { const x = (await tasksNow()).find((k) => k.key === key); if (x && x.state !== 'running') return x; await new Promise((r) => setTimeout(r, 500)); } return null; };
@@ -111,5 +112,19 @@ for (const i of shown) {
 }
 ok(shown.length >= 1, `tiles checked: ${shown.length}`);
 await page.screenshot({ path: `${out}/denoiseauto-tiles.png` });
+// saved: a version goes on top of the stack - the tile still says the stack holds a denoised DNG
+const sj = await post('/api/auto/batch', { ids: [cr2Dn[0].id], names: {}, profile: { ...saved, nr: 'off' }, save: true, size: 2048 });
+await waitTask(`auto-${sj.id}`);
+let top = null;
+for (let t0 = Date.now(); Date.now() - t0 < 120000 && !top; await pause(1000)) {
+  const s5 = await state();
+  const stk = Object.values(s5.stacks).find((x) => x.assets.includes(cr2Dn[0].id));
+  if (stk && stk.primaryAssetId !== cr2Dn[0].id && stk.primaryAssetId !== cr2.id) top = stk.primaryAssetId;
+}
+ok(!!top, 'a saved version on top of the stack');
+await page.goto(base + '/');
+await page.waitForSelector(`.cell[data-id="${top}"]`, { timeout: 20000 });
+const topTags = await page.$$eval(`.cell[data-id="${top}"] .tags .tag`, (ts) => ts.map((t) => t.textContent));
+ok(topTags.some((t) => /Entrauscht/.test(t)), 'tile of the saved version: ' + topTags.join(', '));
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

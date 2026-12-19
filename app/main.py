@@ -721,22 +721,32 @@ async def immich_queues():
 
 # Immich's search does not report stacks, so the library would show every
 # stack member. One GET /stacks gives all of them; cached briefly.
-_stacks_cache: dict = {"t": 0.0, "map": {}}
+_stacks_cache: dict = {"t": 0.0, "map": {}, "nr": set()}
+NR_NAME = re.compile(r"-Enhanced-NR\.dng$", re.I)  # what KI-Entrauschen names its DNG
+
+
+def stack_has_nr(primary: str | None) -> bool:
+    """a KI-entrauschte DNG lies in this stack (the tile then says so, whichever photo is on top)"""
+    return bool(primary) and primary in _stacks_cache["nr"]
 
 
 async def stack_map(force: bool = False) -> dict[str, tuple[str, int]]:
     """asset id -> (primary asset id, number of assets) for every stacked asset."""
     if force or time.time() - _stacks_cache["t"] > 60:
         m: dict[str, tuple[str, int]] = {}
+        nr: set[str] = set()
         try:
             for st in await immich.stacks():
-                ids = [x["id"] for x in st.get("assets", []) if not x.get("isTrashed")]
+                live = [x for x in st.get("assets", []) if not x.get("isTrashed")]
+                ids = [x["id"] for x in live]
                 for i in ids:
                     m[i] = (st["primaryAssetId"], len(ids))
+                if any(NR_NAME.search(x.get("originalFileName") or "") for x in live):
+                    nr.add(st["primaryAssetId"])
         except ImmichError as e:
             log.warning("could not read stacks: %s", e)
             return _stacks_cache["map"]
-        _stacks_cache.update(t=time.time(), map=m)
+        _stacks_cache.update(t=time.time(), map=m, nr=nr)
     return _stacks_cache["map"]
 
 
@@ -985,6 +995,8 @@ async def search(body: dict = Body(...)):
                 it |= _detail(a)
             if primary:
                 it["stack"] = count
+                if stack_has_nr(primary):
+                    it["nr"] = True
             if a["id"] in drafts or a["id"] in draft_stacks:
                 it["draft"] = True  # unsaved changes waiting in Darkroom
             if a["id"] in preset_shown:
@@ -1198,6 +1210,8 @@ async def memories(date: str = ""):
             it = _slim(a)
             if primary:
                 it["stack"] = count
+                if stack_has_nr(primary):
+                    it["nr"] = True
             items.append(it)
         if not items:
             return None

@@ -755,11 +755,16 @@ function rawTag(a, long = true) {
   if (/\.dng$/i.test(n)) return h('span', { class: 'tag raw', title: 'DNG (RAW)' }, 'DNG');
   return a.raw ? h('span', { class: 'tag raw' }, 'RAW') : null;
 }
+/** the stack holds a KI-entrauschte DNG, but another photo is on top (a saved version, the original) */
+function nrTag(a, long = true) {
+  if (!a.nr || /-Enhanced-NR\.dng$/i.test(a.name || '')) return null;
+  return h('span', { class: 'tag nr', title: 'Im Stapel liegt eine KI-entrauschte Fassung (DNG)' }, long ? '✦ Entrauscht' : '✦ NR');
+}
 function listRow(a) {
   const d = a.date ? new Date(a.date) : null;
   const dt = d && !isNaN(d) ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) : '';
   const mp = a.w && a.h ? a.w * a.h / 1e6 : 0;
-  const badges = [rawTag(a, false), a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
+  const badges = [rawTag(a, false), nrTag(a, false), a.video ? h('span', { class: 'tag' }, '▶ ' + fmtDur(a.duration)) : a.live ? h('span', { class: 'tag' }, 'LIVE') : null,
     a.stack ? h('span', { class: 'tag', title: 'Stapel' }, `▤ ${a.stack}`) : null, a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎') : null,
     a.preset ? h('span', { class: 'tag preset' }, a.preset === true ? 'XMP' : a.preset) : null].filter(Boolean);
   const c = h('div', { class: 'cell row' + (a.id === (S.vid || S.id) ? ' selected' : '') + (S.sel.has(a.id) ? ' picked' : '') + (lookSaving(a.id) ? ' saving' : ''), 'data-id': a.id, 'data-v': a.thumbhash || null, title: a.name || '' },
@@ -987,7 +992,7 @@ function cell(a) {
     savingLook.has(a.id) ? lookBadge() : null,
     !lookSaving(a.id) && S.taskOn?.get(a.id) ? taskBadge(S.taskOn.get(a.id)) : null,
     a.video ? h('span', { class: 'media-badge', title: 'Video' }, h('span', { class: 'play-ico' }), fmtDur(a.duration)) : a.live ? h('span', { class: 'media-badge live', title: 'Live-Foto' }, 'LIVE') : null,
-    h('div', { class: 'tags' }, rawTag(a), a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
+    h('div', { class: 'tags' }, rawTag(a), nrTag(a), a.stack ? h('span', { class: 'tag' }, `▤ ${a.stack}`) : null,
       a.draft ? h('span', { class: 'tag draft', title: 'Ungespeicherte Änderungen (Entwurf)' }, '✎ Entwurf') : null,
       a.preset ? h('span', { class: 'tag preset', title: `Voreinstellungen aus ${a.preset === 'AAE' ? 'Apple Fotos (AAE-Datei)' : a.preset === 'XMP+AAE' ? 'XMP- und AAE-Datei' : 'einer XMP-Datei'} liegen vor (Original im Stapel) – sie gelten beim Öffnen im Editor` }, a.preset === true ? 'XMP' : a.preset) : null,
       gpsTag(a.gps)),
