@@ -45,6 +45,7 @@ from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
 from . import aae as AAE
+from . import notify as NT
 from . import auto as AU
 from . import xmpexport as XE
 from . import video as VID
@@ -112,6 +113,16 @@ async def _startup():
     immich = from_env()
     geotag.start()
     backups.start(run_in_threadpool)
+    _bg(_push_loop())
+
+
+_bg_tasks: set = set()
+
+
+def _bg(coro):
+    t = asyncio.create_task(coro)
+    _bg_tasks.add(t)
+    t.add_done_callback(_bg_tasks.discard)
 
 
 @app.on_event("shutdown")
@@ -1151,6 +1162,58 @@ async def _note_task_start(request: Request, call_next):
 async def tasks_list():
     """background tasks besides saving (that is /api/batch): what runs, what just finished"""
     return {"tasks": _all_tasks()}
+
+
+# ------------------------------------------------------------------ push notifications (app/notify.py)
+push = NT.Push(DATA)
+
+
+async def _push_loop():
+    w = NT.Watcher(push, _all_tasks, lambda: {"pending": batch.state()["pending"], "done": batch.done, "failed": len(batch.failed)}, None)
+    while True:
+        await asyncio.sleep(3)
+        try:
+            msgs = w.tick()
+            if msgs and push.subs() and NT.available():
+                for mode, title, body in msgs:
+                    await run_in_threadpool(push.send, title, body, mode=mode, tag=f"darkroom-{mode}")
+        except Exception:  # noqa: BLE001 - the loop goes on
+            log.exception("push loop")
+
+
+@app.get("/api/push")
+async def push_info(endpoint: str = ""):
+    """whether push works here, the server's public key, and this device's subscription"""
+    if not NT.available():
+        return {"available": False, "reason": "pywebpush fehlt auf dem Server"}
+    me = push.find(endpoint) if endpoint else None
+    return {"available": True, "publicKey": await run_in_threadpool(push.public_key), "mode": me and me["mode"], "devices": len(push.subs())}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(body: dict = Body(...)):
+    try:
+        e = push.subscribe(body.get("subscription") or {}, str(body.get("mode") or "all"), str(body.get("device") or ""))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    return {"ok": True, "mode": e["mode"]}
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(body: dict = Body(...)):
+    return {"ok": push.unsubscribe(str(body.get("endpoint") or ""))}
+
+
+@app.post("/api/push/test")
+async def push_test(body: dict = Body(...)):
+    ep = str(body.get("endpoint") or "")
+    if not push.find(ep):
+        raise HTTPException(404, "Dieses Gerät ist nicht angemeldet")
+    n = await run_in_threadpool(push.send, "Darkroom", "So sieht eine Benachrichtigung aus – z. B. wenn alle Aufgaben fertig sind.",
+                                endpoint=ep, tag="darkroom-test")
+    if not n:
+        raise HTTPException(502, "Der Push-Dienst des Browsers hat die Nachricht nicht angenommen (siehe Server-Log)")
+    return {"ok": True}
 
 
 @app.post("/api/tasks/clear")

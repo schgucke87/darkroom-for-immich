@@ -6067,6 +6067,8 @@ function openSettings() {
       group('ai', 'KI', 'KI-Automatik (Immich-KI), Grafikkarte',
         mlSettingsBox(),
         aiSettingsBox()),
+      group('notify', 'Benachrichtigungen', 'wenn Hintergrundaufgaben fertig sind – auch bei geschlossener App',
+        notifySettingsBox()),
       group('server', 'Server', 'Arbeitsspeicher',
         serverSettingsBox()),
       group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
@@ -6081,6 +6083,65 @@ function openSettings() {
   ], { size: 'wide' });
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/** settings: push notifications on this device (app/notify.py): when all background tasks are
+ *  done, or for each one; needs HTTPS and the browser's permission */
+const urlB64 = (s) => Uint8Array.from(atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+function notifySettingsBox() {
+  const box = h('div', { id: 'notify-settings' }, h('div', { class: 'hint' }, 'Wird geladen …'));
+  const sel = h('select', { id: 'notify-mode' }, h('option', { value: '' }, 'Aus'), h('option', { value: 'all' }, 'Wenn alle Aufgaben fertig sind'),
+    h('option', { value: 'each' }, 'Bei jeder fertigen Aufgabe'));
+  const test = h('button', { class: 'small', id: 'notify-test' }, 'Test-Benachrichtigung');
+  const status = h('div', { class: 'hint', id: 'notify-status' });
+  const why = (t) => box.replaceChildren(h('div', { class: 'hint', id: 'notify-status' }, t));
+  (async () => {
+    if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      why(!window.isSecureContext ? 'Benachrichtigungen gehen nur, wenn Darkroom über HTTPS aufgerufen wird (z. B. über deinen Reverse-Proxy), nicht über http://IP:Port.'
+        : /iPhone|iPad/.test(navigator.userAgent) ? 'Auf iPhone/iPad gehen Benachrichtigungen nur in der installierten App (Teilen → „Zum Home-Bildschirm“, ab iOS 16.4).'
+          : 'Dieser Browser kann keine Push-Benachrichtigungen.');
+      return;
+    }
+    let reg, sub, info;
+    try {
+      reg = await navigator.serviceWorker.ready;
+      sub = await reg.pushManager.getSubscription();
+      info = await api(`/api/push${sub ? `?endpoint=${encodeURIComponent(sub.endpoint)}` : ''}`);
+    } catch (e) { why('Nicht verfügbar: ' + e.message); return; }
+    if (!info.available) { why(`Nicht verfügbar: ${info.reason}`); return; }
+    sel.value = sub && info.mode ? info.mode : '';
+    let perm = Notification.permission;
+    const show = () => {
+      test.classList.toggle('hidden', !sel.value);
+      status.textContent = perm === 'denied' ? 'Der Browser blockiert Benachrichtigungen für Darkroom – in den Website-Einstellungen des Browsers erlauben.'
+        : sel.value ? 'Dieses Gerät bekommt eine Nachricht, auch wenn die App geschlossen ist. Gilt nur für dieses Gerät; jedes Gerät stellt es selbst ein.'
+          : 'Eine Nachricht auf diesem Gerät, wenn Darkroom im Hintergrund fertig ist (Speichern, Auto verbessern, Entrauschen, HDR, Import …).';
+    };
+    sel.addEventListener('change', async () => {
+      sel.disabled = true;
+      try {
+        if (!sel.value) {
+          if (sub) { await api('/api/push/unsubscribe', { method: 'POST', json: { endpoint: sub.endpoint } }); await sub.unsubscribe(); sub = null; }
+        } else {
+          if (perm !== 'granted') perm = await Notification.requestPermission();
+          if (perm !== 'granted') throw new Error('Benachrichtigungen nicht erlaubt');
+          sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(info.publicKey) });
+          await api('/api/push/subscribe', { method: 'POST', json: { subscription: sub.toJSON(), mode: sel.value, device: navigator.userAgentData?.platform || navigator.platform || '' } });
+          toast('Benachrichtigungen eingeschaltet.', { ms: 2000 });
+        }
+      } catch (e) { toast('Benachrichtigungen: ' + e.message, { error: true }); sel.value = sub && info.mode ? info.mode : ''; }
+      info.mode = sub ? sel.value : null;
+      sel.disabled = false;
+      show();
+    });
+    test.addEventListener('click', async () => {
+      try { await api('/api/push/test', { method: 'POST', json: { endpoint: sub?.endpoint } }); toast('Test-Benachrichtigung gesendet.', { ms: 2000 }); }
+      catch (e) { toast('Test: ' + e.message, { error: true }); }
+    });
+    box.replaceChildren(h('div', { class: 'field' }, h('span', {}, 'Benachrichtigen'), sel), h('div', { class: 'field' }, h('span', {}), test), status);
+    show();
+  })();
+  return box;
+}
 
 /** settings: address of Immich's machine learning service (for the KI-Automatik profile) */
 function mlSettingsBox() {
@@ -6626,6 +6687,12 @@ document.addEventListener('visibilitychange', () => {
 setInterval(() => updates.check(), 5 * 60 * 1000);
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
+  // a tapped notification: the app comes to the front with the task list open
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (!e.data?.openTasks) return;
+    tasks.refresh();
+    if (S.view === 'library' && !jobs.popOpen && !$('#jobs').classList.contains('hidden')) jobs.togglePop(true);
+  });
 }
 
 // ====================================================================== init
