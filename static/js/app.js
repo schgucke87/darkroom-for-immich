@@ -1400,6 +1400,12 @@ async function albumPicker(ids, { withVersions = false, onDone } = {}) {
   try { list = await api('/api/albums'); } catch { list = []; }
   render();
 }
+// the selection bar's height (and where it sits) -> the room left below the photos (phone)
+new ResizeObserver(() => {
+  const b = $('#sel-bar');
+  if (!b || b.classList.contains('hidden')) return;
+  document.body.style.setProperty('--sel-h', `${Math.ceil(innerHeight - b.getBoundingClientRect().top)}px`);
+}).observe($('#sel-bar'));
 $('#sel-album').addEventListener('click', () => albumPicker([...S.sel], { onDone: () => setSelecting(false) }));
 // inside an album: take the selected photos out of it (with their stacks and versions); nothing is deleted
 $('#sel-unalbum').addEventListener('click', async () => {

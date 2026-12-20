@@ -490,10 +490,15 @@ body.mobile .modal-box.wide .settings .field > span:first-child { width: 120px; 
 /* library selection on phones: action bar at the bottom */
 body.mobile .sel-bar { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); flex-wrap: wrap; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 body.mobile .sel-bar #sel-count { width: 100%; }
-body.mobile.selecting .grid-wrap { padding-bottom: 120px; }
 body.mobile .lib-bar { margin: 4px 2px 6px; }
 body.mobile .sel-bar .grow { display: none; }
-body.mobile .sel-bar button { flex: 1 1 auto; padding: 9px 10px; }
+body.mobile .sel-bar button { flex: none; padding: 9px 12px; }
+/* phone: the count, then one row of buttons that scrolls sideways (a small phone kept most of
+   the screen for a bar of wrapped buttons) */
+.sel-actions { display: contents; }
+body.mobile .sel-actions { display: flex; gap: 6px; width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none;
+  overscroll-behavior-x: contain; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+body.mobile .sel-actions::-webkit-scrollbar { display: none; }
 body.mobile .sel-bar #sel-cancel { display: none; }
 
 /* geotagging tool */
@@ -776,6 +781,9 @@ body.mobile[data-view=develop] .m-nav, body.mobile[data-view=vedit] .m-nav { dis
 body.mobile .modes { display: none; }
 body.mobile:not([data-view=develop]):not([data-view=vedit]) main { height: calc(100dvh - 50px - env(safe-area-inset-top) - 58px - env(safe-area-inset-bottom)); }
 body.mobile:not([data-view=develop]) .grid-wrap { padding-bottom: 2px; }
+/* selecting on the phone: the bar floats over the photos - room below them for its whole height
+   (--sel-h: measured, it wraps into several rows), so the last row can still be tapped */
+body.mobile.selecting:not([data-view=develop]) .grid-wrap { padding-bottom: calc(var(--sel-h, 160px) + 16px); }
 body.mobile:not([data-view=develop]) .sel-bar { bottom: calc(66px + env(safe-area-inset-bottom)); }
 body.mobile:not([data-view=develop]):not([data-view=vedit]) .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
 body.mobile #albums { display: none !important; }
