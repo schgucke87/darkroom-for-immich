@@ -1401,6 +1401,21 @@ async function albumPicker(ids, { withVersions = false, onDone } = {}) {
   render();
 }
 $('#sel-album').addEventListener('click', () => albumPicker([...S.sel], { onDone: () => setSelecting(false) }));
+// inside an album: take the selected photos out of it (with their stacks and versions); nothing is deleted
+$('#sel-unalbum').addEventListener('click', async () => {
+  const albumId = S.lib.albumId, ids = [...S.sel];
+  if (!albumId || !ids.length) return;
+  const name = (S.albums || []).find((a) => a.id === albumId)?.name || 'diesem Album';
+  const n = ids.length;
+  if (!confirm(`${n} ${n === 1 ? 'Foto' : 'Fotos'} aus „${name}“ entfernen?\n\nMit ${n === 1 ? 'seinem' : 'ihrem'} Stapel und ${n === 1 ? 'seinen' : 'ihren'} Versionen. Gelöscht wird nichts – ${n === 1 ? 'es bleibt' : 'sie bleiben'} in der Bibliothek.`)) return;
+  try {
+    await api('/api/albums/remove', { method: 'POST', json: { albumId, ids, withStack: true } });
+    toast(`${n} ${n === 1 ? 'Foto' : 'Fotos'} aus „${name}“ entfernt.`, { ms: 3000 });
+    setSelecting(false);
+    S.lib.stale = true;
+    if (S.lib.albumId === albumId) loadGrid(true);
+  } catch (e) { toast('Entfernen: ' + e.message, { error: true }); }
+});
 
 async function renderAlbums() {
   const body = $('#album-body');
@@ -1467,6 +1482,8 @@ function updateSelBar() {
   $('#sel-delorig').disabled = !n;
   $('#sel-versions').disabled = !n;
   $('#sel-delete').disabled = !n;
+  $('#sel-unalbum').classList.toggle('hidden', !S.lib.albumId);
+  $('#sel-unalbum').disabled = !n;
   $('#sel-compare').disabled = n < 2 || n > 4;
   $('#sel-compare').title = n > 4 ? 'Bis zu 4 Fotos vergleichen' : 'Ausgewählte Fotos nebeneinander vergleichen (C)';
 }

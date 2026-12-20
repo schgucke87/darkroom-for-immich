@@ -1444,10 +1444,20 @@ async def albums_remove(body: dict = Body(...)):
     album_id = str(body.get("albumId") or "")
     if not ids or not album_id:
         raise HTTPException(400, "Album oder Fotos fehlen")
-    if body.get("withVersions"):
+    if body.get("withStack"):  # the album's tile stands for its stack: every photo of it goes
+        more = []
+        for i in ids:
+            try:
+                a = await immich.asset(i)
+                if (a.get("stack") or {}).get("id"):
+                    more += [m["id"] for m in (await immich.stack(a["stack"]["id"])).get("assets", [])]
+            except ImmichError:
+                pass
+        ids = list(dict.fromkeys(ids + more))
+    if body.get("withVersions") or body.get("withStack"):
         ids = await _with_versions(ids)
     await immich.album_remove(album_id, ids)
-    return {"ok": True}
+    return {"ok": True, "count": len(ids)}
 
 
 async def _stack_album_issues() -> list[dict]:
