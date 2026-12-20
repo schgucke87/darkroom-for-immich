@@ -2507,6 +2507,10 @@ async def depth_map(asset_id: str):
     inf = DP.info()
     if not inf["available"]:
         raise HTTPException(503, inf["reason"])
+    if asset_id not in _mem:  # worked out before: straight from the disk
+        p = _depth_path(await immich.asset(asset_id))
+        if p.exists():
+            return Response(p.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
     ld = await load(asset_id)
     d = await run_in_threadpool(ld.depth)
     return Response(DP.encode(d), media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -2713,6 +2717,11 @@ async def ai_mask(asset_id: str, kind: str):
     inf = RT.info()[kind]
     if not inf["available"]:
         raise HTTPException(503, inf["reason"])
+    # worked out before (e.g. by Auto verbessern): straight from the disk, without developing the photo
+    if asset_id not in _mem:
+        p = _aimask_path(await immich.asset(asset_id), kind)
+        if p.exists():
+            return Response(p.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
     ld = await load(asset_id)
     m = await run_in_threadpool(ld.ai_map, kind)
     png = cv2.imencode(".png", m)[1].tobytes()
