@@ -221,10 +221,12 @@ export function exportDialog(ids, { current = false } = {}) {
     h('div', { class: 'actions' }, cancel, go))]);
 }
 
-// ---------------------------------------------------------------- compare view (2-4 photos)
-export function compareView(ids) {
+// ---------------------------------------------------------------- compare view (2-4 photos; the versions of one photo: up to 6)
+// opts.labels: id -> what it is ("Original", "Version 2", "Entrauscht"); opts.max, opts.title
+export function compareView(ids, opts = {}) {
   const { h, $ } = C;
-  ids = ids.slice(0, 4);
+  ids = ids.slice(0, opts.max || 4);
+  const labels = opts.labels || {};
   const items = () => C.items();
   const extra = new Map();
   const item = (id) => items().find((a) => a.id === id) || extra.get(id) || extra.set(id, { id, name: '' }).get(id);
@@ -238,7 +240,7 @@ export function compareView(ids) {
     root.remove(); document.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', layoutAll);
   };
   const head = h('div', { class: 'cmp-head' },
-    h('b', {}, 'Vergleichen'),
+    h('b', {}, opts.title || 'Vergleichen'),
     h('span', { class: 'muted cmp-hint' }, '1–5 Sterne · P Favorit · X ablehnen · ←/→ wählen · Doppelklick zoomt'),
     h('span', { class: 'grow' }),
     h('label', { class: 'check' }, syncBox, h('span', {}, 'Zoom koppeln')),
@@ -263,8 +265,23 @@ export function compareView(ids) {
     p.v.cy = Math.min(by, Math.max(ay, p.v.cy));
     img.style.transform = `translate(${W / 2 - p.v.cx * iw * s}px, ${H / 2 - p.v.cy * ih * s}px) scale(${s})`;
     p.zl.textContent = p.v.z > 1.01 ? `${Math.round(p.v.z * 100)} %` : '';
+    // zoomed in further than the preview has pixels: the full size, once (the view stays: it is kept relative)
+    if (!p.full && p.v.z > 1.01 && s * (window.devicePixelRatio || 1) > 1.15) {
+      p.full = 'loading';
+      const im = new Image();
+      im.onload = () => { p.full = 'done'; img.src = im.src; };
+      im.onerror = () => { p.full = 'none'; };
+      im.src = `/api/thumb/${p.id}?size=fullsize`;
+    }
   }
   function layoutAll() { panes.forEach(place); }
+  // up to 8x the fitted size, with the full size loaded up to 2 screen pixels per photo pixel
+  function maxZ(p) {
+    const { img, vp } = p;
+    if (p.full !== 'done' || !img.naturalWidth) return 8;
+    const fit = Math.min(vp.clientWidth / img.naturalWidth, vp.clientHeight / img.naturalHeight) * (window.devicePixelRatio || 1);
+    return Math.max(8, 2 / fit);
+  }
   function zoomAt(p, z, ex, ey) {
     const { img, vp } = p;
     const r = vp.getBoundingClientRect();
@@ -273,7 +290,7 @@ export function compareView(ids) {
     const s0 = Math.min(W / iw, H / ih) * p.v.z;
     // image point under the pointer stays put
     const ux = p.v.cx + (ex - r.left - W / 2) / (iw * s0), uy = p.v.cy + (ey - r.top - H / 2) / (ih * s0);
-    p.v.z = Math.min(8, Math.max(1, z));
+    p.v.z = Math.min(maxZ(p), Math.max(1, z));
     const s1 = Math.min(W / iw, H / ih) * p.v.z;
     p.v.cx = ux - (ex - r.left - W / 2) / (iw * s1);
     p.v.cy = uy - (ey - r.top - H / 2) / (ih * s1);
@@ -291,6 +308,7 @@ export function compareView(ids) {
       stars.append(h('button', { class: 'star' + (a.rating >= i ? ' on' : ''), title: `${i} Sterne`, onclick: (e) => { e.stopPropagation(); rate(p, { rating: a.rating === i ? null : i }); } }, '★'));
     }
     p.meta.append(
+      labels[p.id] ? h('b', { class: 'cmp-label' }, labels[p.id]) : null,
       h('span', { class: 'cmp-name', title: a.name }, a.name || ''), stars,
       h('button', { class: 'flag fav' + (a.favorite ? ' on' : ''), title: 'Favorit (P)', onclick: (e) => { e.stopPropagation(); rate(p, { favorite: !a.favorite }); } }, '♥'),
       h('button', { class: 'flag rej' + (a.rating === -1 ? ' on' : ''), title: 'Ablehnen (X)', onclick: (e) => { e.stopPropagation(); rate(p, { rating: a.rating === -1 ? null : -1 }); } }, '✕'),

@@ -2423,6 +2423,17 @@ function renderViewerVersions() {
     el.querySelector('.vv-item').title = `${o.name || o.label} ansehen`;
     strip.append(el);
   }
+  // compare: every photo of the stack and its versions side by side, zoom and position coupled
+  const all = [[fam.original, origLabel], ...fam.versions.map((v) => [v.editId, v.name]), ...others.map((o) => [o.id, o.of ? `${o.label} von ${o.of}` : o.label])];
+  if (all.length >= 2) {
+    strip.append(h('div', { class: 'vv-cmp-cell' }, h('button', { class: 'vv-cmp', id: 'v-vers-compare', title: 'Alle nebeneinander vergleichen – Zoom und Ausschnitt gekoppelt',
+      onclick: () => {
+        // more than fit: the one shown now and the newest ones
+        let pick = all;
+        if (all.length > 6) pick = [...all.filter(([i]) => i === S.vid), ...all.filter(([i]) => i !== S.vid)].slice(0, 6);
+        compareView(pick.map(([i]) => i), { max: 6, title: `Versionen vergleichen${all.length > 6 ? ` (6 von ${all.length})` : ''}`, labels: Object.fromEntries(pick) });
+      } }, h('span', { class: 'vv-ico', 'aria-hidden': 'true' }, '⇆'), h('span', { class: 'vv-label' }, 'Vergleichen', h('small', {}, `${Math.min(all.length, 6)} nebeneinander`)))));
+  }
   requestAnimationFrame(() => centerIn(strip, strip.querySelector('.current')));
 }
 $('#v-vers-head').addEventListener('click', () => {
