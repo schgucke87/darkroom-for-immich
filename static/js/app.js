@@ -2036,7 +2036,9 @@ async function openAsset(id) {
   $('#tile').classList.add('hidden');
   stageMsg('<span class="spinner"></span>Foto wird geladen…');
   const ctx = (S.openToken = Symbol());
+  quickBadge(false);
   if (!S.peeking && !pre.has(id)) showInstant(id);
+  else if (S.peeking && peekCur.dataset.id !== id) showInstant(id);
   try {
     if (autoOn(id)) {
       stageMsg('<span class="spinner"></span>Wird gerade automatisch verbessert…');
@@ -2108,6 +2110,7 @@ async function openAsset(id) {
       px = parseProxy(buf);
     }
     S.px = px; S.pxBase = px; S.pxErase = null; S.eraseShown = new Set(); S.eraseBusy = null; S.mode = px.mode;
+    S.pxId = id; // (which photo the canvas holds)
     R.setProxy(px);
     S.eraseWant = ''; S.eraseSeq = (S.eraseSeq || 0) + 1; clearTimeout(S.eraseTimer);
     S.ai = {}; R.setAi(null); aiBadge();
@@ -3341,7 +3344,9 @@ function pointerEnd(e) {
 
 // ---------------------------------------------------------------- swipe: the photo follows the finger,
 // the neighbour slides in (its preview is preloaded; the full photo is prefetched)
-const peek = $('#peek');
+// peek: the neighbour sliding in; peekCur: the photo being opened (Immich's preview until the
+// editable one is there) - two, so a swipe during loading keeps the current one in view
+const peek = $('#peek'), peekCur = $('#peek-cur');
 const peekCache = new Map(); // id -> Image (preloaded previews)
 const SWIPE_GAP = 28;
 function peekSrc(id) {
@@ -3365,6 +3370,7 @@ function swipeMove(dx) {
   if (!it) dx *= 0.3; // rubber band at the end of the list
   $('#tile').classList.add('hidden');
   setX(canvas, dx);
+  if (S.peeking) setX(peekCur, dx);
   if (it) {
     if (peek.dataset.id !== it.id) { peek.src = peekSrc(it.id); peek.dataset.id = it.id; }
     peek.classList.remove('hidden');
@@ -3374,6 +3380,7 @@ function swipeMove(dx) {
 }
 function swipeCancel() {
   setX(canvas, 0, 220);
+  if (S.peeking) setX(peekCur, 0, 220);
   if (!peek.classList.contains('hidden')) {
     setX(peek, +peek.dataset.dir * (stage.clientWidth + SWIPE_GAP), 220);
     setTimeout(() => { if (!S.peeking) peek.classList.add('hidden'); }, 230);
@@ -3381,16 +3388,27 @@ function swipeCancel() {
 }
 function swipeCommit(dir) {
   const w = stage.clientWidth + SWIPE_GAP;
+  // the photo still loading must not finish now (it would show up again for a moment)
+  S.openToken = Symbol();
+  quickBadge(false);
   S.peeking = true;
   setX(canvas, -dir * w, 240);
+  if (!peekCur.classList.contains('hidden')) setX(peekCur, -dir * w, 240);
   setX(peek, 0, 240);
   stage.classList.add('peeking');
   setTimeout(() => {
     canvas.style.visibility = 'hidden';
     setX(canvas, 0);
+    // the neighbour that slid in becomes the photo being opened
+    if (peekCur.dataset.id !== peek.dataset.id) { peekCur.src = peek.src; peekCur.dataset.id = peek.dataset.id; }
+    setX(peekCur, 0);
+    peekCur.classList.remove('hidden');
+    peek.classList.add('hidden');
+    setX(peek, 0);
     neighbour(dir);
   }, 250);
-  setTimeout(() => { if (S.peeking) endPeek(); }, 15000); // safety net
+  clearTimeout(S.peekTimer);
+  S.peekTimer = setTimeout(() => { if (S.peeking) endPeek(); }, 15000); // safety net
 }
 /** show Immich's ready-made preview at once while the editable photo loads */
 function showInstant(id) {
@@ -3398,18 +3416,18 @@ function showInstant(id) {
   canvas.style.visibility = 'hidden';
   $('#tile').classList.add('hidden');
   stage.classList.add('peeking');
-  setX(peek, 0);
-  if (peek.dataset.id !== id) { peek.src = peekSrc(id); peek.dataset.id = id; }
-  peek.classList.remove('hidden');
+  setX(peekCur, 0);
+  if (peekCur.dataset.id !== id) { peekCur.src = peekSrc(id); peekCur.dataset.id = id; }
+  peekCur.classList.remove('hidden');
 }
 function endPeek() {
-  if (!S.peeking && peek.classList.contains('hidden')) return;
+  clearTimeout(S.peekTimer);
+  if (!S.peeking && peek.classList.contains('hidden') && peekCur.classList.contains('hidden')) return;
   S.peeking = false;
   canvas.style.visibility = '';
   setX(canvas, 0);
   stage.classList.remove('peeking');
-  peek.classList.add('hidden');
-  setX(peek, 0);
+  for (const p of [peek, peekCur]) { p.classList.add('hidden'); setX(p, 0); }
 }
 stage.addEventListener('pointerup', pointerEnd);
 stage.addEventListener('pointercancel', pointerEnd);
