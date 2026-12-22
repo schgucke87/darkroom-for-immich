@@ -57,6 +57,14 @@ u = [A._ORIENT[7](x / 5184, y / 3456) for x, y in ((1244, 439), (3084, 3199))]
 ok(abs(c[0] - min(p[0] for p in u)) < 1e-4 and abs(c[1] - min(p[1] for p in u)) < 1e-4, "crop position")
 ok("Spiegeln" in notes and "Zuschnitt" in notes and "Drehung" in notes, "notes: " + ", ".join(notes))
 ok(abs(r.get("temp", 0) + 5.1) < 0.2 and abs(r.get("tint", 0) - 5.2) < 0.2, f"white balance of iPhoto / Aperture, weighed: temp {r.get('temp')} tint {r.get('tint')}")
+# a second one: portrait result from a landscape cut (1859 x 2788 shown), white balance near as shot
+d2 = legacy(7, {"xOrigin": 769, "yOrigin": 709, "width": 2788, "height": 1859, "straightenAngle": "-0"},
+            {"temperature": 4270.424, "tint": 1.870463, "colorType": 2})
+r5, _ = A.to_recipe(d2, 6, 5200)
+c5 = (r5.get("geometry") or {}).get("crop") or [0] * 4
+ok(abs(c5[2] * 3456 - 1859) < 1 and abs(c5[3] * 5184 - 2788) < 1 and r5["geometry"].get("flip") and r5["geometry"].get("rot") == 2,
+   f"second photo: upright cut {c5}")
+ok(abs(r5.get("temp", 0) + 4.6) < 0.2 and abs(r5.get("tint", 0) - 0.6) < 0.2, f"second photo: white balance temp {r5.get('temp')} tint {r5.get('tint')}")
 # the camera's own orientation kept (nothing turned in Photos): no geometry
 r2, _ = A.to_recipe(legacy(6), 6, 5200)
 ok("geometry" not in r2, "as the camera shot it: nothing to turn")
