@@ -152,6 +152,33 @@ def _crop_mapped(x, y, w, h, fw, fh, o_frame: int, o_final: int):
     return [round(l, 6), round(tp, 6), round(r - l, 6), round(b - tp, 6)]
 
 
+# Darkroom's HSL bands: centres of their hues in Oklab (engine.HSL_CENTERS)
+HSL_CENTERS = [20.0, 50.0, 100.0, 140.0, 190.0, 250.0, 290.0, 335.0]
+
+
+def _oklab_hue(r: float, g: float, b: float) -> float | None:
+    """the Oklab hue (degrees) of an sRGB colour, None for a grey"""
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    l_ = (0.4122214708 * lin[0] + 0.5363325363 * lin[1] + 0.0514459929 * lin[2]) ** (1 / 3)
+    m_ = (0.2119034982 * lin[0] + 0.6806995451 * lin[1] + 0.1073969566 * lin[2]) ** (1 / 3)
+    s_ = (0.0883024619 * lin[0] + 0.2817188376 * lin[1] + 0.6299787005 * lin[2]) ** (1 / 3)
+    a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+    bb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+    if abs(a) < 1e-4 and abs(bb) < 1e-4:
+        return None
+    import math
+    return math.degrees(math.atan2(bb, a)) % 360
+
+
+def _bands(h: float) -> tuple[int, int]:
+    """the two HSL bands whose centres enclose the hue"""
+    for i in range(8):
+        c0, c1 = HSL_CENTERS[i], HSL_CENTERS[(i + 1) % 8]
+        if (h - c0) % 360 <= (c1 - c0) % 360:
+            return i, (i + 1) % 8
+    return 7, 0
+
+
 def _crop(x, y, w, h, mw, mh, k: int):
     """Apple crop in pixels of the oriented master (Core Image: origin at the
     bottom left) -> Darkroom [x, y, w, h], normalised, top-left origin, then k
@@ -184,6 +211,7 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
     o_final = o_meta
     crop_px = None
     extra: dict = {}
+    hsl_acc: dict[str, list[float]] = {}
 
     def add(key, v):
         acc[key] = acc.get(key, 0.0) + v
@@ -219,7 +247,7 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             add("exposure", 0.8 * L + _f(k, "offsetExposure") + 0.5 * _f(k, "offsetBrightness"))
             add("shadows", 25 * L + 100 * _f(k, "offsetShadows"))
             add("contrast", 60 * _f(k, "offsetContrast"))
-            add("highlights", 100 * _f(k, "offsetHighlights"))
+            add("highlights", 20 * _f(k, "offsetHighlights"))  # (fitted on a photo with its export from Photos)
             add("blacks", -100 * _f(k, "offsetBlackPoint"))
             ll = _f(k, "offsetLocalLight")
             add("shadows", 30 * ll), add("highlights", -30 * ll), add("clarity", 15 * ll)
@@ -272,6 +300,27 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             if i > 0:
                 extra["nr"] = {"luma": round(clamp(100 * i if i <= 1.5 else i, 0, 100))}
                 note("Rauschreduzierung")
+        elif ident in ("RKSelectiveColorOperation", "SelectiveColor"):
+            # a colour picked in Photos (or one of its six standard ones) with saturation /
+            # brightness: onto the two HSL bands around its hue (fitted on a photo with its export)
+            used = False
+            for c in s.get("corrections") or []:
+                if not isinstance(c, dict):
+                    continue
+                sat, lum = _f(c, "saturation"), _f(c, "luminance")
+                if abs(sat) < 0.5 and abs(lum) < 0.5:
+                    continue
+                hue = _oklab_hue(_f(c, "red"), _f(c, "green"), _f(c, "blue"))
+                if hue is None:
+                    continue
+                for band in _bands(hue):
+                    hsl_acc.setdefault("sat", [0.0] * 8)[band] += sat
+                    hsl_acc.setdefault("lum", [0.0] * 8)[band] += lum
+                used = True
+                if abs(_f(c, "hueShift")) > 1e-3:
+                    skipped.append("Farbton der selektiven Farbe")
+            if used:
+                note("Selektive Farbe")
         elif ident == "Effect":
             name = str(k.get("effectName") or "").removeprefix("3D")
             amt = _f(k, "effectIntensity", default=1.0)
@@ -313,6 +362,8 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
         r["saturation"] = -100  # black and white: no colour left to boost
         r.pop("vibrance", None)
     r |= extra
+    if hsl_acc:
+        r["hsl"] = {k: [round(clamp(v)) for v in hsl_acc.get(k, [0.0] * 8)] for k in ("hue", "sat", "lum")}
     # Photos (macOS / iOS): the master's orientation is the camera's, a turn made in Photos is an
     # "Orientation" adjustment, the crop is in the master as shown. iPhoto / Aperture ("OSX.*"):
     # the orientation in the metadata is the final one (turned / mirrored there), the crop is in

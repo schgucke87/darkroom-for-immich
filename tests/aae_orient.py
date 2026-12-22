@@ -1,4 +1,4 @@
-"""Apple AAE: turns and mirroring (all 8 EXIF orientations), the crop of iPhoto / Aperture
+"""Apple AAE: selective colour, turns and mirroring (all 8 EXIF orientations), the crop of iPhoto / Aperture
 (stored picture, numbers as text) and their white balance - synthetic, as an export from Photos
 for Mac writes them (pipeline "OSX.3"). Usage: python tests/aae_orient.py"""
 import sys
@@ -76,4 +76,17 @@ ok((r3.get("geometry") or {}) == {"rot": 3}, f"Photos: turned back by a quarter:
 mod["adjustments"][0]["settings"]["value"] = 5
 r4, _ = A.to_recipe(mod, 6)
 ok((r4.get("geometry") or {}).get("flip") is True, f"Photos: mirrored: {r4.get('geometry')}")
+# Photos: "Selektive Farbe" - a skin tone desaturated (the other five standard colours untouched):
+# the HSL bands around its Oklab hue (orange, yellow), red (a pink toy) stays
+sel = {"metadata": {"masterWidth": 5184, "masterHeight": 3456, "orientation": 6, "pipelineVersion": "OSX.4"},
+       "adjustments": [{"identifier": "SmartTone", "settings": {"inputLight": 0.112, "offsetHighlights": 1.0165}},
+                       {"identifier": "RKSelectiveColorOperation", "settings": {"corrections": [
+                           {"red": 0.4745, "green": 0.339, "blue": 0.2357, "saturation": -100, "luminance": 0, "hueShift": 0, "spread": 1},
+                           {"red": 1, "green": 1, "blue": 0, "saturation": 0, "luminance": 0, "hueShift": 0, "spread": 1}]}},
+                       {"identifier": "SmartBlackAndWhite", "enabled": False, "settings": {"inputBlackAndWhite": -0.64}}]}
+r6, n6 = A.to_recipe(sel, 6)
+ok((r6.get("hsl") or {}).get("sat") == [0, -100, -100, 0, 0, 0, 0, 0], f"selective colour onto orange + yellow: {(r6.get('hsl') or {}).get('sat')}")
+ok("Selektive Farbe" in n6 and r6.get("saturation") is None, "noted; the switched-off black and white is not used: " + ", ".join(n6))
+ok(abs(r6.get("highlights", 0) - 20.3) < 0.2, f"highlights weighed as fitted: {r6.get('highlights')}")
+ok(abs(A._oklab_hue(1, 0, 0) - 29.2) < 0.5 and A._oklab_hue(0.5, 0.5, 0.5) is None, "Oklab hue of red, none for grey")
 sys.exit(1 if fails else 0)
