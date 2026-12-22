@@ -408,5 +408,8 @@ def summary(d: dict | None, raw_orientation: int | None = 1) -> dict:
     """short info for the list: what the AAE would bring"""
     if d and d.get("unsupported"):
         return {"develop": [], "unsupported": d["unsupported"]}
-    _, notes = to_recipe(d, raw_orientation)
-    return {"develop": notes}
+    r, notes = to_recipe(d, raw_orientation)
+    out = {"develop": notes}
+    if r.get("geometry"):  # the picture as Apple shows it (for the image comparison when importing)
+        out["geo"] = r["geometry"]
+    return out

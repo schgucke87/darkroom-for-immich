@@ -296,7 +296,8 @@ class Importer:
                 c = self.exif[r]
                 if r not in side:
                     c.pop("aae", None)
-                elif (c.get("aae") or {}).get("file") != side[r][0] or c["aae"].get("mtime") != side[r][1]:
+                elif ((c.get("aae") or {}).get("file") != side[r][0] or c["aae"].get("mtime") != side[r][1]
+                      or "geo" not in c["aae"]["sum"] and any(n in ("Zuschnitt", "Spiegeln", "Drehung") for n in c["aae"]["sum"].get("develop") or [])):
                     atodo.append(r)
             st["total"] = len(atodo)
 
@@ -352,7 +353,10 @@ class Importer:
             async with sem:
                 try:
                     c = self.exif.get(it["file"]) or {}
-                    sims = c.setdefault("sims", {})
+                    geo = ((c.get("aae") or {}).get("sum") or {}).get("geo")
+                    # comparisons of an earlier version (without the AAE's crop / mirror) are redone
+                    c.pop("sims", None)
+                    sims = c.setdefault("sims2", {})
                     need = [x for x in it["cands"] if x["id"] not in sims]
                     if need:
                         orig = await run_in_thread(self.thumb, it["file"])
@@ -360,7 +364,7 @@ class Importer:
                             raise RuntimeError("keine Vorschau im Original")
                         for x in need:
                             try:
-                                sims[x["id"]] = round(await run_in_thread(image_sim, orig, await immich_thumb(x["id"])), 3)
+                                sims[x["id"]] = round(await run_in_thread(image_sim, orig, await immich_thumb(x["id"]), geo), 3)
                             except Exception as e:
                                 log.info("import compare %s ~ %s: %s", it["file"], x["id"], e)
                     for x in it["cands"]:
@@ -453,13 +457,18 @@ class Importer:
             named = [c for c in cands if cam_ok(c)]
             other_cam = len(cands) - len(named)
             if named:
-                best = min(named, key=lambda c: dt(c) if dt(c) is not None else 1e12)
+                # whole hours off to the second (up to 14 h): a camera clock in another time zone /
+                # summer time - far likelier than a photo of the same name a few minutes away
+                def zoned(c):
+                    d = dt(c)
+                    return d is not None and 1800 <= d <= 14 * 3600 and abs(d - round(d / 3600) * 3600) <= TOL
+                best = min(named, key=lambda c: (0 if zoned(c) else 1, dt(c) if dt(c) is not None else 1e12))
                 d = dt(best)
                 why = f"Name passt, Zeit weicht um {fmt_delta(d)} ab" if d is not None else "Name passt, Aufnahmezeit unbekannt"
                 if len(named) > 1:
                     why += f" ({len(named)} Fotos mit diesem Namen)"
                 # whole hours off: mostly the camera clock in another time zone
-                kind = "nametime_unknown" if d is None else "timezone" if d >= 1800 and abs(d - round(d / 3600) * 3600) <= TOL else "timeoff"
+                kind = "nametime_unknown" if d is None else "timezone" if zoned(best) else "timeoff"
                 item |= {"status": "unsure", "reason": why, "kind": kind, "target": self.asset_info(best[0], fake_of), "cands": cand_list(named)}
                 continue
             if t and cam:
@@ -551,11 +560,33 @@ def _gray(data: bytes) -> np.ndarray:
     return g
 
 
-def image_sim(a: bytes, b: bytes) -> float:
+def apply_geo(g: np.ndarray, geo: dict | None) -> np.ndarray:
+    """the original's preview as an edit shows it: mirrored, turned clockwise, cropped
+    (the order of engine.source_uv; straightening is left out - a few degrees hardly matter)"""
+    if not geo:
+        return g
+    if geo.get("flip"):
+        g = g[:, ::-1]
+    g = np.rot90(g, -(int(geo.get("rot") or 0) % 4))
+    c = geo.get("crop")
+    if c and len(c) == 4 and (c[2] < 0.999 or c[3] < 0.999):
+        H, W = g.shape[:2]
+        x0, y0 = int(round(c[0] * W)), int(round(c[1] * H))
+        x1, y1 = max(x0 + 4, int(round((c[0] + c[2]) * W))), max(y0 + 4, int(round((c[1] + c[3]) * H)))
+        g = g[max(0, y0):min(H, y1), max(0, x0):min(W, x1)]
+    return np.ascontiguousarray(g)
+
+
+def image_sim(a: bytes, b: bytes, geo: dict | None = None) -> float:
     """how alike two pictures are (correlation of tiny grey versions, -1..1), the first
-    turned whichever way fits best - tone edits and sizes hardly matter, other photos do"""
+    turned whichever way fits best - tone edits and sizes hardly matter, other photos do.
+    geo: the original's edit (crop, mirror, turn from an AAE) - the photo in Immich shows it"""
     ga, sb = _gray(a), _sig(_gray(b))
-    return float(max((_sig(np.rot90(ga, k)) * sb).mean() for k in range(4)))
+    best = max((_sig(np.rot90(ga, k)) * sb).mean() for k in range(4))
+    if geo:
+        ge = apply_geo(ga, geo)
+        best = max(best, max((_sig(np.rot90(ge, k)) * sb).mean() for k in range(4)))
+    return float(best)
 
 
 def decide_by_image(it: dict):
@@ -563,6 +594,13 @@ def decide_by_image(it: dict):
     if not cs:
         return
     b = cs[0]
+    # by time: the candidate the name / time matching chose (nearest in time; whole hours
+    # off with the same minutes and seconds = a time zone - a strong sign)
+    tid = (it.get("target") or {}).get("id")
+    by_time = next((c for c in cs if c["id"] == tid), None)
+    if by_time is not None and b is not by_time and b["sim"] < SIM_SURE and (b["sim"] < SIM_LOW or b["sim"] - by_time["sim"] < SIM_GAP or it.get("kind") == "timezone"):
+        # the comparison does not tell them apart (e.g. a scan, cropped or edited): time decides
+        b = by_time
     pct = f"{round(max(0.0, b['sim']) * 100)} %"
     target = {k: v for k, v in b.items() if k not in ("delta", "sim")}
     it["sim"] = b["sim"]
