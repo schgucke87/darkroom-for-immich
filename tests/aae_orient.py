@@ -89,4 +89,10 @@ ok((r6.get("hsl") or {}).get("sat") == [0, -100, -100, 0, 0, 0, 0, 0], f"selecti
 ok("Selektive Farbe" in n6 and r6.get("saturation") is None, "noted; the switched-off black and white is not used: " + ", ".join(n6))
 ok(abs(r6.get("highlights", 0) - 20.3) < 0.2, f"highlights weighed as fitted: {r6.get('highlights')}")
 ok(abs(A._oklab_hue(1, 0, 0) - 29.2) < 0.5 and A._oklab_hue(0.5, 0.5, 0.5) is None, "Oklab hue of red, none for grey")
+# Photos' automatic (light 0.607, colour 0.2) as fitted on a photo with its export
+au = {"metadata": {"masterWidth": 6000, "masterHeight": 4000, "orientation": 1},
+      "adjustments": [{"identifier": "SmartColor", "settings": {"inputColor": 0.2, "auto": True}},
+                      {"identifier": "SmartTone", "settings": {"inputLight": 0.6074, "auto": True}}]}
+r7, _ = A.to_recipe(au, 1)
+ok(abs(r7["exposure"] - 0.36) < 0.01 and abs(r7["shadows"] - 30.4) < 0.2 and r7["saturation"] == 20, f"Photos' auto light / colour: {r7}")
 sys.exit(1 if fails else 0)

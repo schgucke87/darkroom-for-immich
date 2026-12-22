@@ -244,8 +244,9 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
                 skipped.append("Perspektive")
         elif ident == "SmartTone":
             L = _f(k, "inputLight")
-            add("exposure", 0.8 * L + _f(k, "offsetExposure") + 0.5 * _f(k, "offsetBrightness"))
-            add("shadows", 25 * L + 100 * _f(k, "offsetShadows"))
+            # (inputLight / inputColor: fitted on photos with their export from Photos)
+            add("exposure", 0.6 * L + _f(k, "offsetExposure") + 0.5 * _f(k, "offsetBrightness"))
+            add("shadows", 50 * L + 100 * _f(k, "offsetShadows"))
             add("contrast", 60 * _f(k, "offsetContrast"))
             add("highlights", 20 * _f(k, "offsetHighlights"))  # (fitted on a photo with its export from Photos)
             add("blacks", -100 * _f(k, "offsetBlackPoint"))
@@ -257,7 +258,7 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             if c <= -0.99:
                 add("saturation", -100)
             else:
-                add("saturation", 50 * c + 100 * _f(k, "offsetSaturation"))
+                add("saturation", 100 * c + 100 * _f(k, "offsetSaturation"))
                 add("vibrance", 30 * c + 100 * _f(k, "offsetContrast"))
             add("temp", 30 * _f(k, "offsetCast"))
             note("Farbe")

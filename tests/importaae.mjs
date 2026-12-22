@@ -130,7 +130,7 @@ const nA = nOf('IMG_7000.CR2'), nB = nOf('IMG_7001.CR2'), nC = nOf('IMG_7002.CR2
 const mA = st.meta[`${nA.id}:darkroom`] || {}, mB = st.meta[`${nB.id}:darkroom`] || {};
 const pA = mA.presetRecipe || {}, pB = mB.presetRecipe || {};
 ok(JSON.stringify(pA.geometry?.crop) === '[0.25,0.1,0.5,0.8]' && pA.geometry?.angle === -2, 'crop (y from the bottom) + straighten: ' + JSON.stringify(pA.geometry));
-ok(pA.saturation === -100 && pA.contrast === 45 && pA.blacks === -20 && pA.texture === 15 && Math.abs(pA.exposure - 0.2) < 1e-6 && pA.shadows > 5,
+ok(pA.saturation === -100 && pA.contrast === 45 && pA.blacks === -20 && pA.texture === 15 && Math.abs(pA.exposure - 0.15) < 1e-6 && pA.shadows > 5,
   'Noir + light over the XMP (contrast from the AAE, texture from the XMP): ' + JSON.stringify(pA));
 ok(mA.presetKind === 'XMP+AAE' && mA.presetFrom === 'IMG_7000.xmp + IMG_7000.AAE' && /Retuschieren nicht übernommen/.test((mA.presetNotes || []).join()), 'A: from both ' + JSON.stringify([mA.presetKind, mA.presetFrom, mA.presetNotes]));
 ok(nA.exifInfo.rating === 3, 'XMP metadata still taken over');
