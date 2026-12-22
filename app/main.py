@@ -185,15 +185,42 @@ if not auth.enabled:
     log.warning("APP_PASSWORD ist nicht gesetzt - die App ist ohne Anmeldung erreichbar")
 
 
+# Browser protection on every answer (login page, app, API, also refusals): only Darkroom's own
+# scripts, no embedding in other sites (clickjacking), no MIME guessing. Images also from the
+# OpenStreetMap tiles of the location map; blob: for previews and downloads. CSP replaces the
+# policy (CSP=off: none) - e.g. for a modified version that needs more.
+CSP = os.environ.get("CSP") or (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; connect-src 'self'; "
+    "worker-src 'self'; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; "
+    "form-action 'self'; frame-ancestors 'none'")
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",  # (the map tiles want the origin)
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
+def _secure(resp):
+    for k, v in SECURITY_HEADERS.items():
+        resp.headers.setdefault(k, v)
+    if CSP.lower() != "off":
+        resp.headers.setdefault("Content-Security-Policy", CSP)
+    return resp
+
+
 @app.middleware("http")
 async def auth_guard(request: Request, call_next):
     stop = await auth.guard(request)
     if stop is not None:
-        return stop
+        return _secure(stop)
     try:
         resp = await call_next(request)
     except ImmichError as e:
-        return JSONResponse({"error": str(e)}, status_code=502 if e.status >= 500 else e.status)
+        return _secure(JSONResponse({"error": str(e)}, status_code=502 if e.status >= 500 else e.status))
+    _secure(resp)
     # App code must never be served stale from a browser or proxy cache:
     # revalidate every time (cheap 304 thanks to ETag). Icons may be cached.
     path = request.url.path
