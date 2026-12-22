@@ -92,7 +92,64 @@ def _f(s: dict, *keys, default=0.0) -> float:
         v = s.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return float(v)
+        if isinstance(v, str):  # iPhoto / Aperture write some numbers as text ("2760", "-0")
+            try:
+                return float(v)
+            except ValueError:
+                pass
     return default
+
+
+# EXIF orientations as maps of normalised points (top-left origin) of the stored picture to the shown one
+_ORIENT = {
+    1: lambda u, v: (u, v), 2: lambda u, v: (1 - u, v), 3: lambda u, v: (1 - u, 1 - v), 4: lambda u, v: (u, 1 - v),
+    5: lambda u, v: (v, u), 6: lambda u, v: (1 - v, u), 7: lambda u, v: (1 - v, 1 - u), 8: lambda u, v: (v, 1 - u),
+}
+_INV = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 8, 7: 7, 8: 6}
+_PROBE = ((0.2, 0.3), (0.7, 0.1), (0.4, 0.9))
+
+
+def _darkroom(flip: bool, k: int):
+    """Darkroom's geometry as a map: mirror (left-right) first, then k clockwise quarter turns"""
+    def f(u, v):
+        if flip:
+            u = 1 - u
+        for _ in range(k % 4):
+            u, v = 1 - v, u
+        return u, v
+    return f
+
+
+def _turn(o_from: int, o_to: int) -> tuple[bool, int]:
+    """(flip, quarter turns) that take the picture shown with orientation o_from to o_to"""
+    a, b = _ORIENT.get(o_from, _ORIENT[1]), _ORIENT.get(o_to, _ORIENT[1])
+    for flip in (False, True):
+        for k in range(4):
+            g = _darkroom(flip, k)
+            if all(_close(g(*a(u, v)), b(u, v)) for u, v in _PROBE):
+                return flip, k
+    return False, 0
+
+
+def _close(p, q) -> bool:
+    return abs(p[0] - q[0]) < 1e-9 and abs(p[1] - q[1]) < 1e-9
+
+
+def _crop_mapped(x, y, w, h, fw, fh, o_frame: int, o_final: int):
+    """Apple crop in pixels of a frame (the stored picture turned by o_frame; Core Image: origin
+    at the bottom left) -> Darkroom [x, y, w, h], normalised, top left origin, in the picture as
+    shown at o_final (Darkroom's geometry already applied)"""
+    if fw <= 0 or fh <= 0 or w <= 0 or h <= 0:
+        return None
+    l, r = x / fw, (x + w) / fw
+    tp, b = 1 - (y + h) / fh, 1 - y / fh
+    to_stored, to_final = _ORIENT[_INV.get(o_frame, 1)], _ORIENT.get(o_final, _ORIENT[1])
+    pts = [to_final(*to_stored(u, v)) for u, v in ((l, tp), (r, tp), (l, b), (r, b))]
+    l, tp = max(0.0, min(p[0] for p in pts)), max(0.0, min(p[1] for p in pts))
+    r, b = min(1.0, max(p[0] for p in pts)), min(1.0, max(p[1] for p in pts))
+    if r - l < 0.01 or b - tp < 0.01 or (l < 1e-3 and tp < 1e-3 and r > 1 - 1e-3 and b > 1 - 1e-3):
+        return None
+    return [round(l, 6), round(tp, 6), round(r - l, 6), round(b - tp, 6)]
 
 
 def _crop(x, y, w, h, mw, mh, k: int):
@@ -184,12 +241,15 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
                 extra["grain"] = {"amount": round(clamp(100 * g, 0, 100)), "size": 25}
             note("Schwarz-Weiß")
         elif ident in ("WhiteBalance", "RKWhiteBalanceOperation"):
-            kel = _f(k, "warmTemp", "inputTemperature")
+            kel = _f(k, "warmTemp", "inputTemperature", "temperature")
             tint = _f(k, "warmTint", "inputTint", "tint")
+            # iPhoto / Aperture ("temperature" / "tint"): their Kelvin scale is not the camera's
+            # (EXIF) one - weighed far less (fitted on a photo with its export from Photos)
+            old = "temperature" in k
             if kel > 1000 and as_shot_kelvin and as_shot_kelvin > 1000:
-                add("temp", 0.6 * (1e6 / as_shot_kelvin - 1e6 / kel))
+                add("temp", (0.11 if old else 0.6) * (1e6 / as_shot_kelvin - 1e6 / kel))
             if abs(tint) > 1e-3:
-                add("tint", 0.6 * tint if abs(tint) > 1.5 else 60 * tint)
+                add("tint", (0.3 if old else 0.6) * tint if abs(tint) > 1.5 else 60 * tint)
             if kel > 1000 or abs(tint) > 1e-3:
                 note("Weißabgleich")
             else:
@@ -202,7 +262,7 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
         elif ident in ("Definition", "RKDefinitionOperation"):
             add("clarity", 50 * _f(k, "inputIntensity", "inputDefinition"))
             note("Definition")
-        elif ident in ("SharpenV2", "Sharpen", "RKSharpenOperation", "RKEdgeSharpenOperation"):
+        elif ident in ("SharpenV2", "Sharpen", "RKSharpenOperation", "RKEdgeSharpenOperation", "RKProSharpenOperation"):
             i = _f(k, "inputIntensity", "inputSharpness", "inputAmount")
             if i > 0:
                 extra["sharpen"] = {"amount": round(clamp(100 * i if i <= 1.5 else i, 0, 150))}
@@ -253,13 +313,21 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
         r["saturation"] = -100  # black and white: no colour left to boost
         r.pop("vibrance", None)
     r |= extra
-    # the master's orientation is the camera's; only a turn made in Photos counts
-    k_meta, k_fin = QUARTERS.get(o_meta, 0), QUARTERS.get(o_final, 0)
-    if (k_fin - k_meta) % 4:
-        geo["rot"] = (k_fin - k_meta) % 4
+    # Photos (macOS / iOS): the master's orientation is the camera's, a turn made in Photos is an
+    # "Orientation" adjustment, the crop is in the master as shown. iPhoto / Aperture ("OSX.*"):
+    # the orientation in the metadata is the final one (turned / mirrored there), the crop is in
+    # the stored picture (sensor). Darkroom's photo is shown as the camera says (raw_orientation).
+    legacy = str(md.get("pipelineVersion") or "").startswith("OSX") or d.get("editor") == "com.apple.OSX.legacy"
+    o_cam = (raw_orientation or 1) if legacy else o_meta
+    flip, turns = _turn(o_cam, o_final)
+    if flip:
+        geo["flip"] = True
+        note("Spiegeln")
+    if turns:
+        geo["rot"] = turns
         note("Drehung")
     if crop_px:
-        c = _crop(*crop_px, mw, mh, k_fin - k_meta)
+        c = _crop_mapped(*crop_px, mw, mh, 1 if legacy else o_meta, o_final)
         if c:
             geo["crop"] = c
             notes.insert(0, "Zuschnitt")
