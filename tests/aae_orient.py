@@ -95,4 +95,13 @@ au = {"metadata": {"masterWidth": 6000, "masterHeight": 4000, "orientation": 1},
                       {"identifier": "SmartTone", "settings": {"inputLight": 0.6074, "auto": True}}]}
 r7, _ = A.to_recipe(au, 1)
 ok(abs(r7["exposure"] - 0.36) < 0.01 and abs(r7["shadows"] - 30.4) < 0.2 and r7["saturation"] == 20, f"Photos' auto light / colour: {r7}")
+# iPhoto / Aperture "Shadows & Highlights" (V1, 0..100) and a small legacy tint
+sl = {"metadata": {"masterWidth": 5184, "masterHeight": 3456, "orientation": 6, "pipelineVersion": "OSX.3"},
+      "adjustments": [{"identifier": "WhiteBalance", "settings": {"temperature": 5200, "tint": -0.83, "colorType": 2}},
+                      {"identifier": "RKShadowHighlightOperationV1", "settings": {"inputKeys": {
+                          "inputShadowAmount": 40.74, "inputHighlightAmount": 100, "inputMidtoneContrast": 0}}}]}
+r8, n8 = A.to_recipe(sl, 6, 5200)
+ok(abs(r8.get("shadows", 0) - 20.4) < 0.1 and r8.get("highlights") == -100 and "contrast" not in r8, f"shadows and highlights V1 weighed as fitted: {r8}")
+ok("Lichter/Schatten" in n8 and not any("ShadowHighlight" in x for x in n8), "noted, not skipped: " + ", ".join(n8))
+ok(abs(r8.get("tint", 0)) < 0.5, f"a small legacy tint stays small: {r8.get('tint')}")
 sys.exit(1 if fails else 0)

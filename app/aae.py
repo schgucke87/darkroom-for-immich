@@ -278,7 +278,8 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             if kel > 1000 and as_shot_kelvin and as_shot_kelvin > 1000:
                 add("temp", (0.11 if old else 0.6) * (1e6 / as_shot_kelvin - 1e6 / kel))
             if abs(tint) > 1e-3:
-                add("tint", (0.3 if old else 0.6) * tint if abs(tint) > 1.5 else 60 * tint)
+                # (the old tint is on the same scale when small: -0.83 means a hint, not -50)
+                add("tint", 0.3 * tint if old else 0.6 * tint if abs(tint) > 1.5 else 60 * tint)
             if kel > 1000 or abs(tint) > 1e-3:
                 note("Weißabgleich")
             else:
@@ -349,6 +350,17 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             add("highlights", -(hi if abs(hi) > 1.5 else 100 * hi))
             add("shadows", sh if abs(sh) > 1.5 else 100 * sh)
             note("Lichter/Schatten")
+        elif ident in ("RKShadowHighlightOperationV1", "RKShadowHighlightOperation"):
+            # iPhoto / Aperture "Shadows & Highlights", both 0..100 (fitted on a photo with its
+            # export from Photos: shadows about half as strong as ours, highlights 1:1)
+            sh, hi = _f(k, "inputShadowAmount"), _f(k, "inputHighlightAmount")
+            add("shadows", 0.5 * sh)
+            add("highlights", -hi)
+            mc = _f(k, "inputMidtoneContrast")
+            if abs(mc) > 1e-3:
+                add("contrast", 0.5 * mc)
+            if sh or hi or mc:
+                note("Lichter/Schatten")
         elif ident in SILENT:
             continue
         else:
