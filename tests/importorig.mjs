@@ -215,12 +215,19 @@ ok(await page.isHidden('.imp-falbs'), 'folder albums: off until chosen');
 await page.check('#imp-am-folders');
 await page.waitForSelector('.imp-falb');
 const rows = await page.$$eval('.imp-falb', (rs) => rs.map((r) => [r.dataset.dir, r.querySelector('input[type=text]').value, r.textContent]));
-ok(rows.length === 2 && rows[0][0] === '2025/Hochzeit' && rows[0][1] === 'Hochzeit' && rows[1][1] === 'Party' && /2 Fotos/.test(rows[1][2]) && /neues Album/.test(rows[1][2]),
+ok(rows.length === 2 && rows[0][0] === '2025/Hochzeit' && rows[0][1] === 'Hochzeit' && rows[1][1] === 'Party' && /2 Fotos/.test(rows[1][2]) && /Neu – wird angelegt/.test(rows[1][2]),
   'leaf folders listed with their names ' + JSON.stringify(rows.map((r) => r.slice(0, 2))));
 ok(/Nicht als Album \(haben Unterordner\): \/2025 – 1 Foto von dort kommt/.test(await page.textContent('.imp-falbs')), 'the folder with subfolders is no album');
 await page.fill('.imp-falb[data-dir="2025/Party"] input[type=text]', '');
 ok(await page.isDisabled('#modal-box .actions .primary'), 'empty name: cannot start');
+ok(await page.$eval('.imp-falb[data-dir="2025/Party"] .alb-badge', (b) => b.classList.contains('alb-missing')), 'empty name: red badge');
+const someAlbum = (await page.evaluate(() => fetch('/api/albums').then((r) => r.json())))[0].name;
+await page.fill('.imp-falb[data-dir="2025/Party"] input[type=text]', ` ${someAlbum.toUpperCase()} `);
+ok(await page.$eval('.imp-falb[data-dir="2025/Party"] .alb-badge', (b) => b.classList.contains('alb-old') && /Vorhanden · \d+ Foto/.test(b.textContent))
+  && await page.$eval('.imp-falb[data-dir="2025/Party"] input[type=text]', (i) => i.classList.contains('alb-in-old')), 'an existing album (any case): green badge with its photo count');
+ok(/2 Alben: 1 vorhanden, 1 neu/.test(await page.textContent('#imp-alb-sum')), 'summary: ' + await page.textContent('#imp-alb-sum'));
 await page.fill('.imp-falb[data-dir="2025/Party"] input[type=text]', 'Party 2025');
+ok(await page.$eval('.imp-falb[data-dir="2025/Party"] .alb-badge', (b) => b.classList.contains('alb-new')) && /2 Alben: 2 neu/.test(await page.textContent('#imp-alb-sum')), 'a new name: blue badge');
 ok(!(await page.isDisabled('#modal-box .actions .primary')), 'named again: can start');
 await page.screenshot({ path: `${out}/import_folderalbums.png` });
 await page.click('#modal-box .actions .primary');

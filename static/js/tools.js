@@ -1,5 +1,5 @@
 import { attachZoom } from './zoom.js';
-import { albumCombo } from './albumcombo.js';
+import { albumCombo, albumState, setAlbumBadge, albumSummary } from './albumcombo.js';
 // "Aufräumen" view.  Each tool registers itself in TOOLS; more can be
 // added later (same pattern: id, title, render(container)).
 
@@ -849,11 +849,14 @@ export function initTools(ctx) {
       const albumName = h('input', { type: 'text', id: 'imp-album', list: 'imp-albums', value: folder || this.state.albumName || '', placeholder: 'Albumname', disabled: true, style: 'flex:1;min-width:0' });
       const albumList = h('datalist', { id: 'imp-albums' });
       const albumHint = h('div', { class: 'hint' });
+      const oneBadge = h('span', { class: 'alb-badge', id: 'imp-album-badge' });
       let known = [];
       const hint = () => {
         const n = albumName.value.trim();
-        const hit = known.find((a) => (a.name || '').trim().toLowerCase() === n.toLowerCase());
-        albumHint.textContent = !albumOn.checked ? '' : !n ? 'Bitte einen Namen eingeben.' : hit ? `Vorhandenes Album „${hit.name}“ (${hit.count} Fotos) – die Fotos kommen dazu.` : `Neues Album „${n}“ wird angelegt.`;
+        const s = albumState(n, known, albumOn.checked);
+        setAlbumBadge(oneBadge, s, albumName);
+        oneBadge.classList.toggle('hidden', !albumOn.checked);
+        albumHint.textContent = !albumOn.checked ? '' : !n ? 'Bitte einen Namen eingeben.' : s.kind === 'old' ? `Vorhandenes Album „${s.name}“ (${s.album.count} Fotos) – die Fotos kommen dazu.` : `Neues Album „${n}“ wird angelegt.`;
         go.disabled = albumOn.checked && !n;
       };
       albumName.addEventListener('input', hint);
@@ -872,19 +875,22 @@ export function initTools(ctx) {
         const cfg = fold[d] || (fold[d] = { on: true, name: d ? d.split('/').pop() : rootName });
         const cb = h('input', { type: 'checkbox', checked: cfg.on });
         const name = h('input', { type: 'text', value: cfg.name, list: 'imp-albums', placeholder: 'Albumname' });
-        const note = h('span', { class: 'muted small-text' });
+        const note = h('span', { class: 'alb-badge' });
         const n = groups.get(d).length;
-        const row = h('div', { class: 'imp-falb', 'data-dir': d }, cb, h('div', { class: 'imp-falb-main' }, name,
-          h('div', { class: 'muted small-text', title: d || '/' }, `/${d} · ${n} ${n === 1 ? 'Foto' : 'Fotos'} · `, note)));
-        const upd = () => {
+        const row = h('div', { class: 'imp-falb', 'data-dir': d }, cb, h('div', { class: 'imp-falb-main' }, h('div', { class: 'alb-one' }, name, note),
+          h('div', { class: 'muted small-text', title: d || '/' }, `/${d} · ${n} ${n === 1 ? 'Foto' : 'Fotos'}`)));
+        const r = { d, cb, name, row, st: null };
+        r.upd = () => {
           cfg.on = cb.checked; cfg.name = name.value; name.disabled = !cb.checked; row.classList.toggle('off', !cb.checked);
-          const v = name.value.trim(), hit = known.find((a) => (a.name || '').trim().toLowerCase() === v.toLowerCase());
-          note.textContent = !cb.checked ? 'kein Album' : !v ? 'Name fehlt' : hit ? `vorhandenes Album (${hit.count} Fotos)` : 'neues Album';
+          r.st = albumState(name.value, known, cb.checked);
+          setAlbumBadge(note, r.st, name);
+          fSum.textContent = albumSummary(fRows.map((x) => x.st || albumState(x.name.value, known, x.cb.checked)));
           sync(true);
         };
-        cb.addEventListener('change', upd); name.addEventListener('input', upd);
-        return { d, cb, name, upd, row };
+        cb.addEventListener('change', r.upd); name.addEventListener('input', r.upd);
+        return r;
       });
+      const fSum = h('div', { class: 'alb-sum', id: 'imp-alb-sum' });
       const fBox = h('div', { class: 'imp-falbs' },
         leafs.length ? h('div', { class: 'imp-falb-all row gap' }, (() => {
           const all = h('button', { class: 'small', type: 'button' }, 'Alle');
@@ -893,6 +899,7 @@ export function initTools(ctx) {
           none.onclick = () => fRows.forEach((r) => { r.cb.checked = false; r.upd(); });
           return h('span', { class: 'row gap' }, all, none);
         })(), h('span', { class: 'muted small-text' }, `${leafs.length} ${leafs.length === 1 ? 'Ordner' : 'Ordner'} ohne Unterordner – Name änderbar, gleicher Name = ein Album`)) : null,
+        fSum,
         h('div', { class: 'imp-falb-list' }, ...fRows.map((r) => r.row)),
         !leafs.length ? h('div', { class: 'hint' }, 'Keine Ordner ohne Unterordner in der Auswahl.') : null,
         parents.length ? h('div', { class: 'hint' }, `Nicht als Album (haben Unterordner): ${parents.map((d) => '/' + d).join(', ')} – ${((n) => `${n} ${n === 1 ? 'Foto' : 'Fotos'} von dort ${n === 1 ? 'kommt' : 'kommen'}`)(parents.reduce((n, d) => n + groups.get(d).length, 0))} in kein Album.`) : null);
@@ -903,7 +910,7 @@ export function initTools(ctx) {
         hint();
         if (am === 'folders') go.disabled = fRows.some((r) => r.cb.checked && !r.name.value.trim());
       }
-      mode.append(h('div', {}, 'Album:'), radio('none', 'Keins'), h('div', { class: 'imp-album' }, radio('one', 'Alle in ein Album:'), albumName, albumList),
+      mode.append(h('div', {}, 'Album:'), radio('none', 'Keins'), h('div', { class: 'imp-album' }, radio('one', 'Alle in ein Album:'), albumName, oneBadge, albumList),
         radio('folders', leafs.length > 1 ? `Ein Album je Unterordner (${leafs.length})` : 'Album aus dem Ordner'), fBox);
       // XMP sidecars: metadata into Immich, develop settings as start settings of the original
       const withXmp = sel.filter((it) => it.xmp);

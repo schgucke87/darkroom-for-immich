@@ -60,7 +60,9 @@ ok(/1 × RAW\+JPEG/.test(await page.textContent('#up-dlg')), 'one pair found');
 await page.selectOption('#up-mode', 'raw');
 ok(/3 importieren/.test(await page.textContent('#up-go')), '"only the RAW": the JPEG of the pair is left out');
 await page.selectOption('#up-mode', 'stack');
+ok(await page.$eval('#up-album-badge', (b) => b.classList.contains('alb-off')), 'no album name: no album (grey)');
 await page.fill('#up-album', 'Kartenimport');
+ok(await page.$eval('#up-album-badge', (b) => b.classList.contains('alb-new') && /Neu/.test(b.textContent)), 'a new album name: blue badge');
 await page.screenshot({ path: `${out}/upload-chosen.png` });
 await page.click('#up-go');
 await page.waitForSelector('#up-result', { timeout: 30000 });
@@ -180,12 +182,14 @@ ok(await page.isVisible('#up-album') && await page.inputValue('#up-album-mode') 
 await page.selectOption('#up-album-mode', 'folders');
 await page.waitForSelector('.up-falbs .imp-falb');
 const fr = await page.$$eval('.up-falbs .imp-falb', (rs) => rs.map((r) => [r.dataset.path, r.querySelector('input[type=text]').value, r.textContent]));
-ok(fr.length === 2 && fr[0][0] === 'Reise/Tag1' && fr[0][1] === 'Tag1' && fr[1][1] === 'Tag2' && /2 Dateien · neues Album/.test(fr[1][2]), 'leaf folders listed ' + JSON.stringify(fr.map((r) => r.slice(0, 2))));
+ok(fr.length === 2 && fr[0][0] === 'Reise/Tag1' && fr[0][1] === 'Tag1' && fr[1][1] === 'Tag2' && /2 Dateien/.test(fr[1][2]) && /Neu – wird angelegt/.test(fr[1][2]), 'leaf folders listed ' + JSON.stringify(fr.map((r) => r.slice(0, 2))));
 ok(/Kein Album für Reise \(Ordner mit Unterordnern\)/.test(await page.textContent('.up-falbs')), 'the folder with subfolders gets none');
 await page.fill('.imp-falb[data-path="Reise/Tag2"] input[type=text]', '');
 ok(await page.isDisabled('#up-go'), 'empty album name: cannot start');
 await page.fill('.imp-falb[data-path="Reise/Tag2"] input[type=text]', 'Kartenimport');
-ok(/vorhandenes Album/.test(await page.textContent('.imp-falb[data-path="Reise/Tag2"]')) && !(await page.isDisabled('#up-go')), 'an existing album is recognised');
+ok(/Vorhanden/.test(await page.textContent('.imp-falb[data-path="Reise/Tag2"]')) && !(await page.isDisabled('#up-go')), 'an existing album is recognised');
+ok(await page.$eval('.imp-falb[data-path="Reise/Tag2"] .alb-badge', (b) => b.classList.contains('alb-old')) && /2 Alben: 1 vorhanden, 1 neu/.test(await page.textContent('#up-alb-sum')),
+  'green badge, summary: ' + await page.textContent('#up-alb-sum'));
 await page.screenshot({ path: `${out}/upload-folderalbums.png` });
 await page.click('#up-go');
 await page.waitForSelector('#up-result', { timeout: 30000 });

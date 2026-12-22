@@ -878,6 +878,11 @@ Unterordnern wird nie zum Album – z. B. `2025/` mit `2025/Hochzeit/` und `2025
 „Hochzeit“ und „Party“, die Fotos direkt in `2025/` kommen in kein Album. Wie beim einzelnen Album
 landet jeweils das Foto oben im Stapel im Album.
 
+Neben jedem Albumnamen zeigt ein Abzeichen, was passiert – beim Zuordnen wie beim normalen Import:
+**✓ Vorhanden · 123 Fotos** (grün, die Fotos kommen ins bestehende Album; Groß-/Kleinschreibung egal),
+**＋ Neu – wird angelegt** (blau), *Name fehlt* (rot) oder *kein Album*; das Eingabefeld ist passend
+eingefärbt, und darüber steht die Summe („3 Alben: 2 vorhanden, 1 neu“; gleicher Name = ein Album).
+
 Beim Zuordnen bleibt das Foto aus Immich oben im Stapel (die Zeitachse sieht aus wie vorher), ein
 bestehender Stapel wird erweitert. Das Original übernimmt Favorit, Stichwörter und
 Sichtbarkeit (Archiv, gesperrt); die Alben behält das Foto oben im Stapel. Gelesene Aufnahmedaten merkt sich Darkroom

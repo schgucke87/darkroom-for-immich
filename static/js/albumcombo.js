@@ -62,3 +62,36 @@ export function albumCombo({ albums = [], value = '', onChange, all = 'Alle Foto
   });
   return wrap;
 }
+
+// ---------------------------------------------------------------- does an album of this name exist?
+// (the server matches names like this: trimmed, case-insensitive - see _album_for in main.py)
+const albumKey = (s) => (s || '').trim().toLocaleLowerCase('de');
+/** state of an album name: { kind: 'old' (exists) | 'new' | 'missing' (no name) | 'off', album, name } */
+export function albumState(name, known = [], on = true) {
+  const n = (name || '').trim();
+  if (!on) return { kind: 'off', name: n };
+  if (!n) return { kind: 'missing', name: n };
+  const album = known.find((a) => albumKey(a.name) === albumKey(n));
+  return album ? { kind: 'old', album, name: album.name } : { kind: 'new', name: n };
+}
+/** a coloured badge for that state (and the input's border): green exists, blue new */
+export function setAlbumBadge(badge, st, input) {
+  const txt = { old: `✓ Vorhanden${st.album?.count != null ? ` · ${st.album.count} ${st.album.count === 1 ? 'Foto' : 'Fotos'}` : ''}`,
+    new: '＋ Neu – wird angelegt', missing: 'Name fehlt', off: 'kein Album' }[st.kind];
+  badge.className = `alb-badge alb-${st.kind}`;
+  badge.textContent = txt;
+  badge.title = st.kind === 'old' ? `Das Album „${st.name}“ gibt es schon – die Fotos kommen dazu.` : st.kind === 'new' ? `Ein neues Album „${st.name}“ wird angelegt.` : '';
+  if (input) {
+    input.classList.toggle('alb-in-old', st.kind === 'old');
+    input.classList.toggle('alb-in-new', st.kind === 'new');
+  }
+  return badge;
+}
+/** for several names: "3 Alben: 2 vorhanden, 1 neu" (the same name twice is one album) */
+export function albumSummary(states) {
+  const seen = new Map();
+  for (const s of states) if (s.kind === 'old' || s.kind === 'new') seen.set(albumKey(s.name), s.kind);
+  const n = seen.size, old = [...seen.values()].filter((k) => k === 'old').length;
+  if (!n) return 'Kein Album gewählt';
+  return `${n} ${n === 1 ? 'Album' : 'Alben'}: ${[old ? `${old} vorhanden` : '', n - old ? `${n - old} neu` : ''].filter(Boolean).join(', ')}`;
+}

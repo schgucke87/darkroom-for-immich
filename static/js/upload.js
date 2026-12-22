@@ -3,6 +3,7 @@
 // Immich. Resumable (the server keeps the pieces; choosing the same files again goes on where it
 // stopped), RAW+JPEG of one shot become a stack (JPEG on top, the RAW as its original), optionally
 // into an album. While it runs the screen stays on.
+import { albumState, setAlbumBadge, albumSummary } from './albumcombo.js';
 
 const RAW = ['cr3', 'cr2', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'dng', 'raf', 'orf', 'rw2', 'pef', 'srw', 'x3f', '3fr', 'iiq', 'erf', 'mef', 'mos', 'kdc', 'dcr', 'raw', 'rwl'];
 const IMG = ['jpg', 'jpeg', 'heic', 'heif', 'tif', 'tiff', 'png', 'webp', 'avif'];
@@ -348,9 +349,13 @@ export function initUpload(ctx) {
           h('label', { class: 'check' }, cd, h('span', {}, 'Entwicklung als Voreinstellung übernehmen (Zuschnitt, Regler – gilt beim Öffnen im Editor)'))));
       }
       if (side.unused) r.append(h('div', { class: 'hint small-text' }, `${side.unused} XMP/AAE ohne passendes Foto ${side.unused === 1 ? 'bleibt' : 'bleiben'} unberücksichtigt.`));
-      const al = h('input', { id: 'up-album', type: 'text', list: 'up-albums', placeholder: 'kein Album', value: st.album, maxlength: 200,
-        oninput: () => { st.album = al.value; } });
       const known = ctx.albums?.() || [];
+      const alBadge = h('span', { class: 'alb-badge', id: 'up-album-badge' });
+      const al = h('input', { id: 'up-album', type: 'text', list: 'up-albums', placeholder: 'kein Album', value: st.album, maxlength: 200,
+        oninput: () => { st.album = al.value; alUpd(); } });
+      // an empty name here means: no album (nothing to warn about)
+      const alUpd = () => { const v = al.value.trim(); setAlbumBadge(alBadge, albumState(v, known, !!v), al); };
+      queueMicrotask(alUpd);
       const dl = h('datalist', { id: 'up-albums' }, ...known.map((a) => h('option', { value: a.name })));
       const fi = folderInfo();
       const folders = fi.leafs.length > 0;
@@ -367,13 +372,14 @@ export function initUpload(ctx) {
           const c = st.folderAlbums[f.path] || (st.folderAlbums[f.path] = { on: true, name: f.path.split('/').pop() });
           const cb = h('input', { type: 'checkbox', checked: c.on });
           const nm = h('input', { type: 'text', value: c.name, list: 'up-albums', maxlength: 200, placeholder: 'Albumname', disabled: !c.on });
-          const note = h('span', {});
-          const row = h('div', { class: 'imp-falb' + (c.on ? '' : ' off'), 'data-path': f.path }, cb, h('div', { class: 'imp-falb-main' }, nm,
-            h('div', { class: 'muted small-text', title: f.path }, `${f.path} · ${f.n} ${f.n === 1 ? 'Datei' : 'Dateien'} · `, note)));
+          const note = h('span', { class: 'alb-badge' });
+          const row = h('div', { class: 'imp-falb' + (c.on ? '' : ' off'), 'data-path': f.path }, cb, h('div', { class: 'imp-falb-main' }, h('div', { class: 'alb-one' }, nm, note),
+            h('div', { class: 'muted small-text', title: f.path }, `${f.path} · ${f.n} ${f.n === 1 ? 'Datei' : 'Dateien'}`)));
           const upd = () => {
             c.on = cb.checked; c.name = nm.value; nm.disabled = !c.on; row.classList.toggle('off', !c.on);
-            const v = nm.value.trim(), hit = known.find((a) => (a.name || '').trim().toLowerCase() === v.toLowerCase());
-            note.textContent = !c.on ? 'kein Album' : !v ? 'Name fehlt' : hit ? 'vorhandenes Album' : 'neues Album';
+            setAlbumBadge(note, albumState(nm.value, known, c.on), nm);
+            const sum = st.root?.querySelector('#up-alb-sum');
+            if (sum) sum.textContent = albumSummary(fi.leafs.map((x) => albumState(st.folderAlbums[x.path]?.name, known, st.folderAlbums[x.path]?.on)));
             const go = st.root?.querySelector('#up-go');
             if (go) go.disabled = !plan().order.length || fi.leafs.some((x) => st.folderAlbums[x.path].on && !st.folderAlbums[x.path].name.trim());
           };
@@ -381,9 +387,9 @@ export function initUpload(ctx) {
           queueMicrotask(upd);
           return row;
         });
-        r.append(dl, h('div', { class: 'imp-falbs up-falbs' }, h('div', { class: 'imp-falb-list' }, ...rows),
+        r.append(dl, h('div', { class: 'imp-falbs up-falbs' }, h('div', { class: 'alb-sum', id: 'up-alb-sum' }), h('div', { class: 'imp-falb-list' }, ...rows),
           fi.parents.length ? h('div', { class: 'hint small-text' }, `Kein Album für ${fi.parents.map((p) => p.path ? p.path : 'einzeln gewählte Dateien').join(', ')} (${fi.parents.some((p) => p.path) ? 'Ordner mit Unterordnern' : 'ohne Ordner'}).`) : null));
-      } else r.append(h('label', { class: 'up-row' }, h('span', {}, 'Album'), al, dl));
+      } else r.append(h('label', { class: 'up-row' }, h('span', {}, 'Album'), h('span', { class: 'alb-one up-alb-one' }, al, alBadge), dl));
       r.append(h('div', { class: 'hint small-text' }, 'Ein neuer Name legt das Album an, ein vorhandener ergänzt es. Was schon in Immich ist, wird übersprungen; ein abgebrochener Import geht weiter, wenn du dieselben Dateien wieder wählst.'));
     }
     for (const n of st.notes) r.append(h('div', { class: 'hint small-text' }, n));
