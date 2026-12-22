@@ -946,7 +946,9 @@ Vignette, Definition, Schärfen, **Selektive Farbe** (auf die HSL-Bänder um den
 Haut entsättigt, Rosa bleibt) und die Filter (Lebendig, Dramatisch, Mono, Silberton, Schwarz …)
 bzw. Belichtung, Kontrast, Sättigung, Lichter/Schatten, Weißabgleich und Kantenschärfe aus
 iPhoto/Aperture nur angenähert, da Apple anders rechnet (der Weißabgleich aus iPhoto/Aperture ist an
-einem Foto samt seinem Export aus Fotos abgeglichen). Retuschen, rote Augen, Porträt-/Tiefeneffekte und Markierungen werden nicht
+einem Foto samt seinem Export aus Fotos abgeglichen). Die **Tonwerte** aus iPhoto/Aperture (Schwarz,
+Tiefen, Mitten, Lichter, Weiß – gesamt und je Farbkanal) werden zur Gradationskurve; automatische
+Tonwerte, die keine Zahlen in der AAE hinterlassen, nennt der Hinweis. Retuschen, rote Augen, Porträt-/Tiefeneffekte und Markierungen werden nicht
 übernommen; der Hinweis nennt sie. Die Kennzeichen, welches Original Voreinstellungen hat, liegen
 in `/data/start_presets.json` (früher fälschlich in `presets.json` bei den Editor-Vorgaben; sie
 werden beim Start herausgelöst).

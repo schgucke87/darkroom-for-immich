@@ -104,4 +104,21 @@ r8, n8 = A.to_recipe(sl, 6, 5200)
 ok(abs(r8.get("shadows", 0) - 20.4) < 0.1 and r8.get("highlights") == -100 and "contrast" not in r8, f"shadows and highlights V1 weighed as fitted: {r8}")
 ok("Lichter/Schatten" in n8 and not any("ShadowHighlight" in x for x in n8), "noted, not skipped: " + ", ".join(n8))
 ok(abs(r8.get("tint", 0)) < 0.5, f"a small legacy tint stays small: {r8.get('tint')}")
+# Aperture / iPhoto "Levels": five points per channel (from -> to) become a point curve
+lk = {"inputAutoLuminance": 0, "inputUseAutoCalculatedValues": False}
+for ch in ("RGB", "Red", "Green", "Blue"):
+    for pos, v in zip(("Black", "Shadow", "Mid", "Hilight", "White"), (0, .25, .5, .75, 1)):
+        lk[f"input{pos}Src{ch}"] = v
+        lk[f"input{pos}Dst{ch}"] = v
+lk |= {"inputBlackSrcRGB": 0.05, "inputShadowSrcRGB": 0.1787, "inputMidSrcRGB": 0.3574, "inputHilightSrcRGB": 0.6787, "inputWhiteSrcBlue": 0.9}
+lv = {"metadata": {"masterWidth": 5184, "masterHeight": 3456, "orientation": 1, "pipelineVersion": "OSX.3"},
+      "adjustments": [{"identifier": "RKLevelsOperation", "settings": {"inputKeys": lk}}]}
+r9, n9 = A.to_recipe(lv, 1)
+cv = r9.get("curve") or {}
+ok(cv.get("master") == [[0.0, 0.0], [0.05, 0.0], [0.1787, 0.25], [0.3574, 0.5], [0.6787, 0.75], [1.0, 1.0]], f"levels: luminance as a curve {cv.get('master')}")
+ok(cv.get("b", [[0]])[-1] == [1.0, 1.0] and cv["b"][-2] == [0.9, 1.0] and "r" not in cv and "g" not in cv, f"levels: only the changed channel (blue) {cv.get('b')}")
+ok("Tonwerte" in n9, "noted: " + ", ".join(n9))
+_, n10 = A.to_recipe({"metadata": {"masterWidth": 10, "masterHeight": 10, "orientation": 1}, "adjustments": [
+    {"identifier": "RKLevelsOperation", "settings": {"inputKeys": {"inputAutoLuminance": 1, "inputUseAutoCalculatedValues": 1}}}]}, 1)
+ok(any("Tonwerte (automatisch" in x for x in n10), "automatic levels without values: said so " + ", ".join(n10))
 sys.exit(1 if fails else 0)

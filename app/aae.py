@@ -350,6 +350,31 @@ def to_recipe(d: dict | None, raw_orientation: int | None = 1, as_shot_kelvin: f
             add("highlights", -(hi if abs(hi) > 1.5 else 100 * hi))
             add("shadows", sh if abs(sh) > 1.5 else 100 * sh)
             note("Lichter/Schatten")
+        elif ident == "RKLevelsOperation":
+            # Aperture / iPhoto "Levels": per channel five points black / shadow (quarter tone) /
+            # mid / highlight / white, each from Src to Dst (0..1, gamma encoded) - a point curve
+            curve = {}
+            for ch, key in (("RGB", "master"), ("Red", "r"), ("Green", "g"), ("Blue", "b")):
+                pts = []
+                for pos in ("Black", "Shadow", "Mid", "Hilight", "White"):
+                    xs, ys = k.get(f"input{pos}Src{ch}"), k.get(f"input{pos}Dst{ch}")
+                    try:
+                        x, y = float(xs), float(ys)
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= x <= 1 and 0 <= y <= 1 and (not pts or x > pts[-1][0] + 1e-4):
+                        pts.append([round(x, 4), round(min(1.0, max(0.0, y)), 4)])
+                if len(pts) >= 2 and any(abs(x - y) > 1e-3 for x, y in pts):
+                    if pts[0][0] > 0:  # below the black point: black
+                        pts.insert(0, [0.0, pts[0][1]])
+                    if pts[-1][0] < 1:  # above the white point: white
+                        pts.append([1.0, pts[-1][1]])
+                    curve[key] = pts
+            if curve:
+                extra["curve"] = curve
+                note("Tonwerte")
+            elif _f(k, "inputUseAutoCalculatedValues") and not any(str(x).startswith("inputBlackSrc") for x in k):
+                skipped.append("Tonwerte (automatisch, ohne Werte)")
         elif ident in ("RKShadowHighlightOperationV1", "RKShadowHighlightOperation"):
             # iPhoto / Aperture "Shadows & Highlights", both 0..100 (fitted on a photo with its
             # export from Photos: shadows about half as strong as ours, highlights 1:1)
