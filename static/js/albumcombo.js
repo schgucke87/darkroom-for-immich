@@ -1,5 +1,5 @@
 // An album chooser for many albums: a search field; typing filters a list below it.
-// albumCombo({ albums, value, onChange, all, disabled, id }) -> element
+// albumCombo({ albums, value, onChange, all, disabled, id, placeholder }) -> element
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -11,10 +11,10 @@ const h = (tag, attrs = {}, ...kids) => {
   return e;
 };
 
-export function albumCombo({ albums = [], value = '', onChange, all = 'Alle Fotos', disabled = false, id = '' }) {
+export function albumCombo({ albums = [], value = '', onChange, all = 'Alle Fotos', disabled = false, id = '', placeholder = `${all} – oder Album suchen…` }) {
   const nameOf = (v) => (v ? (albums.find((a) => a.id === v)?.name || 'Album') : '');
   let cur = value || '', hi = 0, shown = [];
-  const input = h('input', { type: 'search', id: id ? id + '-q' : null, placeholder: `${all} – oder Album suchen…`, autocomplete: 'off',
+  const input = h('input', { type: 'search', id: id ? id + '-q' : null, placeholder, autocomplete: 'off',
     disabled, title: 'Album suchen: Namen tippen und aus der Liste wählen', value: nameOf(cur) });
   const list = h('ul', { class: 'acombo-list hidden', role: 'listbox' });
   const wrap = h('span', { class: 'acombo', id: id || null, 'data-value': cur }, input, list);

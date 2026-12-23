@@ -92,7 +92,7 @@ class Scan:
         self.path = data_dir / "albumgaps.json"
         self.ignored: set[str] = set()  # "album|photo"
         self.state: dict = {"running": False, "done": 0, "total": 0, "phase": None, "error": None, "items": [], "scannedAt": None, "photos": 0, "albums": 0,
-                            "skip": {}, "stop": False}  # skip: album id -> name, not looked at
+                            "skip": {}, "stop": False}  # skip: album id -> name, its gaps are kept but not shown
         self.undo: tuple[dict, list] | None = None  # what the last adding did, the list before
         try:
             d = json.loads(self.path.read_text())
@@ -105,6 +105,10 @@ class Scan:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"ignored": sorted(self.ignored), **{k: self.state[k] for k in ("items", "scannedAt", "photos", "albums", "skip")}}))
         tmp.replace(self.path)
+
+    def view(self) -> dict:
+        """the state without the gaps of hidden albums"""
+        return self.state | {"items": [g for g in self.state["items"] if g["album"] not in self.state["skip"]]}
 
     def known(self, album: str) -> set[str]:
         return {p["id"] for g in self.state["items"] if g["album"] == album for p in g["photos"]}
@@ -128,8 +132,6 @@ class Scan:
     def skip(self, album: str, name: str | None, on: bool):
         if on:
             self.state["skip"][album] = name or ""
-            self.state["items"] = [g for g in self.state["items"] if g["album"] != album]
-            self.undo = None
         else:
             self.state["skip"].pop(album, None)
         self.save()
@@ -145,7 +147,7 @@ class Scan:
         st, t0 = self.state, time.time()
         try:
             photos, top = await photos_fn()
-            albums = [a for a in await albums_fn() if a["id"] not in st["skip"]]
+            albums = await albums_fn()
             st.update(phase="Alben lesen", total=len(albums), done=0)
             sem = asyncio.Semaphore(4)
 
@@ -159,7 +161,6 @@ class Scan:
             albums = [a for a in albums if "ids" in a]
             st.update(phase="Vergleichen", total=0, done=0)
             items = await asyncio.to_thread(find, photos, albums, frozenset(self.ignored))
-            items = [g for g in items if g["album"] not in st["skip"]]
             st.update(items=items, photos=len(photos), albums=sum(a.get("look", True) for a in albums), scannedAt=time.time())
             self.undo = None
             log.info("album gaps: %d photos, %d albums, %d gaps (%.1fs) %s", len(photos), len(albums), len(items), time.time() - t0, dict(Counter(g["status"] for g in items)))

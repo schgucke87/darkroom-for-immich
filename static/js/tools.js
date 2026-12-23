@@ -1399,7 +1399,7 @@ export function initTools(ctx) {
   const gapTool = {
     id: 'albumgaps',
     title: 'Nicht im Album',
-    state: { data: null, on: new Set(), tab: 'sure', album: '', why: '', max: 100, busy: false, timer: null },
+    state: { data: null, on: new Set(), tab: 'sure', album: '', why: '', max: 100, busy: false, timer: null, albums: null },
     k: (g, p) => `${g.album}|${p.id}`,
 
     async load(refresh) {
@@ -1408,6 +1408,11 @@ export function initTools(ctx) {
       catch (e) { toast('Nicht im Album: ' + e.message, { error: true, ms: 8000 }); }
       this.render();
       this.poll();
+      // for hiding albums: those that can have gaps at all
+      try { st.albums = (await api('/api/albums')).filter((a) => a.role !== 'viewer' && a.count >= 4).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de')); this.render(); } catch { /* only the chooser is missing */ }
+    },
+    async hide(id, name, on) {
+      if (await this.act('skip', { album: id, name, on }) && on) ctx.toastAction(`„${name || '(ohne Name)'}“ ausgeblendet.`, 'Rückgängig', () => this.act('skip', { album: id, on: false }));
     },
     poll() {
       const st = this.state;
@@ -1495,16 +1500,20 @@ export function initTools(ctx) {
         more.addEventListener('click', () => { st.max += 100; this.render(); });
         list.append(h('div', { class: 'dup-pick' }, more, h('span', { class: 'muted' }, `${nf(st.max)} von ${nf(items.length)} Lücken angezeigt`)));
       }
-      const skip = Object.entries(scan?.skip || {});
-      const skipBox = skip.length ? h('details', { class: 'gap-skip', id: 'gap-skip', open: st.skipOpen }, h('summary', {}, `${skip.length} ${skip.length === 1 ? 'Album wird' : 'Alben werden'} nicht geprüft`),
-        ...skip.map(([id, name]) => { const b = h('button', { class: 'small', disabled: busy, title: 'Beim nächsten Suchen wieder prüfen' }, `${name || '(ohne Name)'} ×`); b.addEventListener('click', async () => { if (await this.act('skip', { album: id, name, on: false })) toast('Wird beim nächsten Suchen wieder geprüft.'); }); return b; })) : '';
-      if (skipBox) skipBox.addEventListener('toggle', () => { st.skipOpen = skipBox.open; });
+      const nameOf = new Map((st.albums || []).map((a) => [a.id, a.name]));
+      const skip = Object.entries(scan?.skip || {}).map(([id, name]) => [id, nameOf.get(id) || name || '(ohne Name)']).sort((a, b) => a[1].localeCompare(b[1], 'de'));
+      const skipBox = h('details', { class: 'gap-skip', id: 'gap-skip', open: st.skipOpen }, h('summary', {}, `Alben ausblenden${skip.length ? ` (${nf(skip.length)} ausgeblendet)` : ''}`),
+        h('div', { class: 'gap-hidden' },
+          albumCombo({ id: 'gap-hide', all: '– keines –', placeholder: 'Album suchen…', value: '', disabled: busy || !st.albums, onChange: (v) => { if (v) this.hide(v, nameOf.get(v), true); },
+            albums: (st.albums || []).filter((a) => !(a.id in (scan?.skip || {}))) }),
+          ...skip.map(([id, name]) => { const b = h('button', { class: 'small', 'data-id': id, disabled: busy, title: 'Wieder einblenden' }, `${name} ×`); b.addEventListener('click', () => this.hide(id, name, false)); return b; })));
+      skipBox.addEventListener('toggle', () => { st.skipOpen = skipBox.open; });
       const top = $('#tool-main').scrollTop;
       el.replaceChildren(h('div', { class: 'tool-head' }, h('h2', {}, this.title),
         h('p', { class: 'muted' }, 'Findet Fotos, die mitten in einer Reihe von Fotos eines Albums aufgenommen wurden, selbst aber nicht in diesem Album sind.'),
         h('p', { class: 'muted' }, h('b', {}, 'Wahrscheinlich'), ': höchstens 3 Fotos am Stück, davor und danach fast alles im Album, gleiche Kamera. ', h('b', {}, 'Prüfen'), ': alles andere. ',
           'Markiert ist anfangs nichts, denn ein absichtlich weggelassenes Foto sieht genauso aus. Fotos antippen, dann hinzufügen.')),
-      h('div', { class: 'tool-bar' }, scanBtn, stop, tabs, h('span', { class: 'grow' }), scan?.scannedAt ? h('span', { class: 'muted' }, `${nf(scan.photos)} Fotos, ${nf(scan.albums)} Alben`) : '', go), bar2, list, skipBox);
+      h('div', { class: 'tool-bar' }, scanBtn, stop, tabs, h('span', { class: 'grow' }), scan?.scannedAt ? h('span', { class: 'muted' }, `${nf(scan.photos)} Fotos, ${nf(scan.albums)} Alben`) : '', go), skipBox, bar2, list);
       $('#tool-main').scrollTop = top;
       this.hideZoom?.();
       this.hideZoom = attachZoom(list);
@@ -1528,7 +1537,7 @@ export function initTools(ctx) {
           h('span', { class: 'muted' }, new Date(g.photos[0].t * 1000).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })), h('span', { class: 'grow' }),
           btn('gap-add', ids.length === 1 ? 'Hinzufügen' : `Alle ${ids.length} hinzufügen`, 'In dieses Album legen', () => this.add([{ album: g.album, ids }])),
           btn('gap-no', 'Gehört nicht hinein', 'Nicht mehr vorschlagen', () => this.act('ignore', { album: g.album, ids })),
-          btn('gap-off', 'Album nicht prüfen', 'Dieses Album ist nur eine Auswahl: alle Vorschläge dazu ausblenden', () => this.act('skip', { album: g.album, name: g.name, on: true }))),
+          btn('gap-off', 'Album ausblenden', 'Alle Vorschläge zu diesem Album ausblenden', () => this.hide(g.album, g.name, true))),
         h('div', { class: 'gap-strip' }, ...g.before.map(inAlbum), ...g.photos.map(miss), ...g.after.map(inAlbum)));
     },
   };

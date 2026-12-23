@@ -1606,7 +1606,8 @@ body.mobile .dup-card img { width: 96px; height: 96px; }
 .gap-ph.miss.on { border: 2px solid var(--accent); background: var(--sel); }
 .gap-ph .warn { color: #ffc46b; }
 .gap-name { color: var(--muted); }
-.gap-skip { margin: 14px 0; color: var(--muted); }
-.gap-skip button { margin: 8px 6px 0 0; }
+.gap-skip { margin: 10px 0; color: var(--muted); }
+.gap-skip summary { cursor: pointer; width: max-content; }
+.gap-hidden { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 body.mobile .gap-ph { width: calc(33.3% - 6px); }
 body.mobile .gap-ph img { height: 84px; }

@@ -1054,8 +1054,10 @@ dazwischen die fehlenden Fotos.
   auch nach Grund.
 - Markiert ist anfangs nichts: Ein absichtlich weggelassenes Foto sieht genauso aus wie ein vergessenes. Fotos antippen
   und **hinzufügen**, einzeln oder gesammelt; **Rückgängig** in der Meldung nimmt genau diese wieder heraus.
-- **Gehört nicht hinein** merkt sich die Fotos dieser Lücke, **Album nicht prüfen** nimmt ein ganzes Album aus
-  (z. B. ein „Best of“); unten in der Liste lässt es sich wieder aufnehmen.
+- **Gehört nicht hinein** merkt sich die Fotos dieser Lücke.
+- **Alben ausblenden** (über der Liste, mit Suchfeld) oder **Album ausblenden** an einer Lücke blendet alle Vorschläge
+  zu einem Album aus, z. B. zu einem „Best of“ – auch bei jeder weiteren Suche. Ein Klick auf den Namen blendet es
+  wieder ein, ohne neue Suche.
 - Nicht geprüft werden archivierte und abgelehnte Fotos, Fotos anderer Benutzer, Alben mit weniger als 4 Fotos und
   Alben, die du nur ansehen darfst. Ein Stapel zählt als ein Foto.
 

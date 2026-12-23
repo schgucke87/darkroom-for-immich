@@ -97,14 +97,24 @@ await page.click('#gap-none');
 await page.locator('.gap-no').click();
 ok(await until(async () => !(await scan()).items.some((g) => g.album === A.run)), '"Gehört nicht hinein": gone');
 await page.locator(`.gap-row[data-album="${A.cam}"] .gap-off`).first().click();
-ok(await until(async () => !(await scan()).items.some((g) => g.album === A.cam)), '"Album nicht prüfen": all its gaps gone');
+ok(await until(async () => !(await scan()).items.some((g) => g.album === A.cam)), '"Album ausblenden": all its gaps gone');
 await page.click('#gap-scan');
 const t0 = s.scannedAt;
 await until(async () => { const x = await scan(); return !x.running && x.scannedAt !== t0; });
 ok(list(await scan(), 'unsure') === 'Sortiert:Sort/album' && list(await scan(), 'sure') === '', 'searched again: both remembered');
+ok(/1 ausgeblendet/.test(await page.textContent('#gap-skip summary')), 'number of hidden albums');
 await page.click('#gap-skip summary');
-await page.locator('#gap-skip button').click();
-ok(await until(async () => !Object.keys((await scan()).skip).length), 'the album can be taken in again');
+await page.waitForFunction(() => !document.querySelector('#gap-hide-q').disabled);
+await page.fill('#gap-hide-q', 'sortie');
+await page.locator(`#gap-hide li[data-id="${A.two}"]`).click();
+ok(await until(async () => await page.locator('.gap-row').count() === 0 && await page.locator('.gap-hidden button').count() === 2), 'hidden with the chooser');
+await page.screenshot({ path: out + '/gaps-hidden.png' });
+await page.click('#gap-hide-q');
+ok(await page.locator(`#gap-hide li[data-id="${A.two}"]`).count() === 0 && await page.locator(`#gap-hide li[data-id="${A.zoo}"]`).count() === 1, 'the chooser offers the others only');
+await page.keyboard.press('Escape');
+for (const a of [A.two, A.cam]) { await page.locator(`.gap-hidden button[data-id="${a}"]:enabled`).click(); await until(async () => !(a in (await scan()).skip)); }
+ok(list(await scan(), 'unsure') === 'Kamera:Kandere/camera Kamera:Kshot/nocam Sortiert:Sort/album', 'shown again: the gaps are back without a new search');
+ok(await until(async () => await page.locator('.gap-row').count() === 3), 'in the list too');
 ok((await api('/api/gaps/add', { groups: [{ album: A.zoo, ids: [id['K1.jpg']] }] })).status === 400, 'only what was found can be added');
 ok(/Nicht im Album/.test(JSON.stringify((await api('/api/tasks')).body)), 'in the task list');
 

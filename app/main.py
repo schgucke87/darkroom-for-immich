@@ -1199,7 +1199,7 @@ def _all_tasks() -> list[dict]:
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
     add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
         progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
-    st = gap_scan.state
+    st = gap_scan.view()
     add("gap-scan", "scan", "Nicht im Album: Suche", st["running"], failed=bool(st.get("error")), tool="albumgaps",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Lücken"))
     st = dup_scan.state
@@ -5727,7 +5727,7 @@ async def _gap_ids(album: str) -> list[str]:
 
 @app.get("/api/gaps")
 async def gaps_state():
-    return {"scan": gap_scan.state}
+    return {"scan": gap_scan.view()}
 
 
 @app.post("/api/gaps/scan")
@@ -5761,10 +5761,8 @@ async def gaps_ignore(body: dict = Body(...)):
 
 @app.post("/api/gaps/skip")
 async def gaps_skip(body: dict = Body(...)):
-    """{album, name, on}: an album that is only a selection is not looked at (any more)"""
+    """{album, name, on}: hides an album (e.g. one that is only a selection) or shows it again"""
     album, _ = _gap_args(body)
-    if gap_scan.state["running"]:
-        raise HTTPException(409, "Die Suche läuft noch")
     gap_scan.skip(album, str(body.get("name") or "")[:200], bool(body.get("on", True)))
     return await gaps_state()
 
