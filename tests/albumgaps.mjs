@@ -73,6 +73,8 @@ const albumsOf = async (n) => (await state()).assets[id[n + '.jpg']].albums.join
 await page.click('#gap-go');
 ok(await until(async () => await albumsOf('Zfehlt') === 'Zoo'), 'added to the album');
 await page.waitForSelector('.toast-act');
+await page.waitForTimeout(3500); // meanwhile the task list reports the finished search
+ok(await page.isVisible('.toast-act'), '"Rückgängig" is not replaced by news from the background');
 ok(await until(async () => await page.locator('.gap-row').count() === 0), 'and off the list');
 await page.click('.toast-act');
 ok(await until(async () => await albumsOf('Zfehlt') === ''), 'undone');

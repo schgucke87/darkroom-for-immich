@@ -77,6 +77,12 @@ function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
+/** news from the background: does not take away a toast whose button ("Rückgängig") can still be used */
+function notice(msg, opt) {
+  if ($('#toast:not(.hidden) .toast-act')) setTimeout(() => notice(msg, opt), 700);
+  else toast(msg, opt);
+}
+
 /** a toast with a button (e.g. "Entrauschen + Auto") */
 function actionToast(msg, label, fn, { ms = 12000 } = {}) {
   toast(msg, { ms });
@@ -1936,7 +1942,7 @@ const tasks = {
     for (const t of list) {
       const was = this.seen.get(t.key);
       if (was === 'running' && t.state !== 'running' && !$('#modal:not(.hidden)')) {
-        toast(t.state === 'failed' ? `${t.label}: fehlgeschlagen – ${t.text}` : `${t.label}: fertig${t.text ? ' – ' + t.text : ''}`, { error: t.state === 'failed', ms: 6000 });
+        notice(t.state === 'failed' ? `${t.label}: fehlgeschlagen – ${t.text}` : `${t.label}: fertig${t.text ? ' – ' + t.text : ''}`, { error: t.state === 'failed', ms: 6000 });
         if (t.open?.length) S.lib.stale = true;
         albumsChanged();
       }
