@@ -191,13 +191,13 @@ class Immich:
         with open(data, "rb") as f:
             return await self._req("POST", "/assets", data=form, files={"assetData": (filename, f, mime), **extra})
 
-    async def copy_asset(self, source_id: str, target_id: str):
+    async def copy_asset(self, source_id: str, target_id: str, favorite: bool = True):
         body = {
             "sourceId": source_id,
             "targetId": target_id,
             "albums": True,
             "sharedLinks": True,
-            "favorite": True,
+            "favorite": favorite,
             "stack": False,
             "sidecar": False,
         }

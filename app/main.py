@@ -45,6 +45,7 @@ from . import accel as AC
 from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
+from . import duplicates as DU
 from . import aae as AAE
 from . import notify as NT
 from . import auto as AU
@@ -1197,6 +1198,11 @@ def _all_tasks() -> list[dict]:
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
     add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
         progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
+    st = dup_scan.state
+    add("dup-scan", "scan", "Doppelte Fotos: Suche", st["running"], failed=bool(st.get("error")), tool="duplicates",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} gefunden"))
+    add("dup-fix", "fix", "Doppelte Fotos: Aufräumen", _dupfix["running"], failed=bool(_dupfix.get("failed")), tool="duplicates",
+        progress=frac(_dupfix["done"], _dupfix["total"]), text=f"{_dupfix['done']} von {_dupfix['total']}" + (f" · {len(_dupfix['failed'])} nicht möglich" if _dupfix.get("failed") else ""))
     st = fake_scan.state
     add("fake-scan", "scan", "Falsche RAWs: Suche", st["running"], failed=bool(st.get("error")), tool="fakeraw",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or (f"{st['done']} von {st['total']}" if st["running"] else f"{len(st.get('items') or [])} gefunden"))
@@ -1217,7 +1223,8 @@ def _all_tasks() -> list[dict]:
 
 _TASK_STARTS = {"/api/fakeraw/scan": "fake-scan", "/api/fakeraw/fix": "fake-fix", "/api/import/scan": "imp-scan",
                 "/api/import/apply": "imp-apply", "/api/import/refresh-presets": "presets",
-                "/api/rotation/scan": "rot-scan", "/api/rotation/fix": "rot-fix"}
+                "/api/rotation/scan": "rot-scan", "/api/rotation/fix": "rot-fix",
+                "/api/duplicates/scan": "dup-scan", "/api/duplicates/fix": "dup-fix"}
 
 
 @app.middleware("http")
@@ -5475,6 +5482,172 @@ async def backup_restore(name: str, drafts: str = "merge"):
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "Sicherung nicht gefunden")
     return await _restore(data, drafts)
+
+
+# ---------------------------------------------------------------- tool "Doppelte Fotos"
+dup_scan = DU.Scan(DATA)
+_dupfix: dict = {"running": False, "done": 0, "total": 0, "trashed": 0, "failed": []}
+
+
+async def _dup_photos() -> list[dict]:
+    me, out, page = await _me_id(), [], 1
+    while page:
+        res = (await immich.search_metadata({"type": "IMAGE", "withExif": True, "page": page, "size": 1000})).get("assets") or {}
+        for a in res.get("items") or []:
+            if a.get("isTrashed") or a.get("visibility") == "hidden" or _is_derived(a) or (me and a.get("ownerId") not in (None, me)):
+                continue
+            x, n = a.get("exifInfo") or {}, a.get("originalFileName") or ""
+            out.append({"id": a["id"], "name": n, "ext": n.rsplit(".", 1)[-1].lower() if "." in n else "", "raw": FR.is_raw(a),
+                        "time": a.get("localDateTime") or a.get("fileCreatedAt"), "size": x.get("fileSizeInByte"),
+                        "w": a.get("width") or x.get("exifImageWidth"), "h": a.get("height") or x.get("exifImageHeight"),
+                        "camera": " ".join(v for v in (x.get("make"), x.get("model")) if v) or None, "live": bool(a.get("livePhotoVideoId")),
+                        "fav": bool(a.get("isFavorite")), "rating": x.get("rating"), "external": bool(a.get("libraryId")), "archived": a.get("visibility") == "archive"})
+        page = page + 1 if res.get("nextPage") else None
+    return out
+
+
+async def _dup_preview(asset_id: str) -> bytes:
+    r = await immich.stream_thumbnail(asset_id, "preview")
+    try:
+        if r.status_code >= 400:
+            raise RuntimeError(f"Vorschau {r.status_code}")
+        return await r.aread()
+    finally:
+        await r.aclose()
+
+
+async def _dup_lock(asset_id: str, a: dict) -> str | None:
+    """why this file must not go (None: it may)"""
+    if a.get("libraryId"):
+        return "liegt in einer externen Bibliothek"
+    if await _live_versions(await immich.get_metadata(asset_id, META_KEY) or {}):
+        return "hat gespeicherte Darkroom-Versionen"
+    if _draft_path(asset_id).exists():
+        return "hat ungespeicherte Änderungen (Entwurf)"
+    sid = (a.get("stack") or {}).get("id")
+    if sid:
+        rest = [m for m in (await immich.stack(sid)).get("assets") or [] if m["id"] != asset_id and not m.get("isTrashed")]
+        if rest:
+            return f"liegt in einem Stapel mit {len(rest)} {'weiteren Foto' if len(rest) == 1 else 'weiteren Fotos'}"
+    return None
+
+
+async def _dup_details(x: dict):
+    a = await immich.asset(x["id"])
+    if ((await immich.get_metadata(x["id"], META_KEY)) or {}).get("sourceId"):
+        x["skip"] = True  # a version saved by Darkroom
+        return
+    x["stackId"] = (a.get("stack") or {}).get("id")
+    x["lock"] = await _dup_lock(x["id"], a)
+    x["albums"] = [al.get("albumName") for al in await immich.albums(x["id"])]
+    if x["ext"] in ("jpg", "jpeg"):
+        x |= await asyncio.to_thread(DU.file_facts, await immich.head_bytes(x["id"], DU.HEAD))
+
+
+@app.get("/api/duplicates")
+async def duplicates_state():
+    return {"scan": dup_scan.state, "fix": _dupfix}
+
+
+@app.post("/api/duplicates/scan")
+async def duplicates_scan():
+    if _dupfix["running"]:
+        raise HTTPException(409, "Es wird gerade aufgeräumt")
+    dup_scan.start(_dup_photos, _dup_preview, _dup_details)
+    return await duplicates_state()
+
+
+@app.post("/api/duplicates/stop")
+async def duplicates_stop():
+    dup_scan.state["stop"] = True
+    return await duplicates_state()
+
+
+@app.post("/api/duplicates/ignore")
+async def duplicates_ignore(body: dict = Body(...)):
+    """no duplicates: remembered, not suggested again"""
+    ids = _album_ids(body.get("ids"))
+    if len(ids) < 2:
+        raise HTTPException(400, "Fotos fehlen")
+    dup_scan.ignore(ids)
+    return await duplicates_state()
+
+
+async def _dup_merge(keep: str, src: str):
+    """what the copy has goes to the one that stays; only then the copy goes to the trash"""
+    k, s = await asyncio.gather(immich.asset(keep), immich.asset(src))
+    if k.get("isTrashed"):
+        raise HTTPException(409, "Das Foto, das bleiben soll, liegt im Papierkorb")
+    if s.get("isTrashed"):
+        return
+    if why := await _dup_lock(src, s):
+        raise HTTPException(409, f"„{s.get('originalFileName')}“ {why}")
+    await immich.copy_asset(src, keep, favorite=False)  # albums, shared links (a favourite would be switched off by one that is none)
+    kx, sx = k.get("exifInfo") or {}, s.get("exifInfo") or {}
+    upd = {}
+    if s.get("isFavorite") and not k.get("isFavorite"):
+        upd["isFavorite"] = True
+    if sx.get("rating") and not kx.get("rating"):
+        upd["rating"] = sx["rating"]
+    if (sx.get("description") or "").strip() and not (kx.get("description") or "").strip():
+        upd["description"] = sx["description"]
+    if sx.get("latitude") is not None and sx.get("longitude") is not None and kx.get("latitude") is None:
+        upd |= {"latitude": sx["latitude"], "longitude": sx["longitude"]}
+    if k.get("visibility") == "archive" and s.get("visibility") == "timeline":
+        upd["visibility"] = "timeline"  # else the photo would vanish from the timeline
+    if upd:
+        await immich.update_asset(keep, upd)
+    tags = {t["id"] for t in s.get("tags") or []} - {t["id"] for t in k.get("tags") or []}
+    if tags:
+        await immich.tags_assign(sorted(tags), [keep])
+    # read back: is every album there?
+    want, have = ({al["id"] for al in x} for x in await asyncio.gather(immich.albums(src), immich.albums(keep)))
+    if want - have:
+        raise HTTPException(502, "Nicht alle Alben ließen sich übernehmen")
+    sid = (k.get("stack") or {}).get("id")
+    if sid and have:  # in a stack only the photo on top is in albums
+        await _move_albums([keep], (await immich.stack(sid)).get("primaryAssetId"))
+    await immich.trash([src])
+
+
+@app.post("/api/duplicates/fix")
+async def duplicates_fix(body: dict = Body(...)):
+    """groups: [{keep, trash: [ids]}] - only photos found together; in the background"""
+    if _dupfix["running"] or dup_scan.state["running"]:
+        raise HTTPException(409, "Läuft schon")
+    known = [{x["id"] for x in it["assets"]} for it in dup_scan.state["items"]]
+    jobs = []
+    for g in body.get("groups") or []:
+        keep, trash = (_album_ids([g.get("keep")]) or [None])[0], _album_ids(g.get("trash"))
+        if not keep or not trash or keep in trash or not any({keep, *trash} <= ids for ids in known):
+            raise HTTPException(400, "Diese Fotos wurden nicht zusammen gefunden – bitte neu suchen")
+        jobs += [(keep, i) for i in trash]
+    keeps, going = {k for k, _ in jobs}, {i for _, i in jobs}
+    if not jobs or keeps & going:
+        raise HTTPException(400, "Ein Foto kann nicht zugleich bleiben und gelöscht werden" if jobs else "Keine Fotos gewählt")
+    _dupfix.update(running=True, done=0, total=len(jobs), trashed=0, failed=[])
+
+    async def run():
+        gone = []
+        try:
+            for keep, src in jobs:
+                try:
+                    await _dup_merge(keep, src)
+                    gone.append(src)
+                    _dupfix["trashed"] += 1
+                except HTTPException as e:
+                    _dupfix["failed"].append({"id": src, "error": str(e.detail)})
+                except Exception as e:
+                    log.exception("duplicate %s", src)
+                    _dupfix["failed"].append({"id": src, "error": str(e)[:200]})
+                _dupfix["done"] += 1
+        finally:
+            _stacks_changed()
+            dup_scan.drop(gone)
+            _dupfix["running"] = False
+
+    asyncio.create_task(run())
+    return await duplicates_state()
 
 
 # ---------------------------------------------------------------- tool "Falsch gedreht"

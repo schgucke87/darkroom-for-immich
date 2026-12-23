@@ -1,0 +1,160 @@
+// Tool "Doppelte Fotos": the same shot as different files (saved again, smaller, another time zone)
+// is found by capture time and picture; burst photos are never "sure"; the better file is suggested,
+// takes over albums, favourite, rating … and the copy goes to the trash - only after confirming.
+// Locked: drafts, stacks. "Keine Duplikate" is remembered. Needs a fresh mock.
+// Usage: node tests/duplicates.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const mock = process.env.MOCK || 'http://localhost:2283';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const H = { 'x-api-key': 'test-key', 'content-type': 'application/json' };
+const state = async () => (await fetch(mock + '/mock/state', { headers: H })).json();
+const put = (path, json, method = 'PUT') => fetch(mock + path, { method, headers: H, body: JSON.stringify(json) });
+const until = async (fn, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+const api = async (path, json) => { const r = await fetch(base + path, json === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }); return { status: r.status, body: await r.json() }; };
+const errs = [];
+const page = await (await browser.newContext({ viewport: { width: 1400, height: 1000 } })).newPage();
+page.on('pageerror', (e) => errs.push(e.message));
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell img');
+
+// a scene from a seed; dx moves one thing in it (the next photo of a burst)
+const jpeg = (seed, { q = 0.95, k = 1, dx = 0, light = 1, type = 'image/jpeg' } = {}) => page.evaluate(async ([seed, q, k, dx, light, type]) => {
+  let s = seed * 7919; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 1200); g.addColorStop(0, `hsl(${rnd() * 360} 50% 70%)`); g.addColorStop(1, `hsl(${rnd() * 360} 40% 25%)`);
+  x.fillStyle = g; x.fillRect(0, 0, 1600, 1200);
+  for (let i = 0; i < 60; i++) { x.fillStyle = `hsl(${rnd() * 360} 60% ${20 + rnd() * 60}%)`; x.fillRect(rnd() * 1500, rnd() * 1100, 20 + rnd() * 200, 20 + rnd() * 150); }
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(700 + dx, 600, 60, 0, 7); x.fill();
+  const o = document.createElement('canvas'); o.width = 1600 * k; o.height = 1200 * k;
+  const y = o.getContext('2d'); y.imageSmoothingQuality = 'high'; y.filter = `brightness(${light})`; y.drawImage(c, 0, 0, o.width, o.height);
+  const b = await new Promise((r) => o.toBlob(r, type, q));
+  return Array.from(new Uint8Array(await b.arrayBuffer()));
+}, [seed, q, k, dx, light, type]);
+const id = {};
+const upload = async (name, bytes, t) => {
+  const fd = new FormData();
+  fd.append('assetData', new Blob([Uint8Array.from(bytes)]), name);
+  fd.append('fileCreatedAt', t); fd.append('fileModifiedAt', t); fd.append('filename', name);
+  id[name] = (await (await fetch(`${mock}/api/assets`, { method: 'POST', headers: { 'x-api-key': 'test-key' }, body: fd })).json()).id;
+};
+const T = (h, s = '06') => `2005-09-03T${h}:51:${s}.000Z`;
+await upload('FIL1.jpg', await jpeg(1), T('09'));                       // the original …
+await upload('IMG_0078.jpg', await jpeg(1, { q: 0.6 }), T('09'));       // … saved again
+await upload('WhatsBig.jpg', await jpeg(2, { q: 0.8 }), T('10'));       // bigger
+await upload('WhatsSmall.jpg', await jpeg(2, { q: 0.97, k: 0.5 }), T('10')); // smaller, though finer
+await upload('BURST_0001.jpg', await jpeg(3), T('11'));                 // burst, moved a little
+await upload('BURST_0002.jpg', await jpeg(3, { dx: 25 }), T('11'));
+await upload('SERIE_0001.jpg', await jpeg(4), T('12'));                 // burst of a still scene
+await upload('SERIE_0002.jpg', await jpeg(4, { q: 0.9 }), T('12'));
+await upload('ZONE_A.jpg', await jpeg(5), T('13', '10'));               // two hours apart
+await upload('ZONE_B.jpg', await jpeg(5, { q: 0.7 }), T('15', '10'));
+await upload('OTHER_A.jpg', await jpeg(6), T('17'));                    // the same second, another picture
+await upload('OTHER_B.jpg', await jpeg(7), T('17'));
+await upload('DRAFT_A.jpg', await jpeg(8), T('18'));                    // the copy has a draft
+await upload('DRAFT_B.jpg', await jpeg(8, { q: 0.5 }), T('18'));
+await upload('STACK_A.jpg', await jpeg(9), T('19'));                    // the copy lies in a stack
+await upload('STACK_B.jpg', await jpeg(9, { q: 0.5 }), T('19'));
+await upload('STACK_B2.jpg', await jpeg(10), T('20'));
+await upload('LIGHT_A.jpg', await jpeg(11), T('21'));                   // edited: brighter
+await upload('LIGHT_B.jpg', await jpeg(11, { light: 1.3 }), T('21'));
+await put('/api/stacks', { assetIds: [id['STACK_B.jpg'], id['STACK_B2.jpg']] }, 'POST');
+await put('/api/albums', { albumName: 'Sommer', assetIds: [id['IMG_0078.jpg']] }, 'POST');
+await put('/api/albums', { albumName: 'Haus', assetIds: [id['IMG_0078.jpg'], id['FIL1.jpg']] }, 'POST');
+await put(`/api/assets/${id['IMG_0078.jpg']}`, { rating: 4, description: 'Am See', latitude: 48.1, longitude: 11.5 });
+await put(`/api/assets/${id['FIL1.jpg']}`, { isFavorite: true });
+const before = Object.values((await state()).assets).filter((a) => a.isTrashed).length;
+const dr = await fetch(`${base}/api/draft/${id['DRAFT_B.jpg']}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: { exposure: 1 } }) });
+ok(dr.ok, 'draft for the test ' + dr.status);
+
+// ---- scan
+await page.goto(base + '/#/tools/duplicates');
+await page.waitForSelector('#dup-scan');
+await page.click('#dup-scan');
+ok(await until(async () => { const d = (await api('/api/duplicates')).body.scan; return !d.running && d.scannedAt; }), 'scan finished');
+let scan = (await api('/api/duplicates')).body.scan;
+const nameOf = Object.fromEntries(Object.entries(id).map(([n, i]) => [i, n]));
+const groups = (st) => scan.items.filter((i) => i.status === st).map((i) => i.assets.map((x) => (x.id === i.keep ? '+' : '') + nameOf[x.id]).join(' ')).sort();
+const sure = groups('sure'), unsure = groups('unsure');
+ok(sure.join('|') === '+FIL1.jpg IMG_0078.jpg|+WhatsBig.jpg WhatsSmall.jpg', 'sure: ' + sure.join(' | '));
+ok(unsure.length === 6 && ['+DRAFT_B', '+STACK_B', 'BURST', 'SERIE', 'ZONE', 'LIGHT'].every((n) => unsure.some((u) => u.includes(n))), 'unsure: ' + unsure.join(' | '));
+ok(![...sure, ...unsure].some((g) => /OTHER/.test(g)), 'another picture in the same second: not listed');
+const find = (n) => scan.items.find((i) => i.assets.some((x) => x.id === id[n]));
+ok(find('SERIE_0001.jpg').assets[1].cmp.why === 'burst', 'running numbers: burst');
+ok(find('ZONE_A.jpg').assets[1].cmp.hours === 2, 'time zone: 2 hours');
+ok((await api('/api/tasks')).body.some?.((t) => /Doppelte Fotos/.test(t.title || t.name || JSON.stringify(t))) || /Doppelte Fotos/.test(JSON.stringify((await api('/api/tasks')).body)), 'in the task list');
+
+// ---- the list
+await page.waitForSelector('.dup-row');
+ok(await page.locator('.dup-row').count() === 2, 'two sure groups shown');
+const row = (n) => page.locator('.dup-row', { has: page.locator(`[data-id="${id[n]}"]`) });
+ok(/bleibt/.test(await row('FIL1.jpg').locator(`[data-id="${id['FIL1.jpg']}"] .dup-mark`).textContent()), 'the original is marked to stay');
+ok(/Album: Sommer, Haus|Album: Haus, Sommer/.test(await row('FIL1.jpg').textContent()), 'albums of the copy shown');
+ok(/stärker komprimiert/.test(await row('FIL1.jpg').textContent()), 'reason: compressed more');
+ok(/kleiner/.test(await row('WhatsBig.jpg').textContent()), 'reason: smaller');
+ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'all sure ones are ticked: ' + await page.textContent('#dup-go'));
+await page.waitForTimeout(400);
+await page.screenshot({ path: out + '/dup-list.png' });
+await page.click('[data-tab=unsure]');
+ok(await page.locator('.dup-row input:checked').count() === 0, 'nothing ticked under "Prüfen"');
+await page.waitForTimeout(400);
+await page.screenshot({ path: out + '/dup-unsure.png' });
+await row('SERIE_0001.jpg').locator('.dup-no').click();
+ok(await until(async () => await page.locator('.dup-row').count() === 5), '"Keine Duplikate" takes it off the list');
+// the draft: keep the other one, then the drafted copy is locked
+await row('DRAFT_A.jpg').locator(`[data-id="${id['DRAFT_A.jpg']}"]`).click();
+ok(/Entwurf/.test(await row('DRAFT_A.jpg').textContent()) && await row('DRAFT_A.jpg').locator('input').isDisabled(), 'a photo with a draft cannot go');
+await row('STACK_A.jpg').locator('input').click();
+ok(/^3 Kopien/.test(await page.textContent('#dup-go')), 'ticked one more: ' + await page.textContent('#dup-go'));
+await row('STACK_A.jpg').locator('input').click();
+ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'and unticked');
+await page.click('[data-tab=sure]');
+
+// ---- not without confirming, and only what was found together
+const trashed = async () => Object.values((await state()).assets).filter((a) => a.isTrashed).length - before;
+await page.click('#dup-go');
+await page.waitForSelector('#dup-confirm');
+await page.screenshot({ path: out + '/dup-confirm.png' });
+await page.click('.actions button:has-text("Abbrechen")');
+ok(await trashed() === 0, 'cancelled: nothing deleted');
+ok((await api('/api/duplicates/fix', { groups: [{ keep: id['FIL1.jpg'], trash: [id['OTHER_A.jpg']] }] })).status === 400, 'photos not found together refused');
+await api('/api/duplicates/fix', { groups: [{ keep: id['DRAFT_A.jpg'], trash: [id['DRAFT_B.jpg']] }, { keep: id['STACK_A.jpg'], trash: [id['STACK_B.jpg']] }] });
+await until(async () => !(await api('/api/duplicates')).body.fix.running);
+const f = (await api('/api/duplicates')).body.fix;
+ok(f.trashed === 0 && f.failed.length === 2 && await trashed() === 0, 'server refuses drafts and stacks too: ' + f.failed.map((x) => x.error).join(' / '));
+
+// ---- clean up
+await page.click('#dup-go');
+await page.click('#dup-confirm');
+ok(await until(async () => await trashed() === 2), 'two copies in the trash');
+await until(async () => !(await api('/api/duplicates')).body.fix.running);
+const a = (await state()).assets;
+ok(a[id['IMG_0078.jpg']].isTrashed && a[id['WhatsSmall.jpg']].isTrashed && !a[id['FIL1.jpg']].isTrashed && !a[id['WhatsBig.jpg']].isTrashed, 'the right ones');
+const kept = a[id['FIL1.jpg']];
+ok([...kept.albums].sort().join() === 'Haus,Sommer', 'albums taken over: ' + kept.albums.join());
+ok(kept.isFavorite, 'still a favourite although the copy was none');
+ok(kept.exifInfo.rating === 4 && kept.exifInfo.description === 'Am See' && kept.exifInfo.latitude === 48.1, 'rating, description, place taken over');
+ok(await until(async () => await page.locator('.dup-row').count() === 0), 'done ones are off the list');
+
+// ---- again: remembered, nothing new to compare
+await page.click('#dup-scan');
+await until(async () => { const d = (await api('/api/duplicates')).body.scan; return !d.running && d.scannedAt !== scan.scannedAt; });
+scan = (await api('/api/duplicates')).body.scan;
+ok(scan.total === 0 && !find('SERIE_0001.jpg') && !find('FIL1.jpg') && scan.items.length === 5, `second run: ${scan.items.length} groups, ignored one stays away`);
+
+// ---- phone
+const ph = await (await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })).newPage();
+ph.on('pageerror', (e) => errs.push(e.message));
+await ph.goto(base + '/#/tools/duplicates');
+await ph.click('[data-tab=unsure]');
+await ph.waitForSelector('.dup-row');
+await ph.waitForTimeout(400);
+ok(await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.dup-card')].every((c) => c.getBoundingClientRect().right <= innerWidth)), 'phone: fits the width');
+await ph.locator('.dup-row').first().scrollIntoViewIfNeeded();
+await ph.screenshot({ path: out + '/dup-phone.png' });
+ok(!errs.length, 'no page errors ' + errs.join());
+await browser.close();
