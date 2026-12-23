@@ -60,9 +60,21 @@ await upload('DRAFT_B.jpg', await jpeg(8, { q: 0.5 }), T('18'));
 await upload('STACK_A.jpg', await jpeg(9), T('19'));                    // the copy lies in a stack
 await upload('STACK_B.jpg', await jpeg(9, { q: 0.5 }), T('19'));
 await upload('STACK_B2.jpg', await jpeg(10), T('20'));
+await upload('SUB_A.jpg', await jpeg(15), T('08'));                     // the worse one is not on top of its stack
+await upload('SUB_B.jpg', await jpeg(15, { q: 0.5 }), T('08'));
+await upload('SUB_TOP.jpg', await jpeg(16), T('08', '30'));
+await put('/api/stacks', { assetIds: [id['SUB_TOP.jpg'], id['SUB_B.jpg']] }, 'POST');
+await upload('TWO_A.jpg', await jpeg(12), T('22'));                     // both in a stack of their own
+await upload('TWO_B.jpg', await jpeg(12, { q: 0.5 }), T('22'));
+await upload('TWO_A2.jpg', await jpeg(13), T('22', '40'));
+await upload('TWO_B2.jpg', await jpeg(14), T('22', '50'));
+await put('/api/stacks', { assetIds: [id['TWO_A.jpg'], id['TWO_A2.jpg']] }, 'POST');
+await put('/api/stacks', { assetIds: [id['TWO_B.jpg'], id['TWO_B2.jpg']] }, 'POST');
 await upload('LIGHT_A.jpg', await jpeg(11), T('21'));                   // edited: brighter
 await upload('LIGHT_B.jpg', await jpeg(11, { light: 1.3 }), T('21'));
 await put('/api/stacks', { assetIds: [id['STACK_B.jpg'], id['STACK_B2.jpg']] }, 'POST');
+await put('/api/albums', { albumName: 'Weihnachten', assetIds: [id['STACK_B.jpg']] }, 'POST');
+await put('/api/albums', { albumName: 'Unten', assetIds: [id['SUB_A.jpg']] }, 'POST');
 await put('/api/albums', { albumName: 'Sommer', assetIds: [id['IMG_0078.jpg']] }, 'POST');
 await put('/api/albums', { albumName: 'Haus', assetIds: [id['IMG_0078.jpg'], id['FIL1.jpg']] }, 'POST');
 await put(`/api/assets/${id['IMG_0078.jpg']}`, { rating: 4, description: 'Am See', latitude: 48.1, longitude: 11.5 });
@@ -80,8 +92,8 @@ let scan = (await api('/api/duplicates')).body.scan;
 const nameOf = Object.fromEntries(Object.entries(id).map(([n, i]) => [i, n]));
 const groups = (st) => scan.items.filter((i) => i.status === st).map((i) => i.assets.map((x) => (x.id === i.keep ? '+' : '') + nameOf[x.id]).join(' ')).sort();
 const sure = groups('sure'), unsure = groups('unsure');
-ok(sure.join('|') === '+FIL1.jpg IMG_0078.jpg|+WhatsBig.jpg WhatsSmall.jpg', 'sure: ' + sure.join(' | '));
-ok(unsure.length === 6 && ['+DRAFT_B', '+STACK_B', 'BURST', 'SERIE', 'ZONE', 'LIGHT'].every((n) => unsure.some((u) => u.includes(n))), 'unsure: ' + unsure.join(' | '));
+ok(sure.join('|') === '+FIL1.jpg IMG_0078.jpg|+TWO_A.jpg TWO_B.jpg|+WhatsBig.jpg WhatsSmall.jpg', 'sure: ' + sure.join(' | '));
+ok(unsure.length === 7 && ['+SUB_A', '+DRAFT_B', '+STACK_A', 'BURST', 'SERIE', 'ZONE', 'LIGHT'].every((n) => unsure.some((u) => u.includes(n))), 'unsure: ' + unsure.join(' | '));
 ok(![...sure, ...unsure].some((g) => /OTHER/.test(g)), 'another picture in the same second: not listed');
 const find = (n) => scan.items.find((i) => i.assets.some((x) => x.id === id[n]));
 ok(find('SERIE_0001.jpg').assets[1].cmp.why === 'burst', 'running numbers: burst');
@@ -90,7 +102,7 @@ ok((await api('/api/tasks')).body.some?.((t) => /Doppelte Fotos/.test(t.title ||
 
 // ---- the list
 await page.waitForSelector('.dup-row');
-ok(await page.locator('.dup-row').count() === 2, 'two sure groups shown');
+ok(await page.locator('.dup-row').count() === 3, 'three sure groups shown');
 const row = (n) => page.locator('.dup-row', { has: page.locator(`[data-id="${id[n]}"]`) });
 ok(/bleibt/.test(await row('FIL1.jpg').locator(`[data-id="${id['FIL1.jpg']}"] .dup-mark`).textContent()), 'the original is marked to stay');
 ok(/Album: Sommer, Haus|Album: Haus, Sommer/.test(await row('FIL1.jpg').textContent()), 'albums of the copy shown');
@@ -101,7 +113,7 @@ await page.waitForTimeout(400);
 await page.screenshot({ path: out + '/dup-list.png' });
 // ---- reasons, all / none
 const cats = () => page.$$eval('#dup-cat option', (o) => o.map((x) => x.value).join());
-ok(await cats() === ',small,quant', 'reasons of the sure ones: ' + await cats());
+ok(await cats() === ',small,quant,lock', 'reasons of the sure ones: ' + await cats());
 await page.click('#dup-none');
 ok(await page.isDisabled('#dup-go') && await page.locator('.dup-row input:checked').count() === 0, '"Keine auswählen": nothing ticked, nothing to do');
 await page.selectOption('#dup-cat', 'small');
@@ -117,19 +129,28 @@ await page.click('#dup-all');
 ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'all again');
 await page.click('[data-tab=unsure]');
 const cats2 = (await cats()).split(',');
-ok(['time', 'burst', 'other', 'better'].every((c) => cats2.includes(c)), 'reasons to check: ' + cats2.join());
+ok(['time', 'burst', 'other', 'better', 'swap'].every((c) => cats2.includes(c)), 'reasons to check: ' + cats2.join());
 ok(await page.locator('.dup-row input:checked').count() === 0, 'nothing ticked under "Prüfen"');
 await page.waitForTimeout(400);
 await page.screenshot({ path: out + '/dup-unsure.png' });
 await row('SERIE_0001.jpg').locator('.dup-no').click();
-ok(await until(async () => await page.locator('.dup-row').count() === 5), '"Keine Duplikate" takes it off the list');
+ok(await until(async () => await page.locator('.dup-row').count() === 6), '"Keine Duplikate" takes it off the list');
 // the draft: keep the other one, then the drafted copy is locked
 await row('DRAFT_A.jpg').locator(`[data-id="${id['DRAFT_A.jpg']}"]`).click();
 ok(/Entwurf/.test(await row('DRAFT_A.jpg').textContent()) && await row('DRAFT_A.jpg').locator('input').isDisabled(), 'a photo with a draft cannot go');
 await row('STACK_A.jpg').locator('input').click();
 ok(/^3 Kopien/.test(await page.textContent('#dup-go')), 'ticked one more: ' + await page.textContent('#dup-go'));
+ok(/nimmt dort seinen Platz ein/.test(await row('STACK_A.jpg').textContent()), 'says that it takes the place in the stack');
+await row('STACK_A.jpg').scrollIntoViewIfNeeded(); await page.waitForTimeout(500);
+await page.screenshot({ path: out + '/dup-swap.png' });
+await row('STACK_A.jpg').locator(`[data-id="${id['STACK_B.jpg']}"]`).click();
+ok(/^3 Kopien/.test(await page.textContent('#dup-go')) && !/nimmt dort/.test(await row('STACK_A.jpg').textContent()), 'the other way round: no exchange');
+await row('STACK_A.jpg').locator(`[data-id="${id['STACK_A.jpg']}"]`).click();
+await row('DRAFT_A.jpg').locator(`[data-id="${id['DRAFT_B.jpg']}"]`).click();
+await page.click('#dup-all');
+ok(!(await row('DRAFT_A.jpg').locator('input').isChecked()) && await row('STACK_A.jpg').locator('input').isChecked(), '"Alle auswählen" leaves out what would lose the better file');
+await page.click('#dup-none');
 await row('STACK_A.jpg').locator('input').click();
-ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'and unticked');
 await page.click('[data-tab=sure]');
 
 // ---- not without confirming, and only what was found together
@@ -140,7 +161,7 @@ await page.screenshot({ path: out + '/dup-confirm.png' });
 await page.click('.actions button:has-text("Abbrechen")');
 ok(await trashed() === 0, 'cancelled: nothing deleted');
 ok((await api('/api/duplicates/fix', { groups: [{ keep: id['FIL1.jpg'], trash: [id['OTHER_A.jpg']] }] })).status === 400, 'photos not found together refused');
-await api('/api/duplicates/fix', { groups: [{ keep: id['DRAFT_A.jpg'], trash: [id['DRAFT_B.jpg']] }, { keep: id['STACK_A.jpg'], trash: [id['STACK_B.jpg']] }] });
+await api('/api/duplicates/fix', { groups: [{ keep: id['DRAFT_A.jpg'], trash: [id['DRAFT_B.jpg']] }, { keep: id['TWO_A.jpg'], trash: [id['TWO_B.jpg']] }] });
 await until(async () => !(await api('/api/duplicates')).body.fix.running);
 const f = (await api('/api/duplicates')).body.fix;
 ok(f.trashed === 0 && f.failed.length === 2 && await trashed() === 0, 'server refuses drafts and stacks too: ' + f.failed.map((x) => x.error).join(' / '));
@@ -148,7 +169,7 @@ ok(f.trashed === 0 && f.failed.length === 2 && await trashed() === 0, 'server re
 // ---- clean up
 await page.click('#dup-go');
 await page.click('#dup-confirm');
-ok(await until(async () => await trashed() === 2), 'two copies in the trash');
+ok(await until(async () => await trashed() === 3), 'three copies in the trash');
 await until(async () => !(await api('/api/duplicates')).body.fix.running);
 const a = (await state()).assets;
 ok(a[id['IMG_0078.jpg']].isTrashed && a[id['WhatsSmall.jpg']].isTrashed && !a[id['FIL1.jpg']].isTrashed && !a[id['WhatsBig.jpg']].isTrashed, 'the right ones');
@@ -156,20 +177,30 @@ const kept = a[id['FIL1.jpg']];
 ok([...kept.albums].sort().join() === 'Haus,Sommer', 'albums taken over: ' + kept.albums.join());
 ok(kept.isFavorite, 'still a favourite although the copy was none');
 ok(kept.exifInfo.rating === 4 && kept.exifInfo.description === 'Am See' && kept.exifInfo.latitude === 48.1, 'rating, description, place taken over');
-ok(await until(async () => await page.locator('.dup-row').count() === 0), 'done ones are off the list');
+const s2 = await state(), sk = Object.values(s2.stacks).find((x) => x.assets.includes(id['STACK_B2.jpg']));
+ok(a[id['STACK_B.jpg']].isTrashed && sk.primaryAssetId === id['STACK_A.jpg'] && Object.keys(s2.stacks).length === 4, 'exchanged: the better file is on top of the stack');
+ok(a[id['STACK_A.jpg']].albums.join() === 'Weihnachten', 'and in the album of the other');
+ok(await until(async () => await page.locator('.dup-row').count() === 1), 'done ones are off the list');
 
 // ---- again: remembered, nothing new to compare
 await page.click('#dup-scan');
 await until(async () => { const d = (await api('/api/duplicates')).body.scan; return !d.running && d.scannedAt !== scan.scannedAt; });
 scan = (await api('/api/duplicates')).body.scan;
-ok(scan.compared === 0 && !find('SERIE_0001.jpg') && !find('FIL1.jpg') && scan.items.length === 5, `second run: ${scan.items.length} groups, ignored one stays away`);
+ok(scan.compared === 0 && !find('SERIE_0001.jpg') && !find('FIL1.jpg') && scan.items.length === 6, `second run: ${scan.items.length} groups, ignored one stays away`);
 
 // ---- stopping ends the run, the list stays usable
 await api('/api/duplicates/scan', {}); await api('/api/duplicates/stop', {});
 ok(await until(async () => !(await api('/api/duplicates')).body.scan.running) && !(await api('/api/duplicates')).body.scan.error, 'stopped');
 await api('/api/duplicates/scan', {});
 await until(async () => !(await api('/api/duplicates')).body.scan.running);
-ok((await api('/api/duplicates')).body.scan.items.length === 5, 'and searched again');
+ok((await api('/api/duplicates')).body.scan.items.length === 6, 'and searched again');
+await api('/api/duplicates/fix', { groups: [{ keep: id['SUB_A.jpg'], trash: [id['SUB_B.jpg']] }] });
+await until(async () => !(await api('/api/duplicates')).body.fix.running);
+{
+  const s = await state(), k = Object.values(s.stacks).find((x) => x.assets.includes(id['SUB_A.jpg']));
+  ok(k?.primaryAssetId === id['SUB_TOP.jpg'] && s.assets[id['SUB_B.jpg']].isTrashed, 'exchanged below the top: the top photo stays on top');
+  ok(s.assets[id['SUB_TOP.jpg']].albums.join() === 'Unten' && !s.assets[id['SUB_A.jpg']].albums.length, 'and only the top one is in the album');
+}
 
 // ---- another tool and back while something runs: the progress goes on (all tools with a search)
 for (const [tool, path] of [['duplicates', '/api/duplicates'], ['fakeraw', '/api/fakeraw'], ['rotation', '/api/rotation'], ['import', '/api/import']]) {

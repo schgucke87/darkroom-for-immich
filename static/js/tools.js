@@ -1187,11 +1187,11 @@ export function initTools(ctx) {
 
   // ------------------------------------------------------------------ tool: the same shot twice
   const DUP_WHY = { turned: 'gedreht', crop: 'anderer Ausschnitt', flat: 'zu wenig zu erkennen für einen sicheren Vergleich',
-    differs: 'nicht genau gleich – Serienbild oder bearbeitet?', better: 'gleiches Bild und die bessere Datei, aber die andere ist gesperrt', burst: 'fortlaufende Dateinamen – Serienbild?' };
+    differs: 'nicht genau gleich – Serienbild oder bearbeitet?', better: 'gleiches Bild und die bessere Datei, aber die andere ist gesperrt', swap: '', burst: 'fortlaufende Dateinamen – Serienbild?' };
   // the reasons to narrow the list down by (a group can have several)
   const DUP_CATS = {
     sure: [['maker', 'Neu gespeichert, Kameradaten fehlen'], ['small', 'Kleinere Auflösung'], ['quant', 'Stärker komprimiert'], ['same', 'Kaum ein Unterschied'], ['lock', 'Gesperrt (Stapel, Versionen …)']],
-    unsure: [['name', 'Gleicher Dateiname – bearbeitet?'], ['near', 'Fast gleich'], ['time', 'Andere Uhrzeit (Zeitzone)'], ['crop', 'Anderer Ausschnitt'], ['turned', 'Gedreht'],
+    unsure: [['swap', 'Bessere Datei gehört in den Stapel (Tausch)'], ['name', 'Gleicher Dateiname – bearbeitet?'], ['near', 'Fast gleich'], ['time', 'Andere Uhrzeit (Zeitzone)'], ['crop', 'Anderer Ausschnitt'], ['turned', 'Gedreht'],
       ['burst', 'Fortlaufende Dateinamen – Serienbild?'], ['other', 'Deutlich verschieden – Serienbild?'], ['better', 'Bessere Datei, andere gesperrt'], ['flat', 'Zu wenig zu erkennen'], ['lock', 'Gesperrt (Stapel, Versionen …)']],
   };
   // IMG_1234.JPG, IMG_E1234.HEIC, IMG_1234 (1).jpg, IMG_1234-edited.jpg: the same name
@@ -1200,7 +1200,7 @@ export function initTools(ctx) {
     const k = it.assets.find((x) => x.id === it.keep) || it.assets[0], out = new Set(), px = (x) => (x.w || 0) * (x.h || 0);
     for (const x of it.assets) {
       if (x === k) continue;
-      if (x.lock) out.add('lock');
+      if (x.lock && !(x.swap && !k.stackId)) out.add('lock');
       if (it.status === 'sure') {
         const n = out.size;
         if (k.maker && !x.maker) out.add('maker');
@@ -1208,7 +1208,7 @@ export function initTools(ctx) {
         if (out.size === n) out.add('same');
       } else {
         const c = x.cmp || {};
-        out.add(c.why !== 'differs' ? c.why || 'other' : dupName(x.name) === dupName(k.name) ? 'name' : c.block <= 10 && c.shift <= 0.5 ? 'near' : 'other');
+        out.add(c.why !== 'differs' ? c.why || 'same' : dupName(x.name) === dupName(k.name) ? 'name' : c.block <= 10 && c.shift <= 0.5 ? 'near' : 'other');
       }
     }
     return out;
@@ -1220,7 +1220,20 @@ export function initTools(ctx) {
     state: { data: null, off: new Set(), on: new Set(), keep: {}, tab: 'sure', cat: { sure: '', unsure: '' }, max: DUP_PAGE, timer: null },
     key: (it) => it.assets.map((x) => x.id).join(),
     keepOf(it) { return this.state.keep[this.key(it)] || it.keep; },
-    going(it) { return it.assets.filter((x) => x.id !== this.keepOf(it) && !x.lock); },
+    /** what would go: not the locked ones; one in a stack only when the one that stays can take its place there */
+    going(it) {
+      const keep = this.keepOf(it);
+      let free = !it.assets.find((x) => x.id === keep)?.stackId;
+      return it.assets.filter((x) => {
+        if (x.id === keep) return false;
+        if (!x.lock) return true;
+        if (!x.swap || !free) return false;
+        free = false; // one place only
+        return true;
+      });
+    },
+    /** the better file would go, the worse one is locked: not with "Alle auswählen" */
+    wrong(it) { return this.keepOf(it) === it.keep && it.assets.some((x) => x.cmp?.why === 'better'); },
     // sure ones are ticked from the start
     picked(it) { const k = this.key(it), st = this.state; return !!this.going(it).length && (it.status === 'sure' ? !st.off.has(k) : st.on.has(k)); },
 
@@ -1289,9 +1302,10 @@ export function initTools(ctx) {
       cat.value = st.cat[st.tab];
       cat.addEventListener('change', () => { st.cat[st.tab] = cat.value; st.max = DUP_PAGE; this.render(); });
       const can = items.filter((it) => this.going(it).length), nOn = can.filter((it) => this.picked(it)).length;
-      const pickBtn = (id, label, on, off) => { const b = h('button', { class: 'small', id, disabled: off || busy }, label); b.addEventListener('click', () => { this.pick(can, on); this.render(); }); return b; };
+      const good = can.filter((it) => !this.wrong(it));
+      const pickBtn = (id, label, on, off) => { const b = h('button', { class: 'small', id, disabled: off || busy }, label); b.addEventListener('click', () => { this.pick(on ? good : can, on); this.render(); }); return b; };
       const pickBar = inTab.length ? h('div', { class: 'dup-pick' }, cat, h('span', { class: 'muted' }, `${nf(nOn)} von ${nf(items.length)} angehakt`),
-        pickBtn('dup-all', 'Alle auswählen', true, nOn === can.length), pickBtn('dup-none', 'Keine auswählen', false, !nOn)) : '';
+        pickBtn('dup-all', 'Alle auswählen', true, good.every((it) => this.picked(it))), pickBtn('dup-none', 'Keine auswählen', false, !nOn)) : '';
       const list = h('div', { class: 'dup-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
       if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${scan.done.toLocaleString('de-DE')} von ${scan.total.toLocaleString('de-DE')}` : ''}`,
@@ -1317,7 +1331,7 @@ export function initTools(ctx) {
     },
 
     row(it) {
-      const st = this.state, k = this.key(it), keep = this.keepOf(it), on = this.picked(it);
+      const st = this.state, k = this.key(it), keep = this.keepOf(it), on = this.picked(it), goes = new Set(this.going(it).map((x) => x.id));
       const cb = h('input', { type: 'checkbox', checked: on, disabled: !this.going(it).length, 'aria-label': 'Aufräumen' });
       cb.addEventListener('change', () => { this.pick([it], cb.checked); this.render(); });
       const maxPx = Math.max(...it.assets.map((x) => (x.w || 0) * (x.h || 0))), maker = it.assets.some((x) => x.maker);
@@ -1329,15 +1343,15 @@ export function initTools(ctx) {
         else if (x.quant > quant * 1.1) tags.push('stärker komprimiert');
         if (x.live) tags.push('Live-Foto');
         if (x.archived) tags.push('archiviert');
-        const card = h('button', { class: 'dup-card' + (stays ? ' keep' : x.lock ? ' lock' : on ? ' go' : ''), 'data-id': x.id, title: stays ? 'Dieses Foto bleibt' : 'Dieses Foto behalten' },
+        const card = h('button', { class: 'dup-card' + (stays ? ' keep' : !goes.has(x.id) ? ' lock' : on ? ' go' : ''), 'data-id': x.id, title: stays ? 'Dieses Foto bleibt' : 'Dieses Foto behalten' },
           h('img', { src: `/api/thumb/${x.id}`, class: 'imp-zoom', 'data-big': `/api/thumb/${x.id}?size=preview`, 'data-cap': x.name, loading: 'lazy', alt: '' }),
           h('span', { class: 'dup-info' },
-            h('span', { class: 'dup-mark' }, stays ? '✓ bleibt' : x.lock ? 'bleibt auch' : on ? '🗑 Papierkorb' : 'Kopie'),
+            h('span', { class: 'dup-mark' }, stays ? '✓ bleibt' : !goes.has(x.id) ? 'bleibt auch' : on ? '🗑 Papierkorb' : 'Kopie'),
             h('b', {}, x.name),
             h('span', { class: 'muted' }, [x.w && x.h ? `${x.w} × ${x.h}` : '', fmtBytes(x.size)].filter(Boolean).join(' · ')),
             tags.length ? h('span', {}, tags.join(' · ')) : '',
             h('span', { class: 'muted' }, [x.fav ? '♥' : '', x.rating > 0 ? '★'.repeat(x.rating) : '', x.albums?.length ? `Album: ${x.albums.join(', ')}` : ''].filter(Boolean).join(' · ')),
-            x.lock ? h('span', { class: 'warn' }, x.lock) : '',
+            goes.has(x.id) && x.swap ? h('span', { class: 'dup-swap' }, '⇄ liegt in einem Stapel – das bleibende Foto nimmt dort seinen Platz ein') : x.lock ? h('span', { class: 'warn' }, x.lock) : '',
             x.cmp?.why && !stays ? h('span', { class: 'warn' }, x.cmp.why === 'time' ? `gleiches Bild, Uhrzeit ${x.cmp.hours} Std. anders` : DUP_WHY[x.cmp.why] || '') : ''));
         card.addEventListener('click', () => { st.keep[k] = x.id; this.render(); });
         return card;
@@ -1362,13 +1376,14 @@ export function initTools(ctx) {
           modal(null); this.render(); this.poll();
         } catch (e) { toast('Fehler: ' + e.message, { error: true, ms: 8000 }); go.disabled = cancel.disabled = false; }
       });
-      const unsure = sel.filter((it) => it.status !== 'sure').length;
+      const unsure = sel.filter((it) => it.status !== 'sure').length, swaps = files.filter((x) => x.swap).length;
       const view = new Set(this.shown()), hidden = this.state.cat[this.state.tab] ? sel.filter((it) => it.status === this.state.tab && !view.has(it)).length : 0;
       modal([h('h3', {}, `${files.length} ${files.length === 1 ? 'Kopie' : 'Kopien'} in den Papierkorb?`),
         h('ul', { class: 'hint' },
           h('li', {}, 'Von jeder Aufnahme bleibt das mit „bleibt“ markierte Foto.'),
           h('li', {}, 'Es bekommt vorher die Alben, Freigaben, Stichwörter und – wo es selbst nichts hat – Favorit, Bewertung, Beschreibung und Ort der Kopie.'),
           h('li', {}, 'Die Kopien liegen danach im Immich-Papierkorb und lassen sich dort wiederherstellen, bis er geleert wird.'),
+          swaps ? h('li', {}, h('b', {}, `${swaps}× Tausch im Stapel`), ': Das bleibende Foto nimmt dort den Platz der Kopie ein.') : '',
           hidden ? h('li', {}, h('b', {}, `${hidden} ${hidden === 1 ? 'Paar zeigt' : 'Paare zeigt'} der Filter gerade nicht`), ' – auch sie sind angehakt.') : '',
           unsure ? h('li', {}, h('b', {}, `${unsure} davon aus „Prüfen“`), ' – hier sind die Bilder nicht genau gleich.') : ''),
         h('div', { class: 'actions' }, cancel, go)]);

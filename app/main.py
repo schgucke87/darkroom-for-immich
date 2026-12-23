@@ -5526,18 +5526,13 @@ def _in_stack(n: int) -> str:
 
 
 async def _dup_lock(asset_id: str, a: dict) -> str | None:
-    """why this file must not go (None: it may)"""
+    """why this file must not go (None: it may; for stacks see _dup_merge)"""
     if a.get("libraryId"):
         return "liegt in einer externen Bibliothek"
     if await _live_versions(await immich.get_metadata(asset_id, META_KEY) or {}):
         return "hat gespeicherte Darkroom-Versionen"
     if _draft_path(asset_id).exists():
         return "hat ungespeicherte Änderungen (Entwurf)"
-    sid = (a.get("stack") or {}).get("id")
-    if sid:
-        rest = [m for m in (await immich.stack(sid)).get("assets") or [] if m["id"] != asset_id and not m.get("isTrashed")]
-        if rest:
-            return _in_stack(len(rest))
     return None
 
 
@@ -5557,7 +5552,7 @@ async def _dup_details(x: dict):
     elif _draft_path(x["id"]).exists():
         x["lock"] = "hat ungespeicherte Änderungen (Entwurf)"
     elif n > 1:
-        x["lock"] = _in_stack(n - 1)
+        x["lock"], x["swap"] = _in_stack(n - 1), True  # goes only if the one that stays can take its place
     if x["ext"] in ("jpg", "jpeg"):
         if x["id"] not in dup_scan.facts:
             dup_scan.facts[x["id"]] = await asyncio.to_thread(DU.file_facts, await immich.head_bytes(x["id"], DU.HEAD))
@@ -5602,6 +5597,16 @@ async def _dup_merge(keep: str, src: str):
         return
     if why := await _dup_lock(src, s):
         raise HTTPException(409, f"„{s.get('originalFileName')}“ {why}")
+    # in a stack with others: the one that stays takes its place there
+    order, sid = [], (s.get("stack") or {}).get("id")
+    if sid:
+        st = await immich.stack(sid)
+        rest = [m["id"] for m in st.get("assets") or [] if m["id"] != src and not m.get("isTrashed")]
+        if rest:
+            if (k.get("stack") or {}).get("id"):
+                raise HTTPException(409, f"„{s.get('originalFileName')}“ {_in_stack(len(rest))}, das bleibende Foto ebenfalls")
+            top = st.get("primaryAssetId")
+            order = [top, keep, *(i for i in rest if i != top), src] if top in rest else [keep, *rest, src]
     await immich.copy_asset(src, keep, favorite=False)  # albums, shared links (a favourite would be switched off by one that is none)
     kx, sx = k.get("exifInfo") or {}, s.get("exifInfo") or {}
     upd = {}
@@ -5627,6 +5632,15 @@ async def _dup_merge(keep: str, src: str):
     sid = (k.get("stack") or {}).get("id")
     if sid and have:  # in a stack only the photo on top is in albums
         await _move_albums([keep], (await immich.stack(sid)).get("primaryAssetId"))
+    if order:
+        # one step for Immich: the old stack (its top photo is among them) becomes the new one; the
+        # copy stays in it, so it returns there when restored from the trash
+        new = await immich.create_stack(order)
+        got = await immich.stack(new["id"])
+        if got.get("primaryAssetId") != order[0] or not set(order) <= {m["id"] for m in got.get("assets") or []}:
+            raise HTTPException(502, "Der Stapel ließ sich nicht umbauen")
+        if order[0] != keep:
+            await _move_albums([keep], order[0])
     await immich.trash([src])
 
 

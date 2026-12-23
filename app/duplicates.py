@@ -100,10 +100,11 @@ _COPY_EXT = {"heic": 2, "heif": 2, "jpg": 1, "jpeg": 1}  # a phone's HEIC is the
 
 
 def rank(x: dict) -> tuple:
-    """the bigger, the better: locked ones (versions, drafts, stacks) must stay; then resolution, a live
+    """the bigger, the better: locked ones (versions, drafts) must stay - not those in a
+    stack ("swap"): the better file can take their place there; then resolution, a live
     photo, the original's format, the camera's own data, finer compression, the bigger file"""
     px = (x.get("w") or 0) * (x.get("h") or 0)
-    return (bool(x.get("lock")), round(np.log(px + 1) / 0.03), bool(x.get("live")), 3 if x["raw"] else _COPY_EXT.get(x["ext"], 0),
+    return (bool(x.get("lock")) and not x.get("swap"), round(np.log(px + 1) / 0.03), bool(x.get("live")), 3 if x["raw"] else _COPY_EXT.get(x["ext"], 0),
             bool(x.get("maker")), -(x.get("quant") or 9999), x.get("size") or 0, x["id"])
 
 
@@ -141,8 +142,26 @@ class Scan:
             if d.get("v") == VERSION:
                 self.pairs = d.get("pairs") or {}
                 self.facts = d.get("facts") or {}
+            for it in self.state["items"]:
+                self._upgrade(it)
         except Exception:
             pass
+
+    @staticmethod
+    def _upgrade(it: dict):
+        """results from before files in a stack could be exchanged: the better file stays"""
+        for x in it["assets"]:
+            if (x.get("lock") or "").startswith("liegt in einem Stapel"):
+                x["swap"] = True
+        k = next(x for x in it["assets"] if x["id"] == it["keep"])
+        best = max(it["assets"], key=rank)
+        if k.get("swap") and not k.get("cmp") and best is not k and not best.get("stackId") and (best.get("cmp") or {}).get("why") == "better":
+            k["cmp"] = best.pop("cmp") | {"why": "swap"}
+            for x in it["assets"]:
+                if (x.get("cmp") or {}).get("why") == "better":
+                    x["cmp"]["why"] = None
+            it["keep"] = best["id"]
+            it["assets"] = [best] + [x for x in it["assets"] if x is not best]
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -272,11 +291,17 @@ class Scan:
                     k = left.pop(0)
                     part = [x | {"cmp": links[k["id"]][x["id"]]} for x in left if links[k["id"]].get(x["id"], {}).get("status") == status
                             and not (x.get("stackId") and x.get("stackId") == k.get("stackId"))]
-                    if status == SAME and k.get("lock") and any(rank(x)[1:] > rank(k)[1:] for x in part):
+                    if status == SAME and k.get("lock") and not k.get("swap") and any(rank(x)[1:] > rank(k)[1:] for x in part):
                         # the worse file stays only because it must: nothing to tick beforehand
                         for x in part:
                             if rank(x)[1:] > rank(k)[1:]:
                                 x["cmp"] = x["cmp"] | {"why": "better"}
+                        items.append({"status": MAYBE, "keep": k["id"], "time": k["time"], "assets": [k, *part]})
+                    elif status == SAME and not k.get("stackId") and any(x.get("swap") for x in part):
+                        # the better one takes the place of the other in its stack: shown to the user first
+                        for x in part:
+                            if x.get("swap"):
+                                x["cmp"] = x["cmp"] | {"why": "swap"}
                         items.append({"status": MAYBE, "keep": k["id"], "time": k["time"], "assets": [k, *part]})
                     elif part:
                         items.append({"status": status, "keep": k["id"], "time": k["time"], "assets": [k, *part]})

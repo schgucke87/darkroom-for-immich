@@ -1594,3 +1594,4 @@ body:not(.mobile) #filter-sum:not(:empty) { flex-basis: 200px; }
 body.mobile .dup-card img { width: 96px; height: 96px; }
 .dup-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; }
 .dup-pick select { max-width: 100%; }
+.dup-swap { color: var(--accent2); }

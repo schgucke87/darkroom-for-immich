@@ -1031,8 +1031,12 @@ Dateien ab, die Byte für Byte gleich sind.
 - **Aufräumen:** Das bleibende Foto bekommt Alben, Freigaben und Stichwörter der Kopie und – wo es selbst nichts
   hat – Favorit, Bewertung, Beschreibung und Ort. Erst wenn die Alben nachweislich übernommen sind, kommt die Kopie
   in den Immich-Papierkorb.
+- **Tausch im Stapel:** Liegt die schlechtere Datei in einem Stapel (z. B. mit dem RAW) und die bessere einzeln,
+  nimmt die bessere deren Platz im Stapel ein – obenauf, wenn die alte obenauf lag. Solche Paare stehen unter
+  „Prüfen“ (Grund „Bessere Datei gehört in den Stapel“). Wird die alte Datei aus dem Papierkorb wiederhergestellt,
+  liegt sie wieder in diesem Stapel.
 - Nie gelöscht werden Fotos mit gespeicherten Darkroom-Versionen oder Entwürfen, aus externen Bibliotheken
-  und aus Stapeln, deren übrige Fotos bleiben. RAW und JPEG derselben Aufnahme gelten nicht als doppelt.
+  und – wenn beide in verschiedenen Stapeln liegen – aus Stapeln. RAW und JPEG derselben Aufnahme gelten nicht als doppelt.
 
 Ergebnisse stehen in `/data/duplicates.json`; ein neuer Durchlauf vergleicht nur neue Fotos.
 API: `GET /api/duplicates`, `POST /api/duplicates/scan`, `/stop`, `/ignore` (`{ids}`), `/fix` (`{groups: [{keep, trash: [ids]}]}`).
