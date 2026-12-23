@@ -4,7 +4,7 @@ import { initTools, fmtBytes } from './tools.js';
 import { initUpload } from './upload.js';
 import { initAlbumList } from './albumlist.js';
 import { initAlbumFilter } from './albumfilter.js';
-import { initAlbumPane } from './albumpane.js';
+import { initAlbumPane, SORTS as ALBUM_SORTS } from './albumpane.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
@@ -487,17 +487,23 @@ $('#side-album-search').addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- albums view (own tab, like the Immich app)
 const goneAlbums = new Map(); // deleted here -> the album it was merged into, or null
-const albumList = initAlbumList({
+const albumActs = {
   $, h, api, toast, modal, albums: () => S.albums, open: openAlbum, reload: loadAlbums,
   gone: (ids, to) => {
     for (const id of ids) goneAlbums.set(id, to);
     for (const [k, v] of goneAlbums) if (ids.includes(v)) goneAlbums.set(k, to); // merged on: straight to the last one
     // the photos behind this tab are of an album that is gone or has grown
     if (ids.includes(S.lib.albumId)) { S.lib.albumId = null; S.lib.stale = true; renderAlbumChip(); $('#collections li[data-coll="all"]').classList.add('active'); } else if (ids.length) S.lib.stale = true;
+    // changed from the pane beside the photos: these follow at once
+    if (S.view !== 'library') return;
+    const open = /^#\/album\/([^/]+)/.exec(location.hash)?.[1];
+    if (open && goneAlbums.has(open)) location.hash = goneAlbums.get(open) ? `#/album/${goneAlbums.get(open)}` : '#/';
+    else if (S.lib.albumId ? S.lib.albumId === to : S.lib.filters.notInAlbum) { S.lib.stale = false; loadGrid(true); }
   },
-});
+};
+const albumList = initAlbumList({ ...albumActs, grid: '#album-grid', pre: 'alb', sortKey: 'darkroom-album-sort' });
 const albumPane = initAlbumPane({
-  $, h, api, toast, toastAction: actionToast, modal, S, settings: () => settings, store: () => storeSettings(), open: openAlbum, icon: albumList.icon,
+  $, h, api, toast, toastAction: actionToast, modal, S, settings: () => settings, store: () => storeSettings(), open: openAlbum, badge: albumList.badge, listActs: albumActs,
   syncPicked: () => syncPicked(), takeOut: takeOutOfGrid,
   unsorted: (on) => { setFilters({ ...S.lib.filters, notInAlbum: on }); if (!$('#filter-panel').classList.contains('hidden')) renderFilterPanel(); },
 });
@@ -515,6 +521,8 @@ function renderAlbumsView() {
   $$('#album-view-switch button').forEach((b) => b.classList.toggle('active', (b.dataset.aview === 'list') === asList));
   grid.classList.toggle('list', asList);
   $('.albums-bar .size-ctl').classList.toggle('hidden', asList);
+  $('#album-sort').classList.toggle('hidden', asList); // the list has its column heads
+  $('#album-sort').value = settings.albumTileSort in ALBUM_SORTS ? settings.albumTileSort : 'updated';
   if (!S.albums) { grid.innerHTML = '<div class="grid-more"><span class="spinner"></span></div>'; loadAlbums(); return; }
   const q = ($('#album-search').value || '').trim().toLowerCase();
   const list = albumFilter.apply(S.albums.filter((a) => !q || (a.name || '').toLowerCase().includes(q)));
@@ -523,6 +531,7 @@ function renderAlbumsView() {
   if (!list.length) { grid.append(h('div', { class: 'grid-more' }, S.albums.length ? 'Kein Album gefunden' : 'Noch keine Alben in Immich',
     albumFilter.count() ? h('button', { class: 'small', style: 'margin-left:10px', onclick: albumFilter.reset }, 'Filter zurücksetzen') : null)); if (asList && !S.albums.length) albumList.clear(); return; }
   if (asList) { albumList.render(list); return; }
+  list.sort(ALBUM_SORTS[$('#album-sort').value]);
   for (const a of list) {
     const card = h('button', { class: 'album-card' + (S.lib.albumId === a.id ? ' active' : ''), 'data-album': a.id, title: a.name || '' },
       h('span', { class: 'album-cover' }, a.thumb ? h('img', { src: thumbSrc(a.thumb, 'album'), alt: '', loading: 'lazy' }) : null, albumList.badge(a)),
@@ -532,6 +541,7 @@ function renderAlbumsView() {
     grid.append(card);
   }
 }
+$('#album-sort').addEventListener('change', (e) => { settings.albumTileSort = e.target.value; storeSettings(); renderAlbumsView(); });
 $('#album-search').addEventListener('input', debounce(renderAlbumsView, 150));
 function openAlbum(id) {
   location.hash = `#/album/${id}`; // own history entry: the back gesture returns to where the album was opened

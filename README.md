@@ -299,7 +299,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   dem Zusammenführen), *Leere Alben* und *Fotos von einem Tag*. Neben „Alben“ steht dann z. B. „12 von 80“; nach dem
   Neuladen der Seite ist der Filter wieder aus.
 - **Fotos in Alben ziehen** (Computer): Der Knopf mit der geteilten Fläche über den Fotos öffnet rechts einen
-  Albenbereich (Breite an der Trennlinie ziehbar; sortierbar nach Name, Änderung, Anzahl oder neuesten Fotos). Ein Foto mit der Maus auf ein Album ziehen ordnet es
+  Albenbereich (Breite an der Trennlinie ziehbar; dieselbe Ansicht wie im Alben-Tab,
+  mit Kacheln, Liste, Filter, Sortieren, Mehrfachauswahl, Umbenennen, Teilen, Zusammenführen und Löschen). Ein Foto mit der Maus auf ein Album ziehen ordnet es
   zu; ist es markiert, kommen alle markierten mit. Ziele sind auch **+ Neues Album** und die Alben in der
   Seitenleiste. Statt zu ziehen geht auch das **+** auf einem Album, wenn Fotos markiert sind. *Rückgängig* in der Meldung nimmt
   genau die eben hinzugefügten Fotos wieder heraus, Esc bricht das Ziehen ab. Mit **Nur Fotos ohne Album**

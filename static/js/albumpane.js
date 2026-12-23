@@ -2,11 +2,12 @@
 // ticked one takes all ticked ones along) onto an album there, or onto one in the list at the left.
 // Own dragging with pointer events: the wheel still scrolls the albums while something is held.
 import { initAlbumFilter } from './albumfilter.js';
+import { initAlbumList } from './albumlist.js';
 
 const MIN_W = 260, DEF_W = 380;
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'de', { numeric: true, sensitivity: 'base' });
 const latest = (k) => (a, b) => (b[k] || '').localeCompare(a[k] || '') || byName(a, b);
-const SORTS = { name: byName, updated: latest('updated'), newest: latest('end'),
+export const SORTS = { name: byName, updated: latest('updated'), newest: latest('end'),
   most: (a, b) => (b.count || 0) - (a.count || 0) || byName(a, b), least: (a, b) => (a.count || 0) - (b.count || 0) || byName(a, b) };
 
 export function initAlbumPane(ctx) {
@@ -19,6 +20,17 @@ export function initAlbumPane(ctx) {
   const locked = (a) => a.role === 'viewer'; // shared with me to look at only
 
   const filter = initAlbumFilter({ $, h, albums: () => S.albums, changed: () => render(), id: 'pane-filter', pre: 'pf' });
+
+  const plus = (a) => {
+    if (locked(a) || S.lib.albumId === a.id) return null;
+    const label = `Ausgewählte Fotos zu „${nameOf(a)}“ hinzufügen`;
+    const b = h('button', { class: 'small pt-add', title: label, 'aria-label': label }, '+');
+    b.addEventListener('click', (e) => { e.stopPropagation(); put(a, [...S.sel]); });
+    return b;
+  };
+  // as a list: the same as in the Alben tab (sorting, ticks, rename, share, merge, delete)
+  const list = initAlbumList({ ...ctx.listActs, grid: '#pane-albums', pre: 'pal', sortKey: 'darkroom-pane-sort', extra: plus });
+  const asList = () => ctx.settings().albumPaneView === 'list';
 
   // ---------------------------------------------------------------- the pane
   function width(w) {
@@ -33,28 +45,34 @@ export function initAlbumPane(ctx) {
     width(ctx.settings().albumPaneW || DEF_W);
     const so = ctx.settings().albumPaneSort;
     $('#pane-sort').value = so in SORTS ? so : 'name';
+    const size = +ctx.settings().albumPaneSize || 100;
+    $('#pane-size').value = size;
+    grid.style.setProperty('--ps', size / 100);
+    document.querySelectorAll('#pane-view-switch button').forEach((x) => x.classList.toggle('active', (x.dataset.pview === 'list') === asList()));
+    grid.classList.toggle('list', asList());
+    $('#pane-sort').classList.toggle('hidden', asList());
+    $('#pane-size-ctl').classList.toggle('hidden', asList());
     render();
   }
   function tile(a) {
     const here = S.lib.albumId === a.id;
-    const add = h('button', { class: 'small pt-add', title: `Ausgewählte Fotos zu „${nameOf(a)}“ hinzufügen`, 'aria-label': `Ausgewählte Fotos zu „${nameOf(a)}“ hinzufügen` }, '+');
-    add.addEventListener('click', () => put(a, [...S.sel]));
     const open = h('button', { class: 'pt-open', title: `„${nameOf(a)}“ öffnen` },
-      h('span', { class: 'pt-cover' }, a.thumb ? h('img', { src: `/api/thumb/${a.thumb}`, alt: '', loading: 'lazy', draggable: 'false' }) : null),
+      h('span', { class: 'pt-cover' }, a.thumb ? h('img', { src: `/api/thumb/${a.thumb}`, alt: '', loading: 'lazy', draggable: 'false' }) : null, ctx.badge(a)),
       h('span', { class: 'pt-name' }, nameOf(a)),
-      h('span', { class: 'pt-count muted' }, a.shared ? ctx.icon() : null, nPhotos(a.count ?? 0)));
+      h('span', { class: 'pt-count muted' }, nPhotos(a.count ?? 0)));
     open.addEventListener('click', () => ctx.open(a.id));
-    return h('div', { class: 'pane-tile' + (here ? ' here' : '') + (locked(a) ? ' locked' : ''), 'data-album': a.id, title: locked(a) ? 'Dieses Album darfst du nur ansehen' : null }, open, locked(a) || here ? null : add);
+    return h('div', { class: 'pane-tile' + (here ? ' here' : '') + (locked(a) ? ' locked' : ''), 'data-album': a.id, title: locked(a) ? 'Dieses Album darfst du nur ansehen' : null }, open, plus(a));
   }
   function render() {
     if (!on()) return;
     const q = $('#pane-search').value.trim().toLowerCase();
     const all = S.albums || [];
-    const list = filter.apply(all.filter((a) => !q || (a.name || '').toLowerCase().includes(q)));
-    $('#pane-count').textContent = list.length < all.length ? `${list.length} von ${all.length}` : '';
-    list.sort(SORTS[$('#pane-sort').value] || SORTS.name);
+    const found = filter.apply(all.filter((a) => !q || (a.name || '').toLowerCase().includes(q)));
+    $('#pane-count').textContent = found.length < all.length ? `${found.length} von ${all.length}` : '';
+    if (!asList()) found.sort(SORTS[$('#pane-sort').value] || SORTS.name);
     const top = grid.scrollTop;
-    grid.replaceChildren(...(list.length ? list.map(tile) : [h('div', { class: 'muted pane-none' }, all.length ? 'Kein Album gefunden' : 'Noch keine Alben', filter.count() ? h('div', {}, h('button', { class: 'small', onclick: filter.reset }, 'Filter zurücksetzen')) : null)]));
+    if (asList() && found.length) list.render(found);
+    else grid.replaceChildren(...(found.length ? found.map(tile) : [h('div', { class: 'muted pane-none' }, all.length ? 'Kein Album gefunden' : 'Noch keine Alben', filter.count() ? h('div', {}, h('button', { class: 'small', onclick: filter.reset }, 'Filter zurücksetzen')) : null)]));
     grid.scrollTop = top;
     if (drag?.live) hover(drag.x, drag.y);
   }
@@ -65,14 +83,14 @@ export function initAlbumPane(ctx) {
   }
 
   // ---------------------------------------------------------------- photos into an album
-  let busy = 0;
   async function put(a, ids) {
     if (!ids.length || locked(a)) return;
     const n = ids.length;
     mark(a.id, 'busy');
-    busy += 1;
+    const slow = setTimeout(() => toast(`${nPhotos(n)}: wird zu „${nameOf(a)}“ hinzugefügt …`, { ms: 60000 }), 700); // e.g. behind many thumbnails
     try {
       const r = await api('/api/albums/add', { method: 'POST', json: { ids, albumId: a.id } });
+      clearTimeout(slow);
       done(ids, r.refused);
       flash(a.id);
       if (r.refused?.length) { toast(`${nPhotos(r.refused.length)} nahm Immich nicht in „${nameOf(a)}“ auf (${nPhotos(r.count)} hinzugefügt).`, { error: true, ms: 9000 }); return; }
@@ -87,9 +105,9 @@ export function initAlbumPane(ctx) {
       });
     } catch (e) {
       toast(`Nicht zu „${nameOf(a)}“ hinzugefügt: ${e.message}`, { error: true, ms: 9000 });
-    } finally { busy -= 1; mark(a.id, 'busy', false); }
+    } finally { clearTimeout(slow); mark(a.id, 'busy', false); }
   }
-  const mark = (id, cls, yes = true) => document.querySelectorAll(`[data-album="${id}"]`).forEach((e) => { if (e.matches('.pane-tile, #albums li')) e.classList.toggle(cls, yes); });
+  const mark = (id, cls, yes = true) => document.querySelectorAll(`[data-album="${id}"]`).forEach((e) => { if (e.matches('.pane-tile, #pane-albums .al-row, #albums li')) e.classList.toggle(cls, yes); });
   function flash(id) { mark(id, 'got'); setTimeout(() => mark(id, 'got', false), 900); }
   /** the photos are placed: no longer ticked (the selection mode stays for the next ones) */
   function done(ids, refused = []) {
@@ -132,7 +150,7 @@ export function initAlbumPane(ctx) {
 
   // ---------------------------------------------------------------- dragging
   let drag = null; // { id, x0, y0, x, y, live, ids, ghost, target }
-  const TARGET = '.pane-tile, #pane-new, #albums li[data-album]';
+  const TARGET = '.pane-tile, #pane-albums .al-row, #pane-new, #albums li[data-album]';
   function hover(x, y) {
     const t = document.elementFromPoint(x, y)?.closest(TARGET) || null;
     const a = t?.dataset.album ? byId(t.dataset.album) : null;
@@ -212,6 +230,13 @@ export function initAlbumPane(ctx) {
   $('#pane-search').addEventListener('input', render);
   $('#pane-search').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; render(); } });
   $('#pane-sort').addEventListener('change', () => { store('albumPaneSort', $('#pane-sort').value); render(); });
+  $('#pane-size').addEventListener('input', (e) => { store('albumPaneSize', +e.target.value); grid.style.setProperty('--ps', e.target.value / 100); });
+  document.querySelectorAll('#pane-view-switch button').forEach((b) => b.addEventListener('click', () => {
+    if ((b.dataset.pview === 'list') === asList()) return;
+    store('albumPaneView', b.dataset.pview);
+    list.clear();
+    apply();
+  }));
   $('#pane-unsorted').addEventListener('change', (e) => ctx.unsorted(e.target.checked));
   $('#pane-new').addEventListener('click', () => create([...S.sel]));
   const grip = $('#pane-grip');

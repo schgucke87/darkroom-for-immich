@@ -156,6 +156,10 @@
       <div id="pane-grip" title="Breite ändern (Doppelklick: Standard)"></div>
       <div class="pane-head">
         <b>Alben <span id="pane-count" class="muted"></span></b>
+        <span id="pane-view-switch" class="seg" role="group" aria-label="Ansicht der Alben">
+          <button class="small" data-pview="grid" title="Kacheln"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
+          <button class="small" data-pview="list" title="Liste: sortieren, umbenennen, zusammenführen, löschen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="4" height="3" rx=".5"/><path d="M10 6.5h11"/><rect x="3" y="10.5" width="4" height="3" rx=".5"/><path d="M10 12h11"/><rect x="3" y="16" width="4" height="3" rx=".5"/><path d="M10 17.5h11"/></svg></button>
+        </span>
         <select id="pane-sort" aria-label="Alben sortieren"><option value="name">Nach Name</option><option value="updated">Zuletzt geändert</option><option value="most">Meiste Fotos</option><option value="least">Wenigste Fotos</option><option value="newest">Neueste Fotos</option></select>
         <button id="pane-close" class="small" title="Albenbereich schließen" aria-label="Albenbereich schließen">✕</button>
         <input id="pane-search" type="search" placeholder="Alben suchen…" aria-label="Alben suchen">
@@ -164,7 +168,19 @@
         </button>
         <div id="pane-filter-panel" class="filter-panel hidden"></div>
         <label class="pane-check" title="Zeigt links nur Fotos, die in keinem Album sind. Einsortierte verschwinden gleich."><input id="pane-unsorted" type="checkbox"> Nur Fotos ohne Album</label>
+        <label id="pane-size-ctl" class="size-ctl" title="Größe der Kacheln"><input id="pane-size" type="range" min="70" max="240" step="10" aria-label="Größe der Kacheln"></label>
         <button id="pane-new" title="Fotos hierher ziehen oder vorher markieren">+ Neues Album</button>
+      </div>
+      <div id="pal-bar" class="sel-bar hidden">
+        <span id="pal-sel-count"></span>
+        <span class="grow"></span>
+        <div class="sel-actions">
+        <button id="pal-rename" class="small" title="Das ausgewählte Album umbenennen">Umbenennen…</button>
+        <button id="pal-share" class="small" title="Ausgewählte Alben mit anderen Benutzern dieses Immich teilen">Teilen…</button>
+        <button id="pal-merge" class="small" title="Ausgewählte Alben zu einem zusammenführen">Zusammenführen…</button>
+        <button id="pal-delete" class="small sel-danger">Löschen…</button>
+        <button id="pal-cancel" class="small">Auswahl aufheben</button>
+        </div>
       </div>
       <div id="pane-albums"></div>
     </aside>
@@ -182,6 +198,7 @@
           <button class="small" data-aview="list" title="Liste: sortieren, umbenennen, zusammenführen, löschen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="4" height="3" rx=".5"/><path d="M10 6.5h11"/><rect x="3" y="10.5" width="4" height="3" rx=".5"/><path d="M10 12h11"/><rect x="3" y="16" width="4" height="3" rx=".5"/><path d="M10 17.5h11"/></svg></button>
         </span>
         <label class="size-ctl" title="Größe der Miniaturansichten"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg><input id="album-size" type="range" min="0" max="7" step="1" value="3" aria-label="Größe der Albenbilder"></label>
+        <select id="album-sort" aria-label="Alben sortieren"><option value="name">Nach Name</option><option value="updated">Zuletzt geändert</option><option value="most">Meiste Fotos</option><option value="least">Wenigste Fotos</option><option value="newest">Neueste Fotos</option></select>
         <input id="album-search" type="search" placeholder="Alben durchsuchen…">
         <button id="alb-filter" class="small" title="Alben filtern: Anzahl, Zeitraum, Teilen …" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg> Filter <span id="alb-filter-count" class="badge-n hidden"></span>

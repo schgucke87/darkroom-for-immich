@@ -7,15 +7,17 @@ const LIST_COLS = [
   { key: 'start', label: 'Zeitraum', cls: 'al-span', title: 'Zeitraum der Fotos' },
   { key: 'updated', label: 'Geändert', cls: 'al-upd', title: 'Letzte Änderung am Album' },
 ];
-const SORT_KEY = 'darkroom-album-sort';
 
+/** Used twice: the Alben tab and the pane beside the photos. ctx.grid: where the rows go; ctx.pre: ids of its
+ *  action bar (`${pre}-bar`, `${pre}-rename` …); ctx.extra(album): one more button for a row */
 export function initAlbumList(ctx) {
   const { $, h, api, toast, modal } = ctx;
+  const { pre, sortKey } = ctx;
   const sel = new Set();
   let shown = [], last = null;
   let sort = { key: 'updated', dir: 'desc' };
   try {
-    const s = JSON.parse(localStorage.getItem(SORT_KEY));
+    const s = JSON.parse(localStorage.getItem(sortKey));
     if (LIST_COLS.some((c) => c.key === s?.key)) sort = { key: s.key, dir: s.dir === 'asc' ? 'asc' : 'desc' };
   } catch { /* default */ }
 
@@ -60,12 +62,12 @@ export function initAlbumList(ctx) {
 
   /** ticks, the head's tick and the action bar - without building the rows anew */
   function sync() {
-    for (const r of $('#album-grid').querySelectorAll('.al-row')) {
+    for (const r of $(ctx.grid).querySelectorAll('.al-row')) {
       const on = sel.has(r.dataset.album);
       r.classList.toggle('picked', on);
       r.querySelector('input').checked = on;
     }
-    const all = $('#al-all');
+    const all = $(`#${pre}-all`);
     if (all) {
       const n = shown.filter((a) => sel.has(a.id)).length;
       all.checked = !!n && n === shown.length;
@@ -73,14 +75,14 @@ export function initAlbumList(ctx) {
     }
     const c = chosen(), n = c.length;
     const foreign = c.some((a) => a.owned === false);
-    document.body.classList.toggle('alb-selecting', !!n);
-    $('#alb-bar').classList.toggle('hidden', !n);
-    $('#alb-sel-count').textContent = n ? `${nAlbums(n)} ausgewählt` : '';
-    $('#alb-rename').disabled = n !== 1 || c[0].role === 'viewer';
-    $('#alb-share').disabled = !n || !c.every(mayShare);
-    $('#alb-merge').disabled = n < 2;
-    $('#alb-delete').disabled = !n || foreign;
-    $('#alb-delete').title = foreign ? 'Ein Album, das jemand mit dir geteilt hat, kannst du nicht löschen' : 'Ausgewählte Alben löschen – die Fotos bleiben in der Bibliothek';
+    if (pre === 'alb') document.body.classList.toggle('alb-selecting', !!n);
+    $(`#${pre}-bar`).classList.toggle('hidden', !n);
+    $(`#${pre}-sel-count`).textContent = n ? `${nAlbums(n)} ausgewählt` : '';
+    $(`#${pre}-rename`).disabled = n !== 1 || c[0].role === 'viewer';
+    $(`#${pre}-share`).disabled = !n || !c.every(mayShare);
+    $(`#${pre}-merge`).disabled = n < 2;
+    $(`#${pre}-delete`).disabled = !n || foreign;
+    $(`#${pre}-delete`).title = foreign ? 'Ein Album, das jemand mit dir geteilt hat, kannst du nicht löschen' : 'Ausgewählte Alben löschen – die Fotos bleiben in der Bibliothek';
   }
   function clear() { sel.clear(); last = null; sync(); }
   function tick(a, on, range) {
@@ -108,7 +110,7 @@ export function initAlbumList(ctx) {
       h('span', { class: 'al-count num' }, (a.count ?? 0).toLocaleString('de-DE')),
       h('span', { class: 'al-span' }, span(a)),
       h('span', { class: 'al-upd' }, a.updated ? new Date(a.updated).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''),
-      h('span', { class: 'al-acts' }, btn('al-ren', 'Umbenennen', '✎', () => rename(a), a.role === 'viewer'), btn('al-share', 'Teilen…', icon(), () => share([a]), !mayShare(a)), btn('al-del', a.owned === false ? 'Gehört jemand anderem' : 'Album löschen (Fotos bleiben)', '🗑', () => remove([a]), a.owned === false)));
+      h('span', { class: 'al-acts' }, ctx.extra?.(a), btn('al-ren', 'Umbenennen', '✎', () => rename(a), a.role === 'viewer'), btn('al-share', 'Teilen…', icon(), () => share([a]), !mayShare(a)), btn('al-del', a.owned === false ? 'Gehört jemand anderem' : 'Album löschen (Fotos bleiben)', '🗑', () => remove([a]), a.owned === false)));
     // Ctrl / Shift or once something is ticked: a click on the row ticks; else it opens the album
     r.addEventListener('click', (e) => {
       if (e.ctrlKey || e.metaKey || e.shiftKey || sel.size) { e.preventDefault(); tick(a, !sel.has(a.id), e.shiftKey); } else ctx.open(a.id);
@@ -120,19 +122,19 @@ export function initAlbumList(ctx) {
     const known = new Set((ctx.albums() || []).map((a) => a.id));
     for (const id of sel) if (!known.has(id)) sel.delete(id);
     shown = sorted(list);
-    const all = h('input', { type: 'checkbox', id: 'al-all', title: 'Alle angezeigten Alben auswählen', 'aria-label': 'Alle angezeigten Alben auswählen' });
+    const all = h('input', { type: 'checkbox', id: `${pre}-all`, title: 'Alle angezeigten Alben auswählen', 'aria-label': 'Alle angezeigten Alben auswählen' });
     all.addEventListener('change', () => { for (const a of shown) { if (all.checked) sel.add(a.id); else sel.delete(a.id); } sync(); });
     const head = h('div', { class: 'al-head' }, h('label', { class: 'al-pick' }, all), h('span', { class: 'al-cover' }), ...LIST_COLS.map((c) => {
       const b = h('button', { class: c.cls + (sort.key === c.key ? ' on' : ''), 'data-sort': c.key, title: `Nach „${c.title || c.label}“ sortieren` },
         c.label, sort.key === c.key ? h('span', { class: 'arr' }, sort.dir === 'asc' ? ' ▲' : ' ▼') : null);
       b.addEventListener('click', () => {
         sort = { key: c.key, dir: sort.key === c.key ? (sort.dir === 'asc' ? 'desc' : 'asc') : c.key === 'name' ? 'asc' : 'desc' };
-        localStorage.setItem(SORT_KEY, JSON.stringify(sort));
+        localStorage.setItem(sortKey, JSON.stringify(sort));
         render(list);
       });
       return b;
     }), h('span', { class: 'al-acts' }));
-    $('#album-grid').replaceChildren(head, ...shown.map(row));
+    $(ctx.grid).replaceChildren(head, ...shown.map(row));
     sync();
   }
 
@@ -302,10 +304,10 @@ export function initAlbumList(ctx) {
       ...(a.link ? [h('div', { class: 'hint' }, 'Es gibt außerdem einen öffentlichen Link. Den verwaltest du in Immich.')] : []), add);
   }
 
-  $('#alb-share').addEventListener('click', () => { const c = chosen(); if (c.length) share(c); });
-  $('#alb-rename').addEventListener('click', () => { const c = chosen(); if (c.length === 1) rename(c[0]); });
-  $('#alb-merge').addEventListener('click', () => { const c = chosen(); if (c.length > 1) merge(c); });
-  $('#alb-delete').addEventListener('click', () => { const c = chosen(); if (c.length) remove(c); });
-  $('#alb-cancel').addEventListener('click', clear);
+  $(`#${pre}-share`).addEventListener('click', () => { const c = chosen(); if (c.length) share(c); });
+  $(`#${pre}-rename`).addEventListener('click', () => { const c = chosen(); if (c.length === 1) rename(c[0]); });
+  $(`#${pre}-merge`).addEventListener('click', () => { const c = chosen(); if (c.length > 1) merge(c); });
+  $(`#${pre}-delete`).addEventListener('click', () => { const c = chosen(); if (c.length) remove(c); });
+  $(`#${pre}-cancel`).addEventListener('click', clear);
   return { render, clear, info, badge, icon, sharedText };
 }
