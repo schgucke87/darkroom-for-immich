@@ -99,7 +99,25 @@ ok(/kleiner/.test(await row('WhatsBig.jpg').textContent()), 'reason: smaller');
 ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'all sure ones are ticked: ' + await page.textContent('#dup-go'));
 await page.waitForTimeout(400);
 await page.screenshot({ path: out + '/dup-list.png' });
+// ---- reasons, all / none
+const cats = () => page.$$eval('#dup-cat option', (o) => o.map((x) => x.value).join());
+ok(await cats() === ',small,quant', 'reasons of the sure ones: ' + await cats());
+await page.click('#dup-none');
+ok(await page.isDisabled('#dup-go') && await page.locator('.dup-row input:checked').count() === 0, '"Keine auswählen": nothing ticked, nothing to do');
+await page.selectOption('#dup-cat', 'small');
+ok(await page.locator('.dup-row').count() === 1 && await row('WhatsBig.jpg').count() === 1, 'one reason only');
+await page.click('#dup-all');
+ok(/^1 Kopie /.test(await page.textContent('#dup-go')), '"Alle auswählen" only takes what the filter shows');
+await page.selectOption('#dup-cat', 'quant');
+await page.click('#dup-go');
+ok(/1 Paar zeigt der Filter gerade nicht/.test(await page.textContent('#modal-box')), 'the question names ticked ones outside the filter');
+await page.click('.actions button:has-text("Abbrechen")');
+await page.selectOption('#dup-cat', '');
+await page.click('#dup-all');
+ok(/^2 Kopien/.test(await page.textContent('#dup-go')), 'all again');
 await page.click('[data-tab=unsure]');
+const cats2 = (await cats()).split(',');
+ok(['time', 'burst', 'other', 'better'].every((c) => cats2.includes(c)), 'reasons to check: ' + cats2.join());
 ok(await page.locator('.dup-row input:checked').count() === 0, 'nothing ticked under "Prüfen"');
 await page.waitForTimeout(400);
 await page.screenshot({ path: out + '/dup-unsure.png' });
@@ -170,6 +188,30 @@ for (const [tool, path] of [['duplicates', '/api/duplicates'], ['fakeraw', '/api
   const left = n;
   await p.evaluate((t) => { location.hash = `#/tools/${t}`; }, tool);
   ok(await until(async () => n >= left + 2, 5000), `${tool}: progress goes on after coming back (${left} -> ${n})`);
+  await p.close();
+}
+
+// ---- a long list: more on demand, "Keine" also takes those further down
+{
+  const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.route((u) => u.pathname === '/api/duplicates', async (r) => {
+    const res = await r.fetch(), d = await res.json();
+    const mk = (i, s) => ({ id: `${s}${i}`, name: `IMG_${i}${s === 'b' ? ' (1)' : ''}.jpg`, ext: 'jpg', w: 100, h: 100, size: 1000, albums: [], cmp: { why: i % 2 ? null : 'differs', block: 30, shift: 2 } });
+    d.scan.items = Array.from({ length: 900 }, (_, i) => ({ status: i % 2 ? 'sure' : 'unsure', keep: `a${i}`, time: '2020-01-01T10:00:00', assets: [mk(i, 'a'), mk(i, 'b')] }));
+    await r.fulfill({ response: res, json: d });
+  });
+  await p.goto(base + '/#/tools/duplicates');
+  await p.waitForSelector('#dup-more');
+  ok(await p.locator('.dup-row').count() === 200 && /^450 Kopien/.test(await p.textContent('#dup-go')), 'long list: 200 shown, all 450 ticked');
+  await p.click('#dup-more'); await p.click('#dup-more');
+  ok(await p.locator('.dup-row').count() === 450 && !(await p.$('#dup-more')), 'the rest on demand');
+  await p.click('#dup-none');
+  await p.locator('.dup-row input').first().click();
+  ok(/^1 Kopie /.test(await p.textContent('#dup-go')), 'none, then one: only that');
+  await p.screenshot({ path: out + '/dup-long.png' });
+  await p.click('[data-tab=unsure]');
+  ok(/Gleicher Dateiname.*450/.test(await p.textContent('#dup-cat option[value=name]')), 'IMG_1 and IMG_1 (1): the same name');
   await p.close();
 }
 

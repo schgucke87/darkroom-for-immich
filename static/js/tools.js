@@ -1188,15 +1188,51 @@ export function initTools(ctx) {
   // ------------------------------------------------------------------ tool: the same shot twice
   const DUP_WHY = { turned: 'gedreht', crop: 'anderer Ausschnitt', flat: 'zu wenig zu erkennen für einen sicheren Vergleich',
     differs: 'nicht genau gleich – Serienbild oder bearbeitet?', better: 'gleiches Bild und die bessere Datei, aber die andere ist gesperrt', burst: 'fortlaufende Dateinamen – Serienbild?' };
+  // the reasons to narrow the list down by (a group can have several)
+  const DUP_CATS = {
+    sure: [['maker', 'Neu gespeichert, Kameradaten fehlen'], ['small', 'Kleinere Auflösung'], ['quant', 'Stärker komprimiert'], ['same', 'Kaum ein Unterschied'], ['lock', 'Gesperrt (Stapel, Versionen …)']],
+    unsure: [['name', 'Gleicher Dateiname – bearbeitet?'], ['near', 'Fast gleich'], ['time', 'Andere Uhrzeit (Zeitzone)'], ['crop', 'Anderer Ausschnitt'], ['turned', 'Gedreht'],
+      ['burst', 'Fortlaufende Dateinamen – Serienbild?'], ['other', 'Deutlich verschieden – Serienbild?'], ['better', 'Bessere Datei, andere gesperrt'], ['flat', 'Zu wenig zu erkennen'], ['lock', 'Gesperrt (Stapel, Versionen …)']],
+  };
+  // IMG_1234.JPG, IMG_E1234.HEIC, IMG_1234 (1).jpg, IMG_1234-edited.jpg: the same name
+  const dupName = (n) => (n || '').toLowerCase().replace(/\.[^.]+$/, '').replace(/( ?\(\d+\)|~\d+|[ _-](edited|bearbeitet|kopie|copy))+$/, '').replace(/^img_e(?=\d)/, 'img_');
+  function dupCats(it) {
+    const k = it.assets.find((x) => x.id === it.keep) || it.assets[0], out = new Set(), px = (x) => (x.w || 0) * (x.h || 0);
+    for (const x of it.assets) {
+      if (x === k) continue;
+      if (x.lock) out.add('lock');
+      if (it.status === 'sure') {
+        const n = out.size;
+        if (k.maker && !x.maker) out.add('maker');
+        if (px(x) < px(k) * 0.97) out.add('small'); else if (k.quant && x.quant > k.quant * 1.1) out.add('quant');
+        if (out.size === n) out.add('same');
+      } else {
+        const c = x.cmp || {};
+        out.add(c.why !== 'differs' ? c.why || 'other' : dupName(x.name) === dupName(k.name) ? 'name' : c.block <= 10 && c.shift <= 0.5 ? 'near' : 'other');
+      }
+    }
+    return out;
+  }
+  const DUP_PAGE = 200;
   const dupTool = {
     id: 'duplicates',
     title: 'Doppelte Fotos',
-    state: { data: null, off: new Set(), on: new Set(), keep: {}, tab: 'sure', timer: null },
+    state: { data: null, off: new Set(), on: new Set(), keep: {}, tab: 'sure', cat: { sure: '', unsure: '' }, max: DUP_PAGE, timer: null },
     key: (it) => it.assets.map((x) => x.id).join(),
     keepOf(it) { return this.state.keep[this.key(it)] || it.keep; },
     going(it) { return it.assets.filter((x) => x.id !== this.keepOf(it) && !x.lock); },
     // sure ones are ticked from the start
     picked(it) { const k = this.key(it), st = this.state; return !!this.going(it).length && (it.status === 'sure' ? !st.off.has(k) : st.on.has(k)); },
+
+    pick(its, on) {
+      const st = this.state;
+      for (const it of its) { const k = this.key(it); st[on ? 'off' : 'on'].delete(k); st[on ? 'on' : 'off'].add(k); }
+    },
+    /** what the list shows: the tab and the chosen reason */
+    shown() {
+      const st = this.state, c = st.cat[st.tab];
+      return (st.data?.scan?.items || []).filter((it) => it.status === st.tab && (!c || dupCats(it).has(c)));
+    },
 
     async load(refresh) {
       const st = this.state;
@@ -1227,7 +1263,11 @@ export function initTools(ctx) {
       const el = this.el;
       if (!el) return;
       const st = this.state, scan = st.data?.scan, fix = st.data?.fix;
-      const all = scan?.items || [], items = all.filter((it) => it.status === st.tab);
+      const all = scan?.items || [], inTab = all.filter((it) => it.status === st.tab);
+      const count = {};
+      for (const it of inTab) for (const c of dupCats(it)) count[c] = (count[c] || 0) + 1;
+      if (!scan?.running && st.cat[st.tab] && !count[st.cat[st.tab]]) st.cat[st.tab] = ''; // none left: all again
+      const items = this.shown();
       const sel = all.filter((it) => this.picked(it));
       const files = sel.flatMap((it) => this.going(it));
       const busy = scan?.running || fix?.running;
@@ -1240,24 +1280,37 @@ export function initTools(ctx) {
       const nSure = all.filter((it) => it.status === 'sure').length;
       const tabs = h('div', { class: 'imp-tabs' }, ...[['sure', `Sicher (${nSure})`], ['unsure', `Prüfen (${all.length - nSure})`]].map(([k, label]) => {
         const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, label);
-        b.addEventListener('click', () => { st.tab = k; this.render(); });
+        b.addEventListener('click', () => { st.tab = k; st.max = DUP_PAGE; this.render(); });
         return b;
       }));
+      const nf = (n) => n.toLocaleString('de-DE');
+      const cat = h('select', { id: 'dup-cat', 'aria-label': 'Nach Grund filtern', title: 'Nach Grund filtern' }, h('option', { value: '' }, `Alle Gründe (${nf(inTab.length)})`),
+        ...DUP_CATS[st.tab].filter(([k]) => count[k]).map(([k, label]) => h('option', { value: k }, `${label} (${nf(count[k])})`)));
+      cat.value = st.cat[st.tab];
+      cat.addEventListener('change', () => { st.cat[st.tab] = cat.value; st.max = DUP_PAGE; this.render(); });
+      const can = items.filter((it) => this.going(it).length), nOn = can.filter((it) => this.picked(it)).length;
+      const pickBtn = (id, label, on, off) => { const b = h('button', { class: 'small', id, disabled: off || busy }, label); b.addEventListener('click', () => { this.pick(can, on); this.render(); }); return b; };
+      const pickBar = inTab.length ? h('div', { class: 'dup-pick' }, cat, h('span', { class: 'muted' }, `${nf(nOn)} von ${nf(items.length)} angehakt`),
+        pickBtn('dup-all', 'Alle auswählen', true, nOn === can.length), pickBtn('dup-none', 'Keine auswählen', false, !nOn)) : '';
       const list = h('div', { class: 'dup-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
       if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${scan.done.toLocaleString('de-DE')} von ${scan.total.toLocaleString('de-DE')}` : ''}`,
         scan.total ? h('p', { class: 'muted' }, `${scan.photos.toLocaleString('de-DE')} Fotos gelesen. Verglichen werden nur Paare mit passender Aufnahmezeit.`) : ''));
       else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine Fotos in dieser Gruppe.' : 'Noch nicht gesucht.'));
-      else for (const it of items.slice(0, 200)) list.append(this.row(it));
+      else for (const it of items.slice(0, st.max)) list.append(this.row(it));
       if (scan?.crowd) list.append(h('div', { class: 'muted', style: 'padding:10px' }, `${scan.crowd.toLocaleString('de-DE')} Fotos wurden nicht verglichen: Mehr als 60 haben genau dieselbe Aufnahmezeit, sie stimmt also vermutlich nicht.`));
-      if (items.length > 200) list.append(h('div', { class: 'muted', style: 'padding:10px' }, `… und ${items.length - 200} weitere (die angehakten zählen mit).`));
+      if (items.length > st.max) {
+        const more = h('button', { id: 'dup-more' }, `Weitere ${Math.min(DUP_PAGE, items.length - st.max)} anzeigen`);
+        more.addEventListener('click', () => { st.max += DUP_PAGE; this.render(); });
+        list.append(h('div', { class: 'dup-pick' }, more, h('span', { class: 'muted' }, `${nf(st.max)} von ${nf(items.length)} angezeigt – angehakte weiter unten zählen mit.`)));
+      }
       const top = $('#tool-main').scrollTop;
       el.replaceChildren(h('div', { class: 'tool-head' }, h('h2', {}, this.title),
         h('p', { class: 'muted' }, 'Findet dieselbe Aufnahme, die als verschiedene Dateien vorhanden ist – etwa Kamera-Original und neu gespeicherte Kopie. Gesucht wird nach gleicher Aufnahmezeit, verglichen werden die Bilder. ',
           'Die Kopie gibt Alben, Favorit, Bewertung, Beschreibung, Stichwörter und Ort weiter und kommt dann in den Immich-Papierkorb.'),
         h('p', { class: 'muted' }, h('b', {}, 'Sicher'), ': Bild für Bild gleich, vorausgewählt. ', h('b', {}, 'Prüfen'), ': sehr ähnlich, z. B. Serienbilder – bitte selbst entscheiden. Ein Klick auf ein Foto legt fest, welches bleibt.')),
       h('div', { class: 'tool-bar' }, scanBtn, stop || '', tabs, h('span', { class: 'grow' }),
-        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.photos.toLocaleString('de-DE')} Fotos · frei werden ${fmtBytes(files.reduce((n, x) => n + (x.size || 0), 0))}`) : '', go), list);
+        scan?.scannedAt ? h('span', { class: 'muted' }, `${scan.photos.toLocaleString('de-DE')} Fotos · frei werden ${fmtBytes(files.reduce((n, x) => n + (x.size || 0), 0))}`) : '', go), pickBar, list);
       $('#tool-main').scrollTop = top;
       this.hideZoom?.();
       this.hideZoom = attachZoom(list);
@@ -1266,7 +1319,7 @@ export function initTools(ctx) {
     row(it) {
       const st = this.state, k = this.key(it), keep = this.keepOf(it), on = this.picked(it);
       const cb = h('input', { type: 'checkbox', checked: on, disabled: !this.going(it).length, 'aria-label': 'Aufräumen' });
-      cb.addEventListener('change', () => { if (cb.checked) { st.off.delete(k); st.on.add(k); } else { st.off.add(k); st.on.delete(k); } this.render(); });
+      cb.addEventListener('change', () => { this.pick([it], cb.checked); this.render(); });
       const maxPx = Math.max(...it.assets.map((x) => (x.w || 0) * (x.h || 0))), maker = it.assets.some((x) => x.maker);
       const quant = Math.min(...it.assets.map((x) => x.quant || Infinity));
       const cards = it.assets.map((x) => {
@@ -1310,11 +1363,13 @@ export function initTools(ctx) {
         } catch (e) { toast('Fehler: ' + e.message, { error: true, ms: 8000 }); go.disabled = cancel.disabled = false; }
       });
       const unsure = sel.filter((it) => it.status !== 'sure').length;
+      const view = new Set(this.shown()), hidden = this.state.cat[this.state.tab] ? sel.filter((it) => it.status === this.state.tab && !view.has(it)).length : 0;
       modal([h('h3', {}, `${files.length} ${files.length === 1 ? 'Kopie' : 'Kopien'} in den Papierkorb?`),
         h('ul', { class: 'hint' },
           h('li', {}, 'Von jeder Aufnahme bleibt das mit „bleibt“ markierte Foto.'),
           h('li', {}, 'Es bekommt vorher die Alben, Freigaben, Stichwörter und – wo es selbst nichts hat – Favorit, Bewertung, Beschreibung und Ort der Kopie.'),
           h('li', {}, 'Die Kopien liegen danach im Immich-Papierkorb und lassen sich dort wiederherstellen, bis er geleert wird.'),
+          hidden ? h('li', {}, h('b', {}, `${hidden} ${hidden === 1 ? 'Paar zeigt' : 'Paare zeigt'} der Filter gerade nicht`), ' – auch sie sind angehakt.') : '',
           unsure ? h('li', {}, h('b', {}, `${unsure} davon aus „Prüfen“`), ' – hier sind die Bilder nicht genau gleich.') : ''),
         h('div', { class: 'actions' }, cancel, go)]);
     },

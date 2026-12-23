@@ -1021,6 +1021,10 @@ Dateien ab, die Byte für Byte gleich sind.
 - **Sicher**: überall gleich, vorausgewählt. **Prüfen**: sehr ähnlich, aber nicht genau gleich (Serienbild,
   Ausschnitt, bearbeitet, gedreht), fortlaufend nummeriert, mit anderer Uhrzeit, oder die schlechtere Datei ist gesperrt (siehe unten) – hier ist
   nichts angehakt.
+- **Eingrenzen:** Die Auswahl „Alle Gründe“ zeigt nur Paare mit einem bestimmten Grund – bei „Sicher“ z. B. fehlende
+  Kameradaten, kleinere Auflösung oder stärker komprimiert, bei „Prüfen“ gleicher Dateiname, fast gleich, andere
+  Uhrzeit, Ausschnitt, gedreht, Serienbild. **Alle auswählen** und **Keine auswählen** gelten für die Paare, die der
+  Filter gerade zeigt; aufgeräumt wird alles Angehakte, die Rückfrage nennt Paare außerhalb des Filters.
 - **Was bleibt**, schlägt Darkroom vor: höhere Auflösung, Live-Foto, HEIC vor JPEG vor Umwandlungen (PNG, TIFF),
   vollständige Kameradaten (Herstellernotizen), feinere Komprimierung, größere Datei. Ein Klick auf ein
   anderes Foto ändert die Wahl. **Keine Duplikate** merkt sich die Fotos, sie werden nicht mehr vorgeschlagen.
