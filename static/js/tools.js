@@ -1390,7 +1390,150 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, dupTool, geoTool, fakeTool, importTool, stackAlbumTool, rotateTool];
+  // ------------------------------------------------------------------ tool: the photos around are in an album, this one is not
+  const GAP_WHY = {
+    album: ['Schon in einem anderen Album', (p) => `in: ${p.albums.join(', ')}`], twin: ['Gleicher Name wie ein Foto im Album (RAW/Kopie)', 'gleicher Name wie ein Foto im Album'],
+    camera: ['Andere Kamera', 'andere Kamera'], nocam: ['Ohne Kameradaten (Screenshot, Messenger)', 'ohne Kameradaten'], long: ['Mehr als 3 Fotos am Stück', 'mehrere am Stück'],
+    time: ['Größerer Zeitabstand', 'größerer Zeitabstand'], sparse: ['Album enthält hier nur eine Auswahl', 'hier fehlen mehrere Fotos im Album'],
+  };
+  const gapTool = {
+    id: 'albumgaps',
+    title: 'Nicht im Album',
+    state: { data: null, on: new Set(), tab: 'sure', album: '', why: '', max: 100, busy: false, timer: null },
+    k: (g, p) => `${g.album}|${p.id}`,
+
+    async load(refresh) {
+      const st = this.state;
+      try { st.data = await api(refresh ? '/api/gaps/scan' : '/api/gaps', refresh ? { method: 'POST' } : undefined); }
+      catch (e) { toast('Nicht im Album: ' + e.message, { error: true, ms: 8000 }); }
+      this.render();
+      this.poll();
+    },
+    poll() {
+      const st = this.state;
+      clearTimeout(st.timer);
+      if (!st.data?.scan.running) return;
+      st.timer = setTimeout(async () => {
+        if (!this.el?.isConnected) return;
+        try { st.data = await api('/api/gaps'); } catch { /* next try */ }
+        this.render();
+        this.poll();
+      }, 800);
+    },
+    async act(path, json) {
+      const st = this.state;
+      if (st.busy) return null;
+      st.busy = true;
+      this.render();
+      let r = null;
+      try { r = await api('/api/gaps/' + path, { method: 'POST', json: json || {} }); st.data = { scan: r.scan }; } catch (e) { toast(e.message, { error: true, ms: 8000 }); }
+      st.busy = false;
+      this.render();
+      return r;
+    },
+    async add(groups) {
+      const r = await this.act('add', { groups });
+      if (!r) return;
+      ctx.changed?.();
+      const fail = r.failed.reduce((n, f) => n + f.count, 0);
+      const text = `${r.added} ${r.added === 1 ? 'Foto' : 'Fotos'} hinzugefügt.` + (fail ? ` ${fail} nicht: ${r.failed[0].error}` : '');
+      if (!r.added) { toast(text, { error: !!fail, ms: 9000 }); return; }
+      ctx.toastAction(text, 'Rückgängig', async () => { if (await this.act('undo')) { ctx.changed?.(); toast('Wieder aus den Alben genommen.'); } }, { ms: 15000 });
+    },
+
+    render() {
+      const el = this.el;
+      if (!el) return;
+      const st = this.state, scan = st.data?.scan, all = scan?.items || [], nf = (n) => n.toLocaleString('de-DE');
+      const busy = scan?.running || st.busy;
+      const inTab = all.filter((g) => g.status === st.tab), albums = new Map(), whys = {};
+      for (const g of inTab) {
+        albums.set(g.album, { name: g.name || '(ohne Name)', n: (albums.get(g.album)?.n || 0) + 1 });
+        for (const w of new Set(g.photos.map((p) => p.why).filter(Boolean))) whys[w] = (whys[w] || 0) + 1;
+      }
+      if (st.album && !albums.has(st.album)) st.album = '';
+      if (st.why && !whys[st.why]) st.why = '';
+      const items = inTab.filter((g) => (!st.album || g.album === st.album) && (!st.why || g.photos.some((p) => p.why === st.why)));
+      const flat = (gs) => gs.flatMap((g) => g.photos.map((p) => this.k(g, p)));
+      const known = new Set(flat(all));
+      st.on = new Set([...st.on].filter((k) => known.has(k)));
+      const shown = flat(items), nOn = shown.filter((k) => st.on.has(k)).length;
+
+      const scanBtn = h('button', { id: 'gap-scan', class: scan?.scannedAt ? '' : 'primary', disabled: busy }, scan?.running ? `${scan.phase || 'Suche'}… ${scan.total ? `${scan.done}/${scan.total}` : ''}` : scan?.scannedAt ? 'Neu suchen' : 'Lücken suchen');
+      scanBtn.addEventListener('click', () => this.load(true));
+      const stop = scan?.running ? h('button', { onclick: () => api('/api/gaps/stop', { method: 'POST' }).catch(() => {}) }, 'Anhalten') : '';
+      const tabs = h('div', { class: 'imp-tabs' }, ...[['sure', 'Wahrscheinlich'], ['unsure', 'Prüfen']].map(([k, label]) => {
+        const b = h('button', { class: 'small' + (st.tab === k ? ' active' : ''), 'data-tab': k }, `${label} (${nf(all.filter((g) => g.status === k).length)})`);
+        b.addEventListener('click', () => { Object.assign(st, { tab: k, max: 100, why: '' }); this.render(); });
+        return b;
+      }));
+      const go = h('button', { id: 'gap-go', class: 'primary', disabled: !st.on.size || busy }, `${nf(st.on.size)} ${st.on.size === 1 ? 'Foto' : 'Fotos'} hinzufügen`);
+      go.addEventListener('click', () => {
+        const m = new Map();
+        for (const k of st.on) { const [a, i] = k.split('|'); m.set(a, [...(m.get(a) || []), i]); }
+        this.add([...m].map(([album, ids]) => ({ album, ids })));
+      });
+      const pick = (id, label, opts, key) => {
+        const s = h('select', { id, 'aria-label': label }, h('option', { value: '' }, label), ...opts.map(([v, t]) => h('option', { value: v }, t)));
+        s.value = st[key];
+        s.addEventListener('change', () => { st[key] = s.value; st.max = 100; this.render(); });
+        return s;
+      };
+      const setBtn = (id, label, on, off) => { const b = h('button', { class: 'small', id, disabled: off || busy }, label); b.addEventListener('click', () => { shown.forEach((k) => st.on[on ? 'add' : 'delete'](k)); this.render(); }); return b; };
+      const bar2 = inTab.length ? h('div', { class: 'dup-pick' },
+        albumCombo({ id: 'gap-album', all: `Alle Alben (${nf(albums.size)})`, value: st.album, onChange: (v) => { st.album = v; st.max = 100; this.render(); },
+          albums: [...albums].sort((a, b) => a[1].name.localeCompare(b[1].name, 'de')).map(([id, a]) => ({ id, name: a.name, count: a.n })) }),
+        Object.keys(whys).length ? pick('gap-why', 'Alle Gründe', Object.keys(GAP_WHY).filter((w) => whys[w]).map((w) => [w, `${GAP_WHY[w][0]} (${nf(whys[w])})`]), 'why') : '',
+        h('span', { class: 'muted' }, `${nf(nOn)} von ${nf(shown.length)} Fotos markiert`), setBtn('gap-all', 'Alle auswählen', true, nOn === shown.length), setBtn('gap-none', 'Keine auswählen', false, !nOn)) : '';
+      const list = h('div', { class: 'dup-list' });
+      if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
+      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${nf(scan.done)} von ${nf(scan.total)}` : ''}`));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine Lücken in dieser Gruppe.' : 'Noch nicht gesucht.'));
+      for (const g of items.slice(0, st.max)) list.append(this.row(g, busy));
+      if (items.length > st.max) {
+        const more = h('button', { id: 'gap-more' }, `Weitere ${Math.min(100, items.length - st.max)} anzeigen`);
+        more.addEventListener('click', () => { st.max += 100; this.render(); });
+        list.append(h('div', { class: 'dup-pick' }, more, h('span', { class: 'muted' }, `${nf(st.max)} von ${nf(items.length)} Lücken angezeigt`)));
+      }
+      const skip = Object.entries(scan?.skip || {});
+      const skipBox = skip.length ? h('details', { class: 'gap-skip', id: 'gap-skip', open: st.skipOpen }, h('summary', {}, `${skip.length} ${skip.length === 1 ? 'Album wird' : 'Alben werden'} nicht geprüft`),
+        ...skip.map(([id, name]) => { const b = h('button', { class: 'small', disabled: busy, title: 'Beim nächsten Suchen wieder prüfen' }, `${name || '(ohne Name)'} ×`); b.addEventListener('click', async () => { if (await this.act('skip', { album: id, name, on: false })) toast('Wird beim nächsten Suchen wieder geprüft.'); }); return b; })) : '';
+      if (skipBox) skipBox.addEventListener('toggle', () => { st.skipOpen = skipBox.open; });
+      const top = $('#tool-main').scrollTop;
+      el.replaceChildren(h('div', { class: 'tool-head' }, h('h2', {}, this.title),
+        h('p', { class: 'muted' }, 'Findet Fotos, die mitten in einer Reihe von Fotos eines Albums aufgenommen wurden, selbst aber nicht in diesem Album sind.'),
+        h('p', { class: 'muted' }, h('b', {}, 'Wahrscheinlich'), ': höchstens 3 Fotos am Stück, davor und danach fast alles im Album, gleiche Kamera. ', h('b', {}, 'Prüfen'), ': alles andere. ',
+          'Markiert ist anfangs nichts, denn ein absichtlich weggelassenes Foto sieht genauso aus. Fotos antippen, dann hinzufügen.')),
+      h('div', { class: 'tool-bar' }, scanBtn, stop, tabs, h('span', { class: 'grow' }), scan?.scannedAt ? h('span', { class: 'muted' }, `${nf(scan.photos)} Fotos, ${nf(scan.albums)} Alben`) : '', go), bar2, list, skipBox);
+      $('#tool-main').scrollTop = top;
+      this.hideZoom?.();
+      this.hideZoom = attachZoom(list);
+    },
+
+    row(g, busy) {
+      const st = this.state;
+      const time = (p) => new Date(p.t * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+      const img = (p) => h('img', { src: `/api/thumb/${p.id}`, class: 'imp-zoom', 'data-big': `/api/thumb/${p.id}?size=preview`, 'data-cap': p.name, loading: 'lazy', alt: '' });
+      const inAlbum = (p) => h('div', { class: 'gap-ph in', title: `${p.name} – im Album` }, img(p), h('span', { class: 'muted' }, `${time(p)} ✓`));
+      const miss = (p) => {
+        const k = this.k(g, p), on = st.on.has(k), w = GAP_WHY[p.why]?.[1];
+        const b = h('button', { class: 'gap-ph miss' + (on ? ' on' : ''), 'data-id': p.id, 'aria-pressed': String(on), title: p.name }, img(p),
+          h('span', {}, `${on ? '☑' : '☐'} ${time(p)}${p.video ? ' ▶' : ''}`), h('span', { class: 'gap-name' }, p.name), w ? h('span', { class: 'warn' }, typeof w === 'function' ? w(p) : w) : '');
+        b.addEventListener('click', () => { st.on[on ? 'delete' : 'add'](k); this.render(); });
+        return b;
+      };
+      const ids = g.photos.map((p) => p.id), btn = (cls, label, title, fn) => { const b = h('button', { class: 'small ' + cls, title, disabled: busy }, label); b.addEventListener('click', fn); return b; };
+      return h('div', { class: 'dup-row gap-row', 'data-album': g.album },
+        h('div', { class: 'dup-head' }, h('a', { href: `#/album/${g.album}`, title: 'Album öffnen' }, '▣ ' + (g.name || '(ohne Name)')),
+          h('span', { class: 'muted' }, new Date(g.photos[0].t * 1000).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })), h('span', { class: 'grow' }),
+          btn('gap-add', ids.length === 1 ? 'Hinzufügen' : `Alle ${ids.length} hinzufügen`, 'In dieses Album legen', () => this.add([{ album: g.album, ids }])),
+          btn('gap-no', 'Gehört nicht hinein', 'Nicht mehr vorschlagen', () => this.act('ignore', { album: g.album, ids })),
+          btn('gap-off', 'Album nicht prüfen', 'Dieses Album ist nur eine Auswahl: alle Vorschläge dazu ausblenden', () => this.act('skip', { album: g.album, name: g.name, on: true }))),
+        h('div', { class: 'gap-strip' }, ...g.before.map(inAlbum), ...g.photos.map(miss), ...g.after.map(inAlbum)));
+    },
+  };
+
+  const TOOLS = [cleanupTool, dupTool, gapTool, geoTool, fakeTool, importTool, stackAlbumTool, rotateTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;

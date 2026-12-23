@@ -62,11 +62,11 @@ async function api(path, opts = {}) {
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r;
 }
-const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup\/trash|version\/|versions\/|stack-member\/|replace-original\/|albums\/(add|remove|rename|delete|merge|share|unshare)|stack-albums\/fix|fakeraw\/fix|rotation\/fix|duplicates\/fix|export\/|upload\/album)/;
+const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup\/trash|version\/|versions\/|stack-member\/|replace-original\/|albums\/(add|remove|rename|delete|merge|share|unshare)|stack-albums\/fix|fakeraw\/fix|rotation\/fix|duplicates\/fix|gaps\/(add|undo)|export\/|upload\/album)/;
 let albumsTimer = 0;
 /** reload the album list a moment later (several changes in a row: once) */
 function albumsChanged(ms = 600) { clearTimeout(albumsTimer); albumsTimer = setTimeout(() => loadAlbums(), ms); }
-const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|video\/[^/]+\/export|(rotation|duplicates)\/(scan|fix)|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
+const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|video\/[^/]+\/export|(rotation|duplicates)\/(scan|fix)|gaps\/scan|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
 
 function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   const t = $('#toast');
@@ -6824,7 +6824,7 @@ function init() {
   applyMobile();
   albumPane.apply();
   mobileQuery.addEventListener('change', () => { applyMobile(); albumPane.apply(); });
-  tools = initTools({ $, h, api, toast, modal, changed: () => { S.lib.stale = true; loadAlbums(); } });
+  tools = initTools({ $, h, api, toast, toastAction: actionToast, modal, changed: () => { S.lib.stale = true; loadAlbums(); } });
   upload = initUpload({
     $, h, api, toast, modal, albums: () => S.albums || [],
     reload: () => { S.lib.stale = true; loadAlbums(); if (S.view === 'library') loadGrid(true); },

@@ -46,6 +46,7 @@ from . import gpuinfo as GI
 from . import scene as SC
 from . import rotation as RO
 from . import duplicates as DU
+from . import albumgaps as AG
 from . import aae as AAE
 from . import notify as NT
 from . import auto as AU
@@ -1198,6 +1199,9 @@ def _all_tasks() -> list[dict]:
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
     add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
         progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
+    st = gap_scan.state
+    add("gap-scan", "scan", "Nicht im Album: Suche", st["running"], failed=bool(st.get("error")), tool="albumgaps",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Lücken"))
     st = dup_scan.state
     add("dup-scan", "scan", "Doppelte Fotos: Suche", st["running"], failed=bool(st.get("error")), tool="duplicates",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} gefunden"))
@@ -1224,7 +1228,7 @@ def _all_tasks() -> list[dict]:
 _TASK_STARTS = {"/api/fakeraw/scan": "fake-scan", "/api/fakeraw/fix": "fake-fix", "/api/import/scan": "imp-scan",
                 "/api/import/apply": "imp-apply", "/api/import/refresh-presets": "presets",
                 "/api/rotation/scan": "rot-scan", "/api/rotation/fix": "rot-fix",
-                "/api/duplicates/scan": "dup-scan", "/api/duplicates/fix": "dup-fix"}
+                "/api/duplicates/scan": "dup-scan", "/api/duplicates/fix": "dup-fix", "/api/gaps/scan": "gap-scan"}
 
 
 @app.middleware("http")
@@ -5682,6 +5686,129 @@ async def duplicates_fix(body: dict = Body(...)):
 
     asyncio.create_task(run())
     return await duplicates_state()
+
+
+# ---------------------------------------------------------------- tool "Nicht im Album"
+gap_scan = AG.Scan(DATA)
+
+
+async def _gap_photos() -> tuple[list[dict], dict[str, str]]:
+    """the own timeline, one photo per stack (the one on top), oldest first"""
+    smap = await stack_map(force=True)
+    me, out, page = await _me_id(), [], 1
+    while page:
+        res = (await immich.search_metadata({"withExif": True, "page": page, "size": 1000})).get("assets") or {}
+        for a in res.get("items") or []:
+            x, t = a.get("exifInfo") or {}, AG.stamp(a.get("localDateTime") or a.get("fileCreatedAt"))
+            if (t is None or a.get("isTrashed") or a.get("visibility") not in (None, "timeline") or x.get("rating") == -1
+                    or (me and a.get("ownerId") not in (None, me)) or smap.get(a["id"], (a["id"],))[0] != a["id"]):
+                continue
+            out.append({"id": a["id"], "t": t, "name": a.get("originalFileName") or "", "camera": " ".join(v for v in (x.get("make"), x.get("model")) if v) or None,
+                        "video": a.get("type") == "VIDEO"})
+        page = page + 1 if res.get("nextPage") else None
+    out.sort(key=lambda p: (p["t"], p["name"]))
+    return out, {i: v[0] for i, v in smap.items()}
+
+
+async def _gap_albums() -> list[dict]:
+    me = await _me_id()
+    return [{"id": a["id"], "name": a.get("albumName"), "look": _album_role(a, me) != "viewer" and a["assetCount"] >= AG.SMALL}
+            for a in await immich.albums() if a.get("assetCount")]
+
+
+async def _gap_ids(album: str) -> list[str]:
+    out, page = [], 1
+    while page:
+        res = (await immich.search_metadata({"albumIds": [album], "page": page, "size": 1000})).get("assets") or {}
+        out += [a["id"] for a in res.get("items") or []]
+        page = page + 1 if res.get("nextPage") else None
+    return out
+
+
+@app.get("/api/gaps")
+async def gaps_state():
+    return {"scan": gap_scan.state}
+
+
+@app.post("/api/gaps/scan")
+async def gaps_scan():
+    gap_scan.start(_gap_photos, _gap_albums, _gap_ids)
+    return await gaps_state()
+
+
+@app.post("/api/gaps/stop")
+async def gaps_stop():
+    gap_scan.state["stop"] = True
+    return await gaps_state()
+
+
+def _gap_args(body: dict) -> tuple[str, list[str]]:
+    album = (_album_ids([body.get("album")]) or [None])[0]
+    if not album:
+        raise HTTPException(400, "Kein Album gewählt")
+    return album, _album_ids(body.get("ids"))
+
+
+@app.post("/api/gaps/ignore")
+async def gaps_ignore(body: dict = Body(...)):
+    """left out of the album on purpose: remembered"""
+    album, ids = _gap_args(body)
+    if gap_scan.state["running"]:
+        raise HTTPException(409, "Die Suche läuft noch")
+    gap_scan.ignore(album, ids)
+    return await gaps_state()
+
+
+@app.post("/api/gaps/skip")
+async def gaps_skip(body: dict = Body(...)):
+    """{album, name, on}: an album that is only a selection is not looked at (any more)"""
+    album, _ = _gap_args(body)
+    if gap_scan.state["running"]:
+        raise HTTPException(409, "Die Suche läuft noch")
+    gap_scan.skip(album, str(body.get("name") or "")[:200], bool(body.get("on", True)))
+    return await gaps_state()
+
+
+@app.post("/api/gaps/add")
+async def gaps_add(body: dict = Body(...)):
+    """groups: [{album, ids}] - puts the found photos into their albums"""
+    if gap_scan.state["running"]:
+        raise HTTPException(409, "Die Suche läuft noch")
+    groups = [_gap_args(g) for g in body.get("groups") or []]
+    if not groups or any(not ids or not set(ids) <= gap_scan.known(album) for album, ids in groups):
+        raise HTTPException(400, "Diese Fotos stehen nicht (mehr) in der Liste – bitte neu suchen")
+    before, added, failed = list(gap_scan.state["items"]), {}, []
+    for album, ids in groups:
+        for k in range(0, len(ids), 500):
+            part = ids[k:k + 500]
+            try:
+                res = await immich.album_add(album, part)
+            except (ImmichError, httpx.HTTPError) as e:
+                failed.append({"album": album, "count": len(part), "error": _album_error(e)})
+                continue
+            ok = [r["id"] for r in res if r.get("success")] if isinstance(res, list) else part
+            there = [r["id"] for r in res if r.get("error") == "duplicate"] if isinstance(res, list) else []
+            if n := len(part) - len(ok) - len(there):
+                failed.append({"album": album, "count": n, "error": "von Immich abgelehnt"})
+            added.setdefault(album, []).extend(ok)
+            gap_scan.drop(album, ok + there)
+    gap_scan.undo = (added, before)
+    return await gaps_state() | {"added": sum(map(len, added.values())), "failed": failed}
+
+
+@app.post("/api/gaps/undo")
+async def gaps_undo():
+    """takes out exactly what the last adding put in"""
+    if not gap_scan.undo or gap_scan.state["running"]:
+        raise HTTPException(409, "Nichts rückgängig zu machen")
+    added, before = gap_scan.undo
+    for album, ids in added.items():
+        for k in range(0, len(ids), 500):
+            await immich.album_remove(album, ids[k:k + 500])
+    gap_scan.undo = None
+    gap_scan.state["items"] = before
+    gap_scan.save()
+    return await gaps_state()
 
 
 # ---------------------------------------------------------------- tool "Falsch gedreht"

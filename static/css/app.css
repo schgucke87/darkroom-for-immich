@@ -1595,3 +1595,18 @@ body.mobile .dup-card img { width: 96px; height: 96px; }
 .dup-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; }
 .dup-pick select { max-width: 100%; }
 .dup-swap { color: var(--accent2); }
+
+/* tool: photos missing in an album */
+.dup-head a { color: var(--accent2); text-decoration: none; font-weight: 600; }
+.gap-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.gap-ph { width: 128px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; text-align: left; padding: 4px; border: 2px solid transparent; border-radius: 8px; background: none; color: var(--fg); min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.gap-ph img { width: 100%; height: 112px; object-fit: contain; background: var(--bg3); border-radius: 4px; }
+.gap-ph.in { opacity: .6; }
+.gap-ph.miss { border: 2px dashed #ffc46b; background: var(--bg2); }
+.gap-ph.miss.on { border: 2px solid var(--accent); background: var(--sel); }
+.gap-ph .warn { color: #ffc46b; }
+.gap-name { color: var(--muted); }
+.gap-skip { margin: 14px 0; color: var(--muted); }
+.gap-skip button { margin: 8px 6px 0 0; }
+body.mobile .gap-ph { width: calc(33.3% - 6px); }
+body.mobile .gap-ph img { height: 84px; }
