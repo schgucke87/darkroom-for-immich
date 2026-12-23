@@ -201,7 +201,7 @@ class Scan:
             found, crowd = self.candidates(photos)
             cand = [c for c in found if pair_key(c[0]["id"], c[1]["id"]) not in self.ignored]
             todo = [c for c in cand if pair_key(c[0]["id"], c[1]["id"]) not in self.pairs]
-            st.update(phase="Bilder vergleichen", total=len(todo), done=0)
+            st.update(phase="Paare vergleichen", total=len(todo), done=0, photos=len(photos), crowd=crowd)
             # one group of photos after the other: each preview is read once and then let go
             by_time: dict[str, list] = {}
             for c in todo:

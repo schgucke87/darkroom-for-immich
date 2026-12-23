@@ -1245,7 +1245,8 @@ export function initTools(ctx) {
       }));
       const list = h('div', { class: 'dup-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
-      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${scan.done} von ${scan.total}` : ''}`));
+      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ` ${scan.phase || ''}… ${scan.total ? `${scan.done.toLocaleString('de-DE')} von ${scan.total.toLocaleString('de-DE')}` : ''}`,
+        scan.total ? h('p', { class: 'muted' }, `${scan.photos.toLocaleString('de-DE')} Fotos gelesen. Verglichen werden nur Paare mit passender Aufnahmezeit.`) : ''));
       else if (!items.length) list.append(h('div', { class: 'empty' }, scan?.scannedAt ? 'Keine Fotos in dieser Gruppe.' : 'Noch nicht gesucht.'));
       else for (const it of items.slice(0, 200)) list.append(this.row(it));
       if (scan?.crowd) list.append(h('div', { class: 'muted', style: 'padding:10px' }, `${scan.crowd.toLocaleString('de-DE')} Fotos wurden nicht verglichen: Mehr als 60 haben genau dieselbe Aufnahmezeit, sie stimmt also vermutlich nicht.`));
