@@ -76,26 +76,54 @@ const cellBox = (page) => page.$eval('#grid .cell', (c) => { const r = c.getBoun
   await page.waitForFunction(() => document.body.dataset.view === 'albums' && location.hash === '#/albums');
   ok(await page.evaluate(() => !window.__darkroom.lib.albumId), 'back from the album: albums overview');
 
-  // Fotos -> album from the sidebar -> back = all photos
+  // Fotos -> album -> back = all photos
   await page.click('#topbar .mode-btn[data-view=library]');
   await lib(page, 3);
-  await page.click('#albums li');
+  await page.evaluate(() => { location.hash = `#/album/${window.__darkroom.albums[0].id}`; });
   await lib(page, 1);
-  ok(await page.evaluate(() => /^#\/album\//.test(location.hash)), 'sidebar album: own route');
+  ok(await page.evaluate(() => /^#\/album\//.test(location.hash)), 'album: own route');
   await page.goBack();
   await lib(page, 3);
   ok(await page.evaluate(() => location.hash === '#/' && !window.__darkroom.lib.albumId), 'back from the album: all photos');
   ok(await page.$eval('#collections li[data-coll=all]', (li) => li.classList.contains('active')), '"Alle Fotos" marked again');
   // reload inside an album
-  await page.click('#albums li');
+  await page.evaluate(() => { location.hash = `#/album/${window.__darkroom.albums[0].id}`; });
   await lib(page, 1);
   await page.reload();
   await lib(page, 1);
-  ok(await page.$eval('#albums li.active', (li) => li.textContent.includes('Urlaub')), 'reload keeps the album');
+  ok(await page.$eval('#coll-album.active', (li) => li.textContent.includes('Urlaub')), 'reload keeps the album');
   // favourites leave the album route
   await page.click('#collections li[data-coll=fav]');
   await page.waitForFunction(() => !window.__darkroom.lib.loading && window.__darkroom.lib.fav);
   ok(await page.evaluate(() => location.hash === '#/' && !window.__darkroom.lib.albumId), 'other collection leaves the album');
+  ok(await page.$eval('#topbar .mode-btn.active', (b) => b.dataset.view) === 'library', 'and the tab is "Bibliothek" again');
+  // the bar over the photos: search, switches, no column at the left any more
+  ok(await page.isHidden('#library .side') && await page.isVisible('.lib-bar #search'), 'search in the bar, no left column');
+  ok(await page.isHidden('#collections li[data-coll=drafts]') && await page.isHidden('#collections li[data-coll=all]'), 'no drafts: no switch for them');
+  await page.screenshot({ path: `${out}/libbar.png` });
+  await page.click('#collections li[data-coll=fav]');
+  await page.waitForFunction(() => !window.__darkroom.lib.loading && !window.__darkroom.lib.fav);
+  await lib(page, 3);
+  ok(true, '"Favoriten" once more: all photos');
+  const did = await page.evaluate(() => window.__darkroom.lib.items[0].id);
+  await fetch(`${base}/api/draft/${did}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: { exposure: 1 } }) });
+  await page.reload();
+  await lib(page, 3);
+  await page.click('#collections li[data-coll=drafts]');
+  await lib(page, 1);
+  ok(/1/.test(await page.textContent('#coll-drafts-count')), 'a draft: the switch shows it');
+  await page.evaluate(() => { location.hash = `#/album/${window.__darkroom.albums[0].id}`; });
+  await page.waitForSelector('#coll-album:not(.hidden)');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${out}/libbar_album.png` });
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => [...document.querySelectorAll('.lib-bar > *')].every((e) => !e.offsetWidth || e.getBoundingClientRect().right <= innerWidth)), 'narrow window: everything fits (two rows)');
+  await page.screenshot({ path: `${out}/libbar_narrow.png` });
+  await page.click('#coll-album .chip-x');
+  await lib(page, 3);
+  ok(await page.isHidden('#coll-album'), 'x closes the album');
+  await fetch(`${base}/api/draft/${did}`, { method: 'DELETE' });
   await page.close();
 }
 
@@ -227,32 +255,6 @@ const cellBox = (page) => page.$eval('#grid .cell', (c) => { const r = c.getBoun
   await ctx.close();
 }
 
-// ---------------------------------------------------------------- search in the album list beside the photos
-{
-  const mock = process.env.MOCK || 'http://localhost:2283';
-  const H = { 'x-api-key': 'test-key', 'content-type': 'application/json' };
-  for (const n of ['Bergtour 2019', 'Hochzeit Anna', 'Bergsee', 'Weihnachten', 'Strand']) {
-    await fetch(`${mock}/api/albums`, { method: 'POST', headers: H, body: JSON.stringify({ albumName: n, assetIds: [] }) });
-  }
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  watch(page);
-  await page.goto(base + '/');
-  await page.waitForSelector('#albums li[data-album]');
-  ok(await page.isVisible('#side-album-search'), 'search field with 6 albums');
-  await page.fill('#side-album-search', 'berg');
-  const shown = await page.$$eval('#albums li[data-album]:not(.hidden)', (l) => l.map((x) => x.firstChild.textContent));
-  ok(JSON.stringify(shown) === JSON.stringify(['Bergtour 2019', 'Bergsee']) || JSON.stringify(shown.sort()) === JSON.stringify(['Bergsee', 'Bergtour 2019']), 'only matching albums ' + shown);
-  await page.fill('#side-album-search', 'xyz');
-  ok(await page.isVisible('#albums .side-none'), 'nothing found: said so');
-  await page.fill('#side-album-search', 'hochz');
-  await page.press('#side-album-search', 'Enter');
-  await page.waitForFunction(() => location.hash.startsWith('#/album/'));
-  ok(/Hochzeit/.test(await page.textContent('#albums li.active')), 'Enter opens the album');
-  await page.press('#side-album-search', 'Escape');
-  ok((await page.$$eval('#albums li[data-album]:not(.hidden)', (l) => l.length)) === 6, 'Escape: all albums again');
-  await page.screenshot({ path: `${out}/album_search.png` });
-  await page.close();
-}
 
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

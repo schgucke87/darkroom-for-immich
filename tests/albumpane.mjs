@@ -92,17 +92,12 @@ ok(true, 'albums scroll while dragging (wheel and edge)');
 await page.keyboard.press('Escape'); await page.mouse.up();
 await page.$eval('#pane-albums', (e) => { e.scrollTop = 0; });
 
-// ---- the + at an album, the list at the left, a new album
+// ---- the + at an album, a new album
 await page.hover(tileB);
 await page.click(tileB + ' .pt-add');
 await toast('1 Foto in „Bucht“');
 ok((await inAlbum('Bucht')).includes(ids[0]), '+ at the album: the ticked ones');
 await page.click('#btn-select');
-await page.fill('#side-album-search', 'berge');
-await drag(ids[1], `#albums li[data-album="${A}"]`);
-await toast('1 Foto in „Berge“');
-ok((await inAlbum('Berge')).includes(ids[1]), 'the list at the left takes photos too');
-await page.fill('#side-album-search', '');
 await drag(ids[2], '#pane-new');
 await page.fill('#pane-new-name', 'Ganz neu');
 await page.keyboard.press('Enter');
@@ -225,7 +220,7 @@ await page.click('#alb-ok');
 await page.waitForFunction((i) => location.hash === '#/album/' + i, A);
 const merged = (await inAlbum('Berge 2024')).length;
 await page.waitForFunction((n) => document.querySelectorAll('#grid .cell').length === n, merged);
-ok(merged >= 33, 'the open album was merged: the photos show the target, ' + merged);
+ok(merged >= 32, 'the open album was merged: the photos show the target, ' + merged);
 // wide pane: all columns
 const g2 = await mid('#pane-grip');
 await page.mouse.move(g2[0], g2[1]); await page.mouse.down(); await page.mouse.move(g2[0] - 300, g2[1], { steps: 4 }); await page.mouse.up();

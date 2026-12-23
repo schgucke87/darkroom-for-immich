@@ -107,7 +107,7 @@ export function initAlbumPane(ctx) {
       toast(`Nicht zu „${nameOf(a)}“ hinzugefügt: ${e.message}`, { error: true, ms: 9000 });
     } finally { clearTimeout(slow); mark(a.id, 'busy', false); }
   }
-  const mark = (id, cls, yes = true) => document.querySelectorAll(`[data-album="${id}"]`).forEach((e) => { if (e.matches('.pane-tile, #pane-albums .al-row, #albums li')) e.classList.toggle(cls, yes); });
+  const mark = (id, cls, yes = true) => document.querySelectorAll(`[data-album="${id}"]`).forEach((e) => { if (e.matches('.pane-tile, #pane-albums .al-row')) e.classList.toggle(cls, yes); });
   function flash(id) { mark(id, 'got'); setTimeout(() => mark(id, 'got', false), 900); }
   /** the photos are placed: no longer ticked (the selection mode stays for the next ones) */
   function done(ids, refused = []) {
@@ -150,7 +150,7 @@ export function initAlbumPane(ctx) {
 
   // ---------------------------------------------------------------- dragging
   let drag = null; // { id, x0, y0, x, y, live, ids, ghost, target }
-  const TARGET = '.pane-tile, #pane-albums .al-row, #pane-new, #albums li[data-album]';
+  const TARGET = '.pane-tile, #pane-albums .al-row, #pane-new';
   function hover(x, y) {
     const t = document.elementFromPoint(x, y)?.closest(TARGET) || null;
     const a = t?.dataset.album ? byId(t.dataset.album) : null;
@@ -175,12 +175,11 @@ export function initAlbumPane(ctx) {
   /** near the upper or lower edge of a list of albums: it scrolls */
   function scroll() {
     if (!drag?.live) return;
-    for (const box of [grid, $('#library .side')]) {
-      const r = box.getBoundingClientRect();
-      if (drag.x < r.left || drag.x > r.right || !r.height) continue;
+    const r = grid.getBoundingClientRect();
+    if (drag.x >= r.left && drag.x <= r.right && r.height) {
       const up = r.top + 50 - drag.y, down = drag.y - (r.bottom - 50);
       const v = up > 0 ? -Math.min(50, up) : down > 0 ? Math.min(50, down) : 0;
-      if (v) { box.scrollTop += v / 3; hover(drag.x, drag.y); }
+      if (v) { grid.scrollTop += v / 3; hover(drag.x, drag.y); }
     }
     requestAnimationFrame(scroll);
   }

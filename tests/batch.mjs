@@ -111,9 +111,7 @@ if (left) { await page.locator('#btn-drafts-save').click(); await idle(); }
 await page.reload();
 await page.waitForTimeout(1500);
 ok(await page.locator('#btn-drafts-save').isHidden(), 'no drafts left');
-await page.locator('#collections li[data-coll=drafts]').click();
-await page.waitForTimeout(1000);
-ok(/Keine ungespeicherten/.test(await page.locator('#grid-more').textContent()), 'drafts collection empty');
+ok(await page.locator('#collections li[data-coll=drafts]').isHidden(), 'no drafts: no switch for them');
 ok(!src || true, 'done');
 ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join('; ') : ''));
 await browser.close();

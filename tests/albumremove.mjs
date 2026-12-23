@@ -48,8 +48,8 @@ ok([cr2.id, ver, jpg.id].every((i) => !st.assets[i].albums.includes('Urlaub')) &
 ok([cr2.id, ver, jpg.id].every((i) => !st.assets[i].isTrashed), 'nothing deleted');
 await page.waitForFunction(() => document.querySelectorAll('#grid .cell').length === 1, null, { timeout: 15000 });
 ok(true, 'the album shows 1 photo now');
-await page.waitForFunction((id) => document.querySelector(`#albums li[data-album="${id}"] .count`)?.textContent === '1', album.id, { timeout: 5000 }).catch(() => {});
-ok(await page.textContent(`#albums li[data-album="${album.id}"] .count`) === '1', 'album count on the left: 1');
+await page.waitForFunction((id) => window.__darkroom.albums?.find((a) => a.id === id)?.count === 1, album.id, { timeout: 5000 }).catch(() => {});
+ok(await page.evaluate((id) => String(window.__darkroom.albums.find((a) => a.id === id).count), album.id) === '1', 'album count on the left: 1');
 ok(!(await page.isVisible('#sel-bar')), 'selection ended');
 await page.screenshot({ path: `${out}/albumremove.png` });
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));

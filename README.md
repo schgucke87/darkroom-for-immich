@@ -293,6 +293,9 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   - **Löschen…** löscht nur das Album, **nie Fotos** – sie bleiben in der Bibliothek. Beschreibung,
     Freigaben und Kommentare des Albums gehen dabei verloren (ebenso bei den zusammengeführten Alben).
 
+- **Über den Fotos** stehen am Computer das Suchfeld (Dateiname oder Smart Search) und die Umschalter
+  **★ Favoriten** und **✎ Entwürfe**; ein zweiter Klick zeigt wieder alle Fotos. In einem Album steht dort sein
+  Name, das × schließt es. Zu den Alben geht es über den Alben-Tab oder den Albenbereich rechts.
 - **Alben filtern** (Knopf **Filter**, für Kacheln, Liste und den Albenbereich neben den Fotos): Anzahl der Fotos von/bis, Zeitraum der Fotos
   (Jahr oder ab/bis; es zählen Alben, deren Zeitraum sich damit überschneidet), letzte Änderung, Teilen
   (geteilt, nicht geteilt, von mir, mit mir, mit öffentlichem Link), Person, *Doppelte Namen* (praktisch vor
@@ -301,15 +304,15 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
 - **Fotos in Alben ziehen** (Computer): Der Knopf mit der geteilten Fläche über den Fotos öffnet rechts einen
   Albenbereich (Breite an der Trennlinie ziehbar; dieselbe Ansicht wie im Alben-Tab,
   mit Kacheln, Liste, Filter, Sortieren, Mehrfachauswahl, Umbenennen, Teilen, Zusammenführen und Löschen). Ein Foto mit der Maus auf ein Album ziehen ordnet es
-  zu; ist es markiert, kommen alle markierten mit. Ziele sind auch **+ Neues Album** und die Alben in der
-  Seitenleiste. Statt zu ziehen geht auch das **+** auf einem Album, wenn Fotos markiert sind. *Rückgängig* in der Meldung nimmt
+  zu; ist es markiert, kommen alle markierten mit. Ziele sind auch **+ Neues Album** oben im Bereich.
+  Statt zu ziehen geht auch das **+** auf einem Album, wenn Fotos markiert sind. *Rückgängig* in der Meldung nimmt
   genau die eben hinzugefügten Fotos wieder heraus, Esc bricht das Ziehen ab. Mit **Nur Fotos ohne Album**
   verschwinden einsortierte Fotos sofort aus der Übersicht. Die Fotos werden zugeordnet, nicht verschoben:
   Aus anderen Alben werden sie nicht entfernt.
 - **Alben teilen** mit anderen Benutzern deines Immich: in der Liste **Teilen…** (auch für mehrere Alben auf
   einmal) oder im geöffneten Album. Personen anhaken und wählen, ob sie *nur ansehen* oder *bearbeiten*
-  dürfen (Fotos hinzufügen und entfernen). Geteilte Alben tragen das Abzeichen **Geteilt** – auf der Kachel, in der
-  Liste und als Symbol in der Seitenleiste. Über den Fotos eines geöffneten Albums steht, mit wem es geteilt
+  dürfen (Fotos hinzufügen und entfernen). Geteilte Alben tragen das Abzeichen **Geteilt** – auf der Kachel und in der
+  Liste. Über den Fotos eines geöffneten Albums steht, mit wem es geteilt
   ist; aufgeklappt lassen sich Rechte ändern, Personen entfernen und hinzufügen (oder ein fremdes Album
   verlassen). Öffentliche Links zeigt Darkroom an, verwaltet werden sie in Immich. Nötige Rechte des
   API-Schlüssels: `albumUser.create`, `albumUser.update`, `albumUser.delete`.
@@ -517,7 +520,8 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
 
 - **Entwürfe:** Bearbeiten und einfach zum nächsten Foto weiterschalten – die Änderungen bleiben als
   Entwurf beim Foto (auf dem Server, auch nach einem Neustart). In der Bibliothek sind solche Fotos
-  mit „✎ Entwurf“ markiert; die Sammlung **✎ Entwürfe** zeigt alle.
+  mit „✎ Entwurf“ markiert; der Umschalter **✎ Entwürfe** über den Fotos zeigt alle (am Computer nur
+  da, wenn es welche gibt).
 - **Gesammelt speichern:** Oben in der Bibliothek speichert „✎ N Entwürfe speichern“ alle Entwürfe
   auf einmal in Immich. Das läuft im Hintergrund nacheinander (Anzeige oben „Speichert 2/5“); du
   kannst währenddessen weiterarbeiten, auch die App schließen.

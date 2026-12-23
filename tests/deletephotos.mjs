@@ -37,8 +37,8 @@ await api('/api/albums/add', { albumId, ids: [jpg.id] });
 // UI
 await page.reload();
 await page.waitForSelector('#grid .cell img');
-const albumCount = () => page.textContent(`#albums li[data-album="${albumId}"] .count`);
-await page.waitForSelector(`#albums li[data-album="${albumId}"]`);
+const albumCount = () => page.evaluate((id) => String(window.__darkroom.albums.find((a) => a.id === id).count), albumId);
+await page.waitForFunction((id) => window.__darkroom.albums?.some((a) => a.id === id), albumId);
 ok(await albumCount() === '2', 'album list: Urlaub with 2 photos');
 await page.click('#btn-select');
 ok(await page.isDisabled('#sel-delete'), 'button disabled without a selection');
@@ -65,7 +65,7 @@ ok(!st.assets[nef.id].isTrashed, 'the NEF stays');
 ok(!(await page.isVisible('#sel-bar')), 'selection ended');
 await page.waitForFunction((id) => !document.querySelector(`#grid .cell[data-id="${id}"]`), jpg.id);
 ok((await page.$$('#grid .cell')).length === 1, 'only the NEF left in the grid');
-await page.waitForFunction((id) => document.querySelector(`#albums li[data-album="${id}"] .count`)?.textContent === '1', albumId, { timeout: 5000 }).catch(() => {});
+await page.waitForFunction((id) => window.__darkroom.albums?.find((a) => a.id === id)?.count === 1, albumId, { timeout: 5000 }).catch(() => {});
 ok(await albumCount() === '1', `album list updated after deleting: Urlaub ${await albumCount()}`);
 
 // a version alone (not stacked): deleted as a version, its original's list updated

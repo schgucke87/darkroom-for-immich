@@ -65,7 +65,6 @@ await page.keyboard.press('Enter');
 await toast('heißt jetzt „Bergtour 2024“');
 await page.waitForFunction(() => [...document.querySelectorAll('.al-open')].some((e) => e.textContent === 'Bergtour 2024'));
 ok((await albums()).find((a) => a.id === B).name === 'Bergtour 2024' && await page.isHidden('#alb-bar'), 'renamed in Immich, selection ended');
-ok(await page.textContent(`#albums li[data-album="${B}"] span`) === 'Bergtour 2024', 'the list beside the photos too');
 
 // ---- selection: range, search keeps it, all
 await page.click('.al-head [data-sort=name]');
@@ -200,7 +199,6 @@ await toast('2 Alben mit 1 Person geteilt');
 ok(await people(A) === 'Test:owner,Anna:viewer' && await people(C) === 'Test:owner,Anna:viewer', 'shared in Immich, view only by default');
 await page.waitForSelector(`.al-row[data-album="${C}"] .al-shared`);
 ok(await page.getAttribute(`.al-row[data-album="${C}"] .al-shared`, 'title') === 'Geteilt mit Anna' && !(await page.$(`.al-row[data-album="${E}"] .al-shared`)), 'badge on the shared ones only');
-ok(!!(await page.$(`#albums li[data-album="${C}"] .side-shared`)), 'sign in the list beside the photos');
 await page.click('#alb-filter');
 await page.selectOption('#af-person', anna);
 await shownIs(['album 10', 'Zoo und Berge'], 'filter: shared with Anna');

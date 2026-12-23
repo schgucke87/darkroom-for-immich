@@ -89,18 +89,14 @@
   <!-- ======================= LIBRARY ======================= -->
   <section id="library" class="view">
     <aside class="side">
-      <input id="search" type="search" placeholder="Suchen (Dateiname / Smart Search)…">
+      <input id="search" type="search" aria-label="Fotos suchen" placeholder="Suchen (Dateiname / Smart Search)…">
       <div class="chips">
-        <div class="side-title">Sammlung</div>
         <ul id="collections">
           <li data-coll="all" class="active">Alle Fotos</li>
-          <li data-coll="fav">★ Favoriten</li>
-          <li data-coll="drafts"><span>✎ Entwürfe</span><span class="count" id="coll-drafts-count"></span></li>
+          <li data-coll="fav" title="Nur Favoriten zeigen">★ Favoriten</li>
+          <li data-coll="drafts" title="Nur Fotos mit ungespeicherten Änderungen zeigen"><span>✎ Entwürfe</span><span class="count" id="coll-drafts-count"></span></li>
           <li id="coll-album" class="m-only-li hidden"></li>
         </ul>
-        <div class="side-title">Alben</div>
-        <input id="side-album-search" class="side-search hidden" type="search" placeholder="Alben suchen…" aria-label="Alben suchen">
-        <ul id="albums"></ul>
       </div>
     </aside>
     <div class="grid-wrap" id="grid-wrap">

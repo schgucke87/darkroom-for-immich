@@ -185,7 +185,7 @@ function route() {
   const al = location.hash.match(/^#\/album\/([\w-]+)/);
   const dm = location.hash.match(/^#\/day\/(\d{4}-\d\d-\d\d)/);
   if (dm) {
-    if (S.lib.albumId) { S.lib.albumId = null; renderAlbumChip(); $$('#collections li, #albums li').forEach((x) => x.classList.toggle('active', x.dataset.coll === 'all')); }
+    if (S.lib.albumId) { S.lib.albumId = null; renderAlbumChip(); $$('#collections li').forEach((x) => x.classList.toggle('active', x.dataset.coll === 'all')); }
     if (S.lib.filters.day !== dm[1]) { setFilters({ day: dm[1] }); renderFilterPanel(); $('#grid-wrap').scrollTop = 0; }
     showView('library');
     return;
@@ -198,7 +198,7 @@ function route() {
       replaceHash(to ? `#/album/${to}` : '#/albums');
       return;
     }
-    if (S.lib.albumId !== al[1]) selectCollection({ albumId: al[1] }, $(`#albums li[data-album="${al[1]}"]`) || $('#coll-album'));
+    if (S.lib.albumId !== al[1]) selectCollection({ albumId: al[1] }, $('#coll-album'));
     showView('library');
     return;
   }
@@ -456,35 +456,8 @@ async function loadAlbums() {
     S.albums = al;
     if (S.view === 'albums') renderAlbumsView();
     queueMicrotask(renderAlbumChip);
-    const ul = $('#albums'); ul.innerHTML = '';
-    for (const a of al) {
-      const li = h('li', { 'data-album': a.id, class: S.lib.albumId === a.id ? 'active' : '' }, h('span', {}, a.name || '(ohne Name)'), h('span', { class: 'count' }, a.shared ? h('span', { class: 'side-shared', title: albumList.sharedText(a) }, albumList.icon()) : null, String(a.count ?? '')));
-      li.addEventListener('click', () => openAlbum(a.id));
-      ul.append(li);
-    }
-    $('#side-album-search').classList.toggle('hidden', al.length < 6);
-    filterSideAlbums();
   } catch (e) { /* ignore */ }
 }
-/** the album list beside the photos: only the albums whose name contains the search */
-function filterSideAlbums() {
-  const q = $('#side-album-search').value.trim().toLowerCase();
-  let n = 0;
-  for (const li of $$('#albums li[data-album]')) {
-    const hit = !q || li.firstChild.textContent.toLowerCase().includes(q);
-    li.classList.toggle('hidden', !hit);
-    n += hit;
-  }
-  const none = $('#albums .side-none');
-  if (q && !n) { if (!none) $('#albums').append(h('li', { class: 'side-none muted' }, 'Kein Album gefunden')); }
-  else if (none) none.replaceWith();
-}
-$('#side-album-search').addEventListener('input', filterSideAlbums);
-$('#side-album-search').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $('#albums li[data-album]:not(.hidden)')?.click();
-  if (e.key === 'Escape') { e.target.value = ''; filterSideAlbums(); }
-});
-
 // ---------------------------------------------------------------- albums view (own tab, like the Immich app)
 const goneAlbums = new Map(); // deleted here -> the album it was merged into, or null
 const albumActs = {
@@ -566,11 +539,9 @@ function renderAlbumChip() {
   x.addEventListener('click', (e) => { e.stopPropagation(); location.hash = '#/'; });
   chip.append(h('span', {}, '▣ ' + (al?.name || 'Album')), x);
   chip.classList.add('active');
-  const li = $(`#albums li[data-album="${id}"]`);
-  if (li) { $$('#collections li, #albums li').forEach((y) => y.classList.toggle('active', y === li || y === chip)); }
 }
 function selectCollection(opts, li) {
-  $$('#collections li, #albums li').forEach((x) => x.classList.remove('active'));
+  $$('#collections li').forEach((x) => x.classList.remove('active'));
   li.classList.add('active');
   // the album being shown, as a chip (on the phone the album list is in the Alben tab)
   S.lib.albumId = opts.albumId || null;
@@ -581,11 +552,14 @@ function selectCollection(opts, li) {
 }
 $$('#collections li').forEach((li) => li.addEventListener('click', () => {
   if (li.id === 'coll-album') return;
+  // on the computer "Favoriten" and "Entwürfe" are switches: once more = all photos
+  if (!S.mobile && li.classList.contains('active')) li = $('#collections li[data-coll="all"]');
   if (S.lib.albumId && /^#\/album\//.test(location.hash)) { // no hashchange: just leave the album route
     history.replaceState({ ...(history.state || {}), depth: nav.depth }, '', '#/');
     setList({ depth: nav.depth, hash: '#/' });
   }
   selectCollection({ fav: li.dataset.coll === 'fav', drafts: li.dataset.coll === 'drafts' }, li);
+  $$('.mode-btn, .m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === 'library')); // out of the album: no longer the Alben tab
 }));
 $('#search').addEventListener('input', debounce((e) => { S.lib.query = e.target.value; loadGrid(true); }, 400));
 
@@ -1580,6 +1554,7 @@ async function refreshDraftCount() {
     b.classList.toggle('hidden', !d.count);
     b.textContent = `✎ ${d.count} ${d.count === 1 ? 'Entwurf' : 'Entwürfe'} speichern`;
     $('#coll-drafts-count').textContent = d.count ? String(d.count) : '';
+    $('#collections li[data-coll="drafts"]').classList.toggle('none', !d.count);
   } catch { /* ignore */ }
 }
 function markDrafts(ids, on) {
@@ -6694,6 +6669,9 @@ const mobileQuery = matchMedia('(max-width: 760px), (pointer: coarse) and (hover
 function applyMobile() {
   S.mobile = mobileQuery.matches;
   document.body.classList.toggle('mobile', S.mobile);
+  // search and collections: on the phone above the photos, on the computer in the bar over them
+  const search = $('#search'), coll = $('#collections');
+  if (S.mobile) { $('#library .side').prepend(search); $('#library .chips').append(coll); } else $('#library .lib-bar').prepend(search, coll);
   $$('#develop details.panel').forEach((d) => { d.open = S.mobile || !d.dataset.pid || panelDefaultOpen(d.dataset.pid); });
   if (S.mobile && S.mcat === undefined) setCat(settings.mSheet === 'closed' ? '' : 'light');
   layout(); draw();

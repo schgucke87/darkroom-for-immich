@@ -106,7 +106,7 @@ async function albumsAndNav(viewport, mobile) {
     ok(nav.y + nav.height >= viewport.height - 1, 'mobile: navigation at the bottom');
     const wrap = await page.locator('#grid-wrap').boundingBox();
     ok(wrap.y + wrap.height <= nav.y + 1, 'mobile: photos end above the navigation');
-    ok(!(await page.isVisible('#albums li')), 'mobile: albums not in the chip row');
+    ok(await page.isVisible('#library .side #search') && await page.isVisible('#collections li[data-coll=all]'), 'mobile: search and collections above the photos');
     await page.click('#m-nav [data-view=albums]');
   } else {
     ok(!(await page.isVisible('#m-nav')), 'desktop: no bottom navigation');
@@ -148,7 +148,7 @@ async function albumsAndNav(viewport, mobile) {
     await page.waitForFunction(() => document.body.dataset.view === 'tools');
     ok(await page.$eval('#m-nav [data-view=tools]', (b) => b.classList.contains('active')), 'mobile: tools tab');
   } else {
-    ok(await page.$eval('#albums li.active', (li) => li.textContent.includes('Urlaub')), 'desktop: album marked in the sidebar');
+    ok(await page.$eval('#coll-album.active', (li) => li.textContent.includes('Urlaub')), 'desktop: album named over the photos');
   }
   await ctx.close();
 }

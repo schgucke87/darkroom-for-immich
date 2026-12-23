@@ -173,7 +173,7 @@ await page.click('#collections li[data-coll="fav"]');
 await loaded();
 await page.waitForTimeout(400);
 ok(await page.$eval('#scrubber', (e) => e.classList.contains('hidden')), 'favourites (one month): no scrubber');
-await page.click('#collections li[data-coll="all"]');
+await page.click('#collections li[data-coll="fav"]');
 await page.waitForSelector('#scrubber:not(.hidden)');
 // a search (by relevance): no scrubber
 await page.fill('#search', 'BULK_00');

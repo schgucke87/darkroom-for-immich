@@ -66,7 +66,7 @@ await page.waitForFunction(() => /angelegt/.test(document.querySelector('#toast'
 let st = await state();
 const counts = (n) => Object.values(st.assets).filter((a) => a.albums.includes(n)).length;
 ok(counts('Sommer 2023') === 2, 'new album with the two selected photos');
-ok(await page.locator('#albums li', { hasText: 'Sommer 2023' }).count() === 1, 'album list in the sidebar updated');
+ok(await page.waitForFunction(() => window.__darkroom.albums?.some((a) => a.name === 'Sommer 2023')).then(() => true), 'album list updated');
 // existing album
 await page.locator('#btn-select').click();
 await page.locator('#grid .cell').nth(2).click();
