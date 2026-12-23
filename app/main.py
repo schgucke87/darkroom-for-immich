@@ -5489,7 +5489,12 @@ dup_scan = DU.Scan(DATA)
 _dupfix: dict = {"running": False, "done": 0, "total": 0, "trashed": 0, "failed": []}
 
 
+_dup_stacks: dict = {}  # as read at the start of the search
+
+
 async def _dup_photos() -> list[dict]:
+    global _dup_stacks
+    _dup_stacks = await stack_map(force=True)
     me, out, page = await _me_id(), [], 1
     while page:
         res = (await immich.search_metadata({"type": "IMAGE", "withExif": True, "page": page, "size": 1000})).get("assets") or {}
@@ -5516,6 +5521,10 @@ async def _dup_preview(asset_id: str) -> bytes:
         await r.aclose()
 
 
+def _in_stack(n: int) -> str:
+    return f"liegt in einem Stapel mit {n} {'weiteren Foto' if n == 1 else 'weiteren Fotos'}"
+
+
 async def _dup_lock(asset_id: str, a: dict) -> str | None:
     """why this file must not go (None: it may)"""
     if a.get("libraryId"):
@@ -5528,20 +5537,31 @@ async def _dup_lock(asset_id: str, a: dict) -> str | None:
     if sid:
         rest = [m for m in (await immich.stack(sid)).get("assets") or [] if m["id"] != asset_id and not m.get("isTrashed")]
         if rest:
-            return f"liegt in einem Stapel mit {len(rest)} {'weiteren Foto' if len(rest) == 1 else 'weiteren Fotos'}"
+            return _in_stack(len(rest))
     return None
 
 
 async def _dup_details(x: dict):
-    a = await immich.asset(x["id"])
-    if ((await immich.get_metadata(x["id"], META_KEY)) or {}).get("sourceId"):
+    """as few questions to Immich as possible: there can be thousands of files (before anything
+    goes to the trash, _dup_lock looks again closely)"""
+    meta, albums = await asyncio.gather(immich.get_metadata(x["id"], META_KEY), immich.albums(x["id"]))
+    if (meta or {}).get("sourceId"):
         x["skip"] = True  # a version saved by Darkroom
         return
-    x["stackId"] = (a.get("stack") or {}).get("id")
-    x["lock"] = await _dup_lock(x["id"], a)
-    x["albums"] = [al.get("albumName") for al in await immich.albums(x["id"])]
+    x["albums"] = [al.get("albumName") for al in albums]
+    x["stackId"], n = _dup_stacks.get(x["id"], (None, 1))
+    if x["external"]:
+        x["lock"] = "liegt in einer externen Bibliothek"
+    elif _versions(meta or {}) and await _live_versions(meta):
+        x["lock"] = "hat gespeicherte Darkroom-Versionen"
+    elif _draft_path(x["id"]).exists():
+        x["lock"] = "hat ungespeicherte Änderungen (Entwurf)"
+    elif n > 1:
+        x["lock"] = _in_stack(n - 1)
     if x["ext"] in ("jpg", "jpeg"):
-        x |= await asyncio.to_thread(DU.file_facts, await immich.head_bytes(x["id"], DU.HEAD))
+        if x["id"] not in dup_scan.facts:
+            dup_scan.facts[x["id"]] = await asyncio.to_thread(DU.file_facts, await immich.head_bytes(x["id"], DU.HEAD))
+        x |= dup_scan.facts[x["id"]]
 
 
 @app.get("/api/duplicates")

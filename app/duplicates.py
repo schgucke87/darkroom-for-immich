@@ -131,6 +131,7 @@ class Scan:
     def __init__(self, data_dir: Path):
         self.path = data_dir / "duplicates.json"
         self.pairs: dict[str, dict] = {}  # compared pairs: another run only looks at new photos
+        self.facts: dict[str, dict] = {}  # file_facts of files already read
         self.ignored: set[str] = set()
         self.state: dict = {"running": False, "done": 0, "total": 0, "phase": None, "error": None, "items": [], "scannedAt": None, "photos": 0, "crowd": 0, "stop": False}
         try:
@@ -139,12 +140,13 @@ class Scan:
             self.state |= {k: d[k] for k in ("items", "scannedAt", "photos", "crowd") if k in d}
             if d.get("v") == VERSION:
                 self.pairs = d.get("pairs") or {}
+                self.facts = d.get("facts") or {}
         except Exception:
             pass
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"v": VERSION, "pairs": self.pairs, "ignored": sorted(self.ignored),
+        tmp.write_text(json.dumps({"v": VERSION, "pairs": self.pairs, "facts": self.facts, "ignored": sorted(self.ignored),
                                    **{k: self.state[k] for k in ("items", "scannedAt", "photos", "crowd")}}))
         tmp.replace(self.path)
 
@@ -201,7 +203,7 @@ class Scan:
             found, crowd = self.candidates(photos)
             cand = [c for c in found if pair_key(c[0]["id"], c[1]["id"]) not in self.ignored]
             todo = [c for c in cand if pair_key(c[0]["id"], c[1]["id"]) not in self.pairs]
-            st.update(phase="Paare vergleichen", total=len(todo), done=0, photos=len(photos), crowd=crowd)
+            st.update(phase="Paare vergleichen", total=len(todo), done=0, photos=len(photos), crowd=crowd, compared=len(todo))
             # one group of photos after the other: each preview is read once and then let go
             by_time: dict[str, list] = {}
             for c in todo:
@@ -225,9 +227,13 @@ class Scan:
                             r = await asyncio.to_thread(compare, pics[a["id"]], pics[b["id"]])
                             self.pairs[pair_key(a["id"], b["id"])] = r or {"status": None}
                         st["done"] += 1
+                        if st["done"] % 1000 == 0:
+                            self.save()  # a restart in between does not lose it all
 
             await asyncio.gather(*(one(c) for c in by_time.values()))
-            st.update(phase="Dateien prüfen", total=0, done=0)
+            self.save()
+            # stopped while comparing: what was found so far is still finished (stopping again ends that too)
+            st.update(phase="Dateien prüfen", total=0, done=0, stop=False)
             links: dict[str, dict[str, dict]] = {}
             byid = {}
             for a, b, h in cand:
@@ -246,12 +252,17 @@ class Scan:
 
             async def look(x):
                 async with sem:
+                    if st["stop"]:
+                        x["skip"] = True
+                        return
                     try:
                         await details(x)
                     except Exception as e:
                         log.info("details %s: %s", x["id"], e)
                         x["lock"] = "nicht lesbar"
+                    st["done"] += 1
 
+            st["total"] = len(byid)
             await asyncio.gather(*(look(x) for x in byid.values()))
             byid = {i: x for i, x in byid.items() if not x.get("skip")}
             items, left = [], sorted(byid.values(), key=rank, reverse=True)

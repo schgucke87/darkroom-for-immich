@@ -144,7 +144,14 @@ ok(await until(async () => await page.locator('.dup-row').count() === 0), 'done 
 await page.click('#dup-scan');
 await until(async () => { const d = (await api('/api/duplicates')).body.scan; return !d.running && d.scannedAt !== scan.scannedAt; });
 scan = (await api('/api/duplicates')).body.scan;
-ok(scan.total === 0 && !find('SERIE_0001.jpg') && !find('FIL1.jpg') && scan.items.length === 5, `second run: ${scan.items.length} groups, ignored one stays away`);
+ok(scan.compared === 0 && !find('SERIE_0001.jpg') && !find('FIL1.jpg') && scan.items.length === 5, `second run: ${scan.items.length} groups, ignored one stays away`);
+
+// ---- stopping ends the run, the list stays usable
+await api('/api/duplicates/scan', {}); await api('/api/duplicates/stop', {});
+ok(await until(async () => !(await api('/api/duplicates')).body.scan.running) && !(await api('/api/duplicates')).body.scan.error, 'stopped');
+await api('/api/duplicates/scan', {});
+await until(async () => !(await api('/api/duplicates')).body.scan.running);
+ok((await api('/api/duplicates')).body.scan.items.length === 5, 'and searched again');
 
 // ---- phone
 const ph = await (await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })).newPage();
