@@ -751,7 +751,7 @@ body.mobile .grid.justified { gap: 2px; --row-h: calc(104px * var(--ts, 1)); }
 
 /* ---- albums view */
 #albums-view { flex: 1; min-width: 0; }
-.albums-wrap { height: 100%; overflow-y: auto; padding: 16px 20px; }
+.albums-wrap { flex: 1; min-width: 0; height: 100%; box-sizing: border-box; overflow-y: auto; padding: 16px 20px; }
 .albums-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .albums-bar h2 { margin: 0; font-size: 20px; font-weight: 600; flex: 1; }
 .albums-bar h2 .muted { font-size: 15px; font-weight: 400; margin-left: 4px; }
@@ -1417,3 +1417,74 @@ input.alb-in-old { border-color: rgba(46, 160, 98, .7) !important; box-shadow: i
 input.alb-in-new { border-color: rgba(64, 140, 255, .7) !important; box-shadow: inset 3px 0 0 rgba(64, 140, 255, .9); }
 .alb-sum { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
 .alb-one { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Alben tab as a list (albumlist.js) */
+.albums-top { position: sticky; top: -16px; z-index: 6; background: var(--bg); margin: -16px -20px 0; padding: 16px 20px 2px; }
+body.mobile .albums-top { top: -10px; margin: -10px -12px 0; padding: 10px 12px 2px; }
+.album-grid.list, body.mobile .album-grid.list { display: block; }
+.al-row, .al-head { display: grid; grid-template-columns: 30px 56px minmax(160px, 1fr) 80px 200px 100px 112px; align-items: center; gap: 0 12px; padding: 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.al-row { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.al-row:hover { background: var(--bg3); }
+.al-row.picked { background: var(--sel); }
+.al-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-row .al-cover { height: 40px; border-radius: 4px; background: var(--bg3); }
+.al-row .al-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.al-row .al-name { display: flex; align-items: center; gap: 8px; }
+.al-open { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 600; font-size: 14px; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.al-shared { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 1px 7px; border: 1px solid rgba(64, 140, 255, .45); border-radius: 9px; color: #9cc8ff; background: rgba(64, 140, 255, .16); white-space: nowrap; }
+.ic-shared { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; vertical-align: -2px; }
+.album-cover { position: relative; }
+.album-cover .al-shared { position: absolute; left: 8px; bottom: 8px; background: rgba(12, 22, 40, .85); }
+.side-shared { margin-right: 6px; color: #9cc8ff; }
+/* who an open album is shared with (above its photos) */
+.album-info { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); }
+.album-info summary { padding: 8px 12px; cursor: pointer; }
+.album-info summary > span { margin-right: 10px; vertical-align: middle; }
+.album-info .ai-name { font-weight: 600; }
+.album-info .ai-who { font-size: 13px; }
+.ai-body { padding: 4px 12px 12px; }
+.ai-person { display: flex; align-items: center; gap: 10px; padding: 6px 0; max-width: 560px; }
+.ai-person .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ai-body #ai-share { margin-top: 8px; }
+.alb-targets .none { padding: 10px; color: var(--muted); }
+#alb-role { flex: 1; min-width: 0; }
+.al-row .num, .al-head .num { text-align: right; font-variant-numeric: tabular-nums; }
+.al-span, .al-upd { color: var(--muted); font-variant-numeric: tabular-nums; }
+.al-pick { display: flex; align-self: stretch; align-items: center; justify-content: center; cursor: pointer; min-height: 32px; }
+.al-pick input { width: 16px; height: 16px; margin: 0; }
+.al-row .al-acts { display: flex; gap: 4px; justify-content: flex-end; }
+.al-act { padding: 3px 8px; background: none; }
+@media (hover: hover) { .al-row .al-act { opacity: 0; } .al-row:hover .al-act, .al-act:focus-visible { opacity: 1; } .al-row:hover .al-act:disabled { opacity: .35; } }
+.al-head button { background: none; border: 0; padding: 4px 0; text-align: left; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.al-head button:hover, .al-head button.on { color: var(--fg); }
+.al-head .arr { color: var(--accent2); }
+@media (max-width: 1100px) { .al-row, .al-head { grid-template-columns: 30px 56px minmax(120px, 1fr) 64px 190px 112px; } .al-row .al-upd, .al-head .al-upd { display: none; } }
+/* phone: name, number and period; the actions are in the bar below */
+body.mobile .al-row, body.mobile .al-head { grid-template-columns: 40px 52px minmax(0, 1fr) auto; gap: 0 10px; padding: 6px 0; }
+body.mobile .al-row .al-span { grid-column: 3 / 5; grid-row: 2; font-size: 12px; }
+body.mobile .al-row .al-pick, body.mobile .al-row .al-cover { grid-row: 1 / 3; }
+body.mobile .al-row .al-cover { height: 44px; }
+body.mobile .al-pick input { width: 20px; height: 20px; }
+body.mobile .al-row .al-acts, body.mobile .al-head .al-acts, body.mobile .al-row .al-upd, body.mobile .al-head .al-upd, body.mobile .al-head .al-span { display: none; }
+body.mobile.alb-selecting .albums-wrap { padding-bottom: 130px; }
+body.mobile #alb-sel-count { width: 100%; }
+.alb-names { margin: 8px 0; padding-left: 20px; max-height: 35vh; overflow-y: auto; }
+.alb-targets { margin: 8px 0 12px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.alb-targets label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; }
+.alb-targets label + label { border-top: 1px solid var(--line); }
+.alb-targets .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.alb-newname { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+#alb-name { width: 100%; box-sizing: border-box; }
+.albums-top .filter-panel { margin: 10px 0 8px; max-height: 55vh; overflow: auto; }
+.filter-panel input[type=number] { width: 100%; box-sizing: border-box; }
+#alb-filter { flex: none; white-space: nowrap; }
+#albums-count { white-space: nowrap; }
+#alb-filter { display: inline-flex; align-items: center; gap: 5px; }
+#alb-filter svg { width: 14px; height: 14px; margin: 0; flex: none; }
+#alb-filter .badge-n.hidden { display: none; }
+body.mobile .albums-bar #album-search { flex: 1 1 0; width: auto; min-width: 0; }
+body.mobile .albums-bar h2 { flex: 1 0 auto; }
+body.mobile .albums-bar { flex-wrap: wrap; }
+/* the line break: heading and view first, search and filter below */
+body.mobile .albums-bar::after { content: ''; order: 1; flex-basis: 100%; height: 0; }
+body.mobile .albums-bar #album-search, body.mobile .albums-bar #alb-filter { order: 2; }

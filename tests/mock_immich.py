@@ -184,7 +184,7 @@ def smart(): return JSONResponse({"message": "Smart search is not enabled"}, sta
 async def search(req: Request):
     b = await req.json()
     # like Immich: hidden assets (live photo motion parts) come back unless a visibility is asked for
-    items = [a for a in ASSETS.values() if not a["isTrashed"] and (not b.get("visibility") or a["visibility"] == b["visibility"])]
+    items = [a for a in ASSETS.values() if (b.get("withDeleted") or not a["isTrashed"]) and (not b.get("visibility") or a["visibility"] == b["visibility"])]
     if b.get("type"): items = [a for a in items if a["type"] == b["type"]]
     if b.get("originalFileName"): items = [a for a in items if b["originalFileName"].lower() in a["originalFileName"].lower()]
     if b.get("albumIds"): items = [a for a in items if set(b["albumIds"]) & {al["id"] for al in ALBUMS.values() if a["id"] in al["assets"]}]
@@ -229,6 +229,9 @@ async def album_add(alid: str, req: Request):
     al = next(x for x in ALBUMS.values() if x["id"] == alid)
     out = []
     for i in b["ids"]:
+        if i in ALB["skip"]:
+            out.append({"id": i, "success": False, "error": "no_permission"})
+            continue
         out.append({"id": i, "success": i not in al["assets"], **({} if i not in al["assets"] else {"error": "duplicate"})})
         al["assets"].add(i)
     return out
@@ -247,10 +250,80 @@ async def album_create(req: Request):
     ALBUMS[aid] = {"id": aid, "albumName": b["albumName"], "assets": set(b.get("assetIds") or [])}
     return {"id": aid, "albumName": b["albumName"], "assetCount": len(ALBUMS[aid]["assets"])}
 
+# test helper: refuse = a permission the key lacks ("album.delete"), or skip = ids Immich silently does not add
+ALB = {"refuse": None, "skip": []}
+
+@app.put("/mock/albums")
+async def mock_albums(req: Request):
+    ALB.update(await req.json())
+    return ALB
+
+def alb_own(alid, right):
+    if ALB["refuse"] == right: raise HTTPException(403, f"Missing required permission: {right}")
+    k = next((k for k, x in ALBUMS.items() if x["id"] == alid), None)
+    if not k: raise HTTPException(400, "Not found or no access")
+    if right == "album.delete" and ALBUMS[k].get("owner", "u1") != "u1": raise HTTPException(400, f"Not found or no {right} access")
+    return k
+
+@app.patch("/api/albums/{alid}")
+async def album_update(alid: str, req: Request):
+    al = ALBUMS[alb_own(alid, "album.update")]
+    al["albumName"] = (await req.json())["albumName"]
+    return {"id": alid, "albumName": al["albumName"]}
+
+@app.delete("/api/albums/{alid}", status_code=204)
+def album_delete(alid: str):
+    del ALBUMS[alb_own(alid, "album.delete")]
+    return Response(status_code=204)
+
+@app.put("/mock/album-owner/{alid}/{owner}")
+def mock_album_owner(alid: str, owner: str):
+    al = next(x for x in ALBUMS.values() if x["id"] == alid)
+    al["owner"] = owner
+    al["users"] = {} if owner == "u1" else {"u1": "editor"}
+    return {"ok": True}
+
+USERS = {"u1": "Test", "aaaa1111-0000-4000-8000-000000000001": "Anna", "bbbb2222-0000-4000-8000-000000000002": "Ben"}
+
+@app.get("/api/users")
+def users():
+    if ALB["refuse"] == "user.read": raise HTTPException(403, "Missing required permission: user.read")
+    return [{"id": k, "name": v, "email": f"{v.lower()}@example.com"} for k, v in USERS.items()]
+
+@app.put("/api/albums/{alid}/users")
+async def album_users(alid: str, req: Request):
+    al = ALBUMS[alb_own(alid, "albumUser.create")]
+    for u in (await req.json())["albumUsers"]: al.setdefault("users", {}).setdefault(u["userId"], u["role"])
+    return {"id": alid}
+
+@app.put("/api/albums/{alid}/user/{uid}", status_code=204)
+async def album_user_role(alid: str, uid: str, req: Request):
+    ALBUMS[alb_own(alid, "albumUser.update")]["users"][uid] = (await req.json())["role"]
+    return Response(status_code=204)
+
+@app.delete("/api/albums/{alid}/user/{uid}", status_code=204)
+def album_user_del(alid: str, uid: str):
+    ALBUMS[alb_own(alid, "albumUser.delete")]["users"].pop(uid)
+    return Response(status_code=204)
+
+@app.post("/api/trash/restore/assets")
+async def trash_restore(req: Request):
+    for i in (await req.json())["ids"]: ASSETS[i]["isTrashed"] = False
+    return {"count": 1}
+
+def alb_users(al):
+    o = al.get("owner", "u1")
+    return [{"user": {"id": u, "name": USERS.get(u, u)}, "role": r} for u, r in [(o, "owner"), *al.get("users", {}).items()]]
+
+def alb_dates(al):
+    d = sorted(ASSETS[x]["fileCreatedAt"] for x in al["assets"] if x in ASSETS and not ASSETS[x]["isTrashed"])
+    return {"startDate": d[0], "endDate": d[-1]} if d else {}
+
 @app.get("/api/albums")
 def albums(assetId: str | None = None):
     # like Immich: photos in the trash do not count
-    return [{"id": al["id"], "albumName": al["albumName"], "assetCount": sum(1 for x in al["assets"] if x in ASSETS and not ASSETS[x]["isTrashed"]), "updatedAt": now(), "albumThumbnailAssetId": next(iter(sorted(al["assets"])), None)}
+    return [{"id": al["id"], "albumName": al["albumName"], "assetCount": sum(1 for x in al["assets"] if x in ASSETS and not ASSETS[x]["isTrashed"]), "updatedAt": now(), "albumThumbnailAssetId": next(iter(sorted(al["assets"])), None),
+             "shared": bool(al.get("users")), "hasSharedLink": False, "albumUsers": alb_users(al), **alb_dates(al)}
             for al in ALBUMS.values() if not assetId or assetId in al["assets"]]
 
 def get(aid):

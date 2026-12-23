@@ -26,6 +26,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import numpy as np
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -1531,14 +1532,223 @@ async def stack_albums_fix():
     return {"ok": not failed, "count": moved, "failed": failed}
 
 
+_my_id: str | None = None
+
+
+async def _me_id() -> str | None:
+    global _my_id
+    if _my_id is None:
+        try:
+            _my_id = (await immich.me()).get("id")
+        except (ImmichError, httpx.HTTPError):
+            return None
+    return _my_id
+
+
+def _album_people(al: dict, me: str | None) -> list[dict]:
+    """who has the album, the owner first (older Immich: the owner apart from albumUsers)"""
+    out = {}
+    if o := al.get("owner") or ({"id": al["ownerId"]} if al.get("ownerId") else None):
+        out[o.get("id")] = {"id": o.get("id"), "name": o.get("name"), "role": "owner"}
+    for u in al.get("albumUsers") or []:
+        x = u.get("user") or {}
+        out.setdefault(x.get("id"), {"id": x.get("id"), "name": x.get("name"), "role": u.get("role") or "viewer"})
+    return sorted((p | {"me": bool(me) and p["id"] == me} for p in out.values()), key=lambda p: p["role"] != "owner")
+
+
+def _album_role(al: dict, me: str | None) -> str | None:
+    """the key owner's role: owner, editor or viewer; None: not known (then Immich decides)"""
+    return next((p["role"] for p in _album_people(al, me) if p["me"]), None)
+
+
 @app.get("/api/albums")
 async def albums():
     al = await immich.albums()
+    me = await _me_id()
     al.sort(key=lambda a: a.get("updatedAt") or "", reverse=True)
-    return [
-        {"id": a["id"], "name": a.get("albumName"), "count": a.get("assetCount"), "thumb": a.get("albumThumbnailAssetId")}
-        for a in al
-    ]
+    out = []
+    for a in al:
+        people = _album_people(a, me)
+        role = _album_role(a, me)
+        out.append({"id": a["id"], "name": a.get("albumName"), "count": a.get("assetCount"), "thumb": a.get("albumThumbnailAssetId"),
+                    "start": a.get("startDate"), "end": a.get("endDate"), "updated": a.get("updatedAt"),
+                    "shared": len(people) > 1 or bool(a.get("shared") or a.get("hasSharedLink")), "link": bool(a.get("hasSharedLink")),
+                    "people": people if len(people) > 1 else [], "role": role, "owned": None if role is None else role == "owner"})
+    return out
+
+
+def _album_error(e: Exception) -> str:
+    """what went wrong, with the missing right of the API key in plain words"""
+    m = str(e)
+    for right in ("album.update", "album.delete", "albumAsset.create", "albumUser.create", "albumUser.update", "albumUser.delete", "user.read"):
+        if right in m:
+            return f"Dem Immich-API-Schlüssel fehlt das Recht „{right}“ (Immich → Kontoeinstellungen → API-Schlüssel)."
+    return m[:300]
+
+
+def _album_ids(v) -> list[str]:
+    ids = list(dict.fromkeys(str(i) for i in v or [] if i))
+    for i in ids:
+        _draft_path(i)  # validates the id
+    return ids
+
+
+def _album_name(v) -> str:
+    name = v.strip() if isinstance(v, str) else ""
+    if not name or len(name) > 200:
+        raise HTTPException(400, "Bitte einen Namen eingeben (höchstens 200 Zeichen)")
+    return name
+
+
+@app.post("/api/albums/rename")
+async def albums_rename(body: dict = Body(...)):
+    ids, name = _album_ids([body.get("albumId")]), _album_name(body.get("name"))
+    if not ids:
+        raise HTTPException(400, "Kein Album gewählt")
+    try:
+        await immich.album_rename(ids[0], name)
+    except ImmichError as e:
+        raise HTTPException(e.status if e.status < 500 else 502, _album_error(e))
+    return {"ok": True, "name": name}
+
+
+@app.post("/api/albums/delete")
+async def albums_delete(body: dict = Body(...)):
+    """Delete albums - never their photos."""
+    ids = _album_ids(body.get("ids"))
+    if not ids:
+        raise HTTPException(400, "Kein Album gewählt")
+    names = {a["id"]: a.get("albumName") for a in await immich.albums()}
+    deleted, failed = [], []
+    for i in ids:
+        try:
+            await immich.album_delete(i)
+            deleted.append(i)
+        except (ImmichError, httpx.HTTPError) as e:
+            failed.append({"id": i, "name": names.get(i), "error": _album_error(e)})
+    return {"ok": not failed, "deleted": deleted, "failed": failed}
+
+
+async def _album_assets(album_id: str) -> dict[str, bool]:
+    """every photo of an album, also below the top of a stack, archived or in the trash: id -> in the trash?"""
+    out, page = {}, 1
+    while page:
+        res = await immich.search_metadata({"albumIds": [album_id], "size": 1000, "page": page, "withDeleted": True})
+        items = (res.get("assets") or {}).get("items") or []
+        out.update({x["id"]: bool(x.get("isTrashed")) for x in items})
+        nxt = (res.get("assets") or {}).get("nextPage")
+        page = int(nxt) if nxt and items else None
+    return out
+
+
+# ---- sharing with other users of this Immich (public links stay in Immich)
+def _share_role(v) -> str:
+    if v not in ("viewer", "editor"):
+        raise HTTPException(400, "Unbekannte Berechtigung")
+    return v
+
+
+@app.get("/api/users")
+async def users_list():
+    """the other people on this Immich (to share albums with)"""
+    me = await _me_id()
+    try:
+        us = await immich.users()
+    except ImmichError as e:
+        raise HTTPException(e.status if e.status < 500 else 502, _album_error(e))
+    return sorted(({"id": u["id"], "name": u.get("name") or u.get("email"), "email": u.get("email")} for u in us if u["id"] != me),
+                  key=lambda u: (u["name"] or "").casefold())
+
+
+@app.post("/api/albums/share")
+async def albums_share(body: dict = Body(...)):
+    ids, users, role = _album_ids(body.get("ids")), _album_ids(body.get("users")), _share_role(body.get("role"))
+    if not ids or not users:
+        raise HTTPException(400, "Album oder Personen fehlen")
+    names = {a["id"]: a.get("albumName") for a in await immich.albums()}
+    shared, failed = [], []
+    for i in ids:
+        try:
+            await immich.album_share(i, users, role)
+            shared.append(i)
+        except (ImmichError, httpx.HTTPError) as e:
+            failed.append({"id": i, "name": names.get(i), "error": _album_error(e)})
+    return {"ok": not failed, "shared": shared, "failed": failed}
+
+
+async def _album_user(body: dict, fn):
+    ids = _album_ids([body.get("albumId"), body.get("userId")])
+    if len(ids) != 2:
+        raise HTTPException(400, "Album oder Person fehlt")
+    try:
+        await fn(*ids)
+    except ImmichError as e:
+        raise HTTPException(e.status if e.status < 500 else 502, _album_error(e))
+    return {"ok": True}
+
+
+@app.post("/api/albums/share-role")
+async def albums_share_role(body: dict = Body(...)):
+    role = _share_role(body.get("role"))
+    return await _album_user(body, lambda a, u: immich.album_user_role(a, u, role))
+
+
+@app.post("/api/albums/unshare")
+async def albums_unshare(body: dict = Body(...)):
+    """no longer shared with this person (oneself: leave someone else's album)"""
+    return await _album_user(body, immich.album_unshare)
+
+
+_album_merge_lock = asyncio.Lock()
+
+
+@app.post("/api/albums/merge")
+async def albums_merge(body: dict = Body(...)):
+    """Photos of the source albums into the target; a source is deleted only after
+    reading back that every photo of it is in the target."""
+    target = (_album_ids([body.get("target")]) or [None])[0]
+    sources = [i for i in _album_ids(body.get("sources")) if i != target]
+    if not target or not sources:
+        raise HTTPException(400, "Mindestens zwei Alben wählen")
+    name = _album_name(body["name"]) if body.get("name") is not None else None
+    async with _album_merge_lock:
+        known = {a["id"]: a for a in await immich.albums()}
+        if target not in known or any(i not in known for i in sources):
+            raise HTTPException(404, "Ein Album gibt es nicht mehr – bitte die Liste neu laden")
+        me = await _me_id()
+        for i in sources:  # it could not be deleted afterwards
+            if _album_role(known[i], me) not in (None, "owner"):
+                raise HTTPException(400, f"„{known[i].get('albumName')}“ gehört jemand anderem und lässt sich nur als Ziel wählen")
+        have = set(await _album_assets(target))
+        before, merged, failed = len(have), [], []
+        for i in sources:
+            al = known[i]
+            try:
+                src = await _album_assets(i)
+                if sum(not trashed for trashed in src.values()) < (al.get("assetCount") or 0):
+                    raise RuntimeError("Nicht alle Fotos des Albums waren lesbar")
+                todo = [x for x in src if x not in have]
+                for k in range(0, len(todo), 500):
+                    await immich.album_add(target, todo[k:k + 500])
+                if todo:
+                    have = set(await _album_assets(target))
+                if missing := [x for x in src if x not in have]:
+                    raise RuntimeError(f"{len(missing)} Fotos ließen sich nicht übernehmen")
+                await immich.album_delete(i)
+                merged.append(i)
+            except (ImmichError, httpx.HTTPError, RuntimeError) as e:
+                log.warning("merge album %s -> %s: %s", i, target, e)
+                failed.append({"id": i, "name": al.get("albumName"), "error": _album_error(e)})
+        rename_error, old = None, known[target].get("albumName")
+        if not merged:
+            name = None
+        if name and name != old:
+            try:
+                await immich.album_rename(target, name)
+            except (ImmichError, httpx.HTTPError) as e:
+                rename_error, name = _album_error(e), None
+        return {"ok": not failed and not rename_error, "target": target, "name": name or old, "merged": merged,
+                "added": len(have) - before, "failed": failed, "renameError": rename_error}
 
 
 # ------------------------------------------------------------------ keywords + description

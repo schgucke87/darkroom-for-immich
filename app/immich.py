@@ -77,6 +77,25 @@ class Immich:
     async def album_create(self, name: str, ids: list[str]):
         return await self._req("POST", "/albums", json={"albumName": name, "assetIds": ids})
 
+    async def album_rename(self, album_id: str, name: str):
+        return await self._req("PATCH", f"/albums/{album_id}", json={"albumName": name})
+
+    async def album_delete(self, album_id: str):
+        """the album only - its photos stay in the library"""
+        return await self._req("DELETE", f"/albums/{album_id}")
+
+    async def users(self):
+        return await self._req("GET", "/users")
+
+    async def album_share(self, album_id: str, user_ids: list[str], role: str):
+        return await self._req("PUT", f"/albums/{album_id}/users", json={"albumUsers": [{"userId": u, "role": role} for u in user_ids]})
+
+    async def album_user_role(self, album_id: str, user_id: str, role: str):
+        return await self._req("PUT", f"/albums/{album_id}/user/{user_id}", json={"role": role})
+
+    async def album_unshare(self, album_id: str, user_id: str):
+        return await self._req("DELETE", f"/albums/{album_id}/user/{user_id}")
+
     async def time_buckets(self, params: dict):
         """[{timeBucket: 'YYYY-MM-DD', count}] per month, newest first (Immich's timeline scrubber)"""
         return await self._req("GET", "/timeline/buckets", params=params)

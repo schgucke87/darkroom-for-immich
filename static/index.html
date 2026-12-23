@@ -146,6 +146,7 @@
         </div>
       </div>
       </div><!-- lib-top -->
+      <details id="album-info" class="album-info hidden"><summary></summary><div class="ai-body"></div></details>
       <div id="memories" class="memories hidden"></div>
       <div id="grid" class="grid"></div>
       <div id="grid-more" class="grid-more"></div>
@@ -156,10 +157,31 @@
   <!-- ======================= ALBUMS ======================= -->
   <section id="albums-view" class="view hidden">
     <div class="albums-wrap">
+      <div class="albums-top">
       <div class="albums-bar">
         <h2>Alben <span id="albums-count" class="muted"></span></h2>
+        <span id="album-view-switch" class="seg" role="group" aria-label="Ansicht der Alben">
+          <button class="small" data-aview="grid" title="Kacheln"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
+          <button class="small" data-aview="list" title="Liste: sortieren, umbenennen, zusammenführen, löschen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="4" height="3" rx=".5"/><path d="M10 6.5h11"/><rect x="3" y="10.5" width="4" height="3" rx=".5"/><path d="M10 12h11"/><rect x="3" y="16" width="4" height="3" rx=".5"/><path d="M10 17.5h11"/></svg></button>
+        </span>
         <label class="size-ctl" title="Größe der Miniaturansichten"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg><input id="album-size" type="range" min="0" max="7" step="1" value="3" aria-label="Größe der Albenbilder"></label>
         <input id="album-search" type="search" placeholder="Alben durchsuchen…">
+        <button id="alb-filter" class="small" title="Alben filtern: Anzahl, Zeitraum, Teilen …" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg> Filter <span id="alb-filter-count" class="badge-n hidden"></span>
+        </button>
+      </div>
+      <div id="alb-filter-panel" class="filter-panel hidden"></div>
+      <div id="alb-bar" class="sel-bar hidden">
+        <span id="alb-sel-count"></span>
+        <span class="grow"></span>
+        <div class="sel-actions">
+        <button id="alb-rename" class="small" title="Das ausgewählte Album umbenennen">Umbenennen…</button>
+        <button id="alb-share" class="small" title="Ausgewählte Alben mit anderen Benutzern dieses Immich teilen">Teilen…</button>
+        <button id="alb-merge" class="small" title="Ausgewählte Alben zu einem zusammenführen">Zusammenführen…</button>
+        <button id="alb-delete" class="small sel-danger">Löschen…</button>
+        <button id="alb-cancel" class="small">Auswahl aufheben</button>
+        </div>
+      </div>
       </div>
       <div id="album-grid" class="album-grid"></div>
     </div>

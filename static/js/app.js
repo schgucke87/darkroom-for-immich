@@ -2,6 +2,8 @@ import { Renderer, parseProxy } from './shader.js';
 import { buildQuickProxy, loadImage } from './quickproxy.js';
 import { initTools, fmtBytes } from './tools.js';
 import { initUpload } from './upload.js';
+import { initAlbumList } from './albumlist.js';
+import { initAlbumFilter } from './albumfilter.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
@@ -59,7 +61,7 @@ async function api(path, opts = {}) {
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r;
 }
-const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup\/trash|version\/|versions\/|stack-member\/|replace-original\/|albums\/(add|remove)|stack-albums\/fix|fakeraw\/fix|rotation\/fix|export\/|upload\/album)/;
+const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup\/trash|version\/|versions\/|stack-member\/|replace-original\/|albums\/(add|remove|rename|delete|merge|share|unshare)|stack-albums\/fix|fakeraw\/fix|rotation\/fix|export\/|upload\/album)/;
 let albumsTimer = 0;
 /** reload the album list a moment later (several changes in a row: once) */
 function albumsChanged(ms = 600) { clearTimeout(albumsTimer); albumsTimer = setTimeout(() => loadAlbums(), ms); }
@@ -190,6 +192,11 @@ function route() {
   // leaving a memory's day (back gesture, "Fotos"): all photos again
   if (!m && !vw && !t && S.lib.filters.day) { const f = { ...S.lib.filters }; delete f.day; setFilters(f); renderFilterPanel(); }
   if (al) {
+    if (goneAlbums.has(al[1])) { // deleted or merged meanwhile (back gesture): the merged album or the overview
+      const to = goneAlbums.get(al[1]);
+      replaceHash(to ? `#/album/${to}` : '#/albums');
+      return;
+    }
     if (S.lib.albumId !== al[1]) selectCollection({ albumId: al[1] }, $(`#albums li[data-album="${al[1]}"]`) || $('#coll-album'));
     showView('library');
     return;
@@ -450,7 +457,7 @@ async function loadAlbums() {
     queueMicrotask(renderAlbumChip);
     const ul = $('#albums'); ul.innerHTML = '';
     for (const a of al) {
-      const li = h('li', { 'data-album': a.id, class: S.lib.albumId === a.id ? 'active' : '' }, h('span', {}, a.name || '(ohne Name)'), h('span', { class: 'count' }, String(a.count ?? '')));
+      const li = h('li', { 'data-album': a.id, class: S.lib.albumId === a.id ? 'active' : '' }, h('span', {}, a.name || '(ohne Name)'), h('span', { class: 'count' }, a.shared ? h('span', { class: 'side-shared', title: albumList.sharedText(a) }, albumList.icon()) : null, String(a.count ?? '')));
       li.addEventListener('click', () => openAlbum(a.id));
       ul.append(li);
     }
@@ -478,17 +485,41 @@ $('#side-album-search').addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- albums view (own tab, like the Immich app)
+const goneAlbums = new Map(); // deleted here -> the album it was merged into, or null
+const albumList = initAlbumList({
+  $, h, api, toast, modal, albums: () => S.albums, open: openAlbum, reload: loadAlbums,
+  gone: (ids, to) => {
+    for (const id of ids) goneAlbums.set(id, to);
+    for (const [k, v] of goneAlbums) if (ids.includes(v)) goneAlbums.set(k, to); // merged on: straight to the last one
+    // the photos behind this tab are of an album that is gone or has grown
+    if (ids.includes(S.lib.albumId)) { S.lib.albumId = null; S.lib.stale = true; renderAlbumChip(); $('#collections li[data-coll="all"]').classList.add('active'); } else if (ids.length) S.lib.stale = true;
+  },
+});
+const albumFilter = initAlbumFilter({ $, h, albums: () => S.albums, changed: debounce(() => renderAlbumsView(), 120) });
+const albumListOn = () => settings.albumView === 'list';
+$$('#album-view-switch button').forEach((b) => b.addEventListener('click', () => {
+  if ((b.dataset.aview === 'list') === albumListOn()) return;
+  settings.albumView = b.dataset.aview;
+  storeSettings();
+  albumList.clear();
+  renderAlbumsView();
+}));
 function renderAlbumsView() {
-  const grid = $('#album-grid');
+  const grid = $('#album-grid'), asList = albumListOn();
+  $$('#album-view-switch button').forEach((b) => b.classList.toggle('active', (b.dataset.aview === 'list') === asList));
+  grid.classList.toggle('list', asList);
+  $('.albums-bar .size-ctl').classList.toggle('hidden', asList);
   if (!S.albums) { grid.innerHTML = '<div class="grid-more"><span class="spinner"></span></div>'; loadAlbums(); return; }
   const q = ($('#album-search').value || '').trim().toLowerCase();
-  const list = S.albums.filter((a) => !q || (a.name || '').toLowerCase().includes(q));
-  $('#albums-count').textContent = S.albums.length ? String(S.albums.length) : '';
+  const list = albumFilter.apply(S.albums.filter((a) => !q || (a.name || '').toLowerCase().includes(q)));
+  $('#albums-count').textContent = !S.albums.length ? '' : list.length < S.albums.length ? `${list.length} von ${S.albums.length}` : String(S.albums.length);
   grid.innerHTML = '';
-  if (!list.length) { grid.append(h('div', { class: 'grid-more' }, S.albums.length ? 'Kein Album gefunden' : 'Noch keine Alben in Immich')); return; }
+  if (!list.length) { grid.append(h('div', { class: 'grid-more' }, S.albums.length ? 'Kein Album gefunden' : 'Noch keine Alben in Immich',
+    albumFilter.count() ? h('button', { class: 'small', style: 'margin-left:10px', onclick: albumFilter.reset }, 'Filter zurücksetzen') : null)); if (asList && !S.albums.length) albumList.clear(); return; }
+  if (asList) { albumList.render(list); return; }
   for (const a of list) {
     const card = h('button', { class: 'album-card' + (S.lib.albumId === a.id ? ' active' : ''), 'data-album': a.id, title: a.name || '' },
-      h('span', { class: 'album-cover' }, a.thumb ? h('img', { src: thumbSrc(a.thumb, 'album'), alt: '', loading: 'lazy' }) : null),
+      h('span', { class: 'album-cover' }, a.thumb ? h('img', { src: thumbSrc(a.thumb, 'album'), alt: '', loading: 'lazy' }) : null, albumList.badge(a)),
       h('span', { class: 'album-name' }, a.name || '(ohne Name)'),
       h('span', { class: 'album-count muted' }, `${a.count ?? 0} ${a.count === 1 ? 'Foto' : 'Fotos'}`));
     card.addEventListener('click', () => openAlbum(a.id));
@@ -510,6 +541,7 @@ function renderAlbumChip() {
   const id = S.lib.albumId;
   const chip = $('#coll-album');
   const al = id && (S.albums || []).find((a) => a.id === id);
+  albumList.info(al || null); // who has the album, above its photos
   chip.classList.toggle('hidden', !id);
   chip.innerHTML = '';
   if (!id) return;
@@ -5974,6 +6006,7 @@ function applyThumbSize(kind) {
   });
 }
 function setThumbStep(kind, step) {
+  if (kind === 'album' && albumListOn()) return; // no tiles to size (pinch)
   step = Math.max(0, Math.min(THUMB_STEPS.length - 1, step));
   if (step === thumbStep(kind)) return;
   settings[sizeKey(kind)] = step;
