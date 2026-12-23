@@ -1461,9 +1461,12 @@ async def albums_add(body: dict = Body(...)):
     if not album_id:
         raise HTTPException(400, "Kein Album gewählt")
     res = await immich.album_add(album_id, ids)
-    added = sum(1 for r in res if r.get("success")) if isinstance(res, list) else len(ids)
-    dup = sum(1 for r in res if r.get("error") == "duplicate") if isinstance(res, list) else 0
-    return {"ok": True, "albumId": album_id, "count": added, "already": dup}
+    if not isinstance(res, list):
+        return {"ok": True, "albumId": album_id, "count": len(ids), "already": 0, "added": ids, "refused": []}
+    added = [r["id"] for r in res if r.get("success")]
+    dup = [r["id"] for r in res if r.get("error") == "duplicate"]
+    return {"ok": True, "albumId": album_id, "count": len(added), "already": len(dup), "added": added,
+            "refused": [i for i in ids if i not in {*added, *dup}]}
 
 
 @app.post("/api/albums/remove")

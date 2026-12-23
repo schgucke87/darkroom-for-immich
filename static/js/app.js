@@ -4,6 +4,7 @@ import { initTools, fmtBytes } from './tools.js';
 import { initUpload } from './upload.js';
 import { initAlbumList } from './albumlist.js';
 import { initAlbumFilter } from './albumfilter.js';
+import { initAlbumPane } from './albumpane.js';
 import { outToSrc, srcToOut, geoMatrix, applyH } from './geo.js';
 import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
@@ -495,6 +496,11 @@ const albumList = initAlbumList({
     if (ids.includes(S.lib.albumId)) { S.lib.albumId = null; S.lib.stale = true; renderAlbumChip(); $('#collections li[data-coll="all"]').classList.add('active'); } else if (ids.length) S.lib.stale = true;
   },
 });
+const albumPane = initAlbumPane({
+  $, h, api, toast, toastAction: actionToast, modal, S, settings: () => settings, store: () => storeSettings(), open: openAlbum, icon: albumList.icon,
+  syncPicked: () => syncPicked(), takeOut: takeOutOfGrid,
+  unsorted: (on) => { setFilters({ ...S.lib.filters, notInAlbum: on }); if (!$('#filter-panel').classList.contains('hidden')) renderFilterPanel(); },
+});
 const albumFilter = initAlbumFilter({ $, h, albums: () => S.albums, changed: debounce(() => renderAlbumsView(), 120) });
 const albumListOn = () => settings.albumView === 'list';
 $$('#album-view-switch button').forEach((b) => b.addEventListener('click', () => {
@@ -542,6 +548,7 @@ function renderAlbumChip() {
   const chip = $('#coll-album');
   const al = id && (S.albums || []).find((a) => a.id === id);
   albumList.info(al || null); // who has the album, above its photos
+  albumPane.render(); albumPane.sync();
   chip.classList.toggle('hidden', !id);
   chip.innerHTML = '';
   if (!id) return;
@@ -585,6 +592,10 @@ async function loadGrid(reset) {
     clearGrid(); refreshDraftCount(); renderMemories();
   }
   else if (!L.next) return;
+  else if (L.takenOut) { // photos left the result meanwhile: the later ones moved up, read that many again
+    L.page = Math.max(1, L.page - Math.ceil(L.takenOut / (L.size || 120)));
+  }
+  L.takenOut = 0;
   L.loading = true;
   let more = false;
   $('#grid-more').innerHTML = '<span class="spinner"></span>';
@@ -621,6 +632,31 @@ async function loadGrid(reset) {
     // scroll watcher will not fire again; carry on searching by itself
     else if (more && (listWaiting() || (moreInView() && !rowsPending()))) requestAnimationFrame(() => loadGrid(false));
   }
+}
+/** photos that no longer match (put into an album): out of the overview without loading it anew.
+ *  Returns how to bring them back. */
+function takeOutOfGrid(ids) {
+  const L = S.lib, set = new Set(ids), before = L.items, ctx = libCtx();
+  const rows = before.slice(0, L.rowsShown || 0).filter((a) => set.has(a.id)).length;
+  L.items = before.filter((a) => !set.has(a.id));
+  const n = before.length - L.items.length;
+  L.takenOut = (L.takenOut || 0) + n;
+  if (L.rowsShown) L.rowsShown -= rows;
+  $$('#grid .cell').forEach((c) => { if (set.has(c.dataset.id)) c.remove(); });
+  $$('#grid .day').forEach((d) => { if (!d.querySelector('.cell')) d.remove(); });
+  $$('#grid .month-head').forEach((m) => { if (!m.nextElementSibling?.classList.contains('day')) m.remove(); });
+  if (!L.next) $('#grid-more').textContent = L.items.length ? `${L.items.length} ${L.items.length === 1 ? 'Foto' : 'Fotos'}` : 'Keine Fotos für diese Filter';
+  else if (moreInView()) loadGrid(false);
+  updateSelBar();
+  return () => {
+    if (libCtx() !== ctx || S.view !== 'library') { L.stale = true; return; }
+    const now = new Set(L.items.map((a) => a.id)), old = new Set(before.map((a) => a.id));
+    L.items = [...before.filter((a) => now.has(a.id) || set.has(a.id)), ...L.items.filter((a) => !old.has(a.id))];
+    L.takenOut = Math.max(0, (L.takenOut || 0) - n);
+    const top = $('#grid-wrap').scrollTop;
+    relayGrid();
+    $('#grid-wrap').scrollTop = top;
+  };
 }
 function moreInView() {
   if (S.view !== 'library') return false;
@@ -1284,6 +1320,7 @@ function updateFilterUi() {
   $('#filter-count').textContent = String(n);
   $('#filter-count').classList.toggle('hidden', !n);
   $('#btn-filter').classList.toggle('active', !!n);
+  albumPane.sync();
   const sum = $('#filter-sum');
   sum.innerHTML = '';
   if (n) {
@@ -6797,7 +6834,8 @@ function init() {
   });
   buildPanels();
   applyMobile();
-  mobileQuery.addEventListener('change', applyMobile);
+  albumPane.apply();
+  mobileQuery.addEventListener('change', () => { applyMobile(); albumPane.apply(); });
   tools = initTools({ $, h, api, toast, modal });
   upload = initUpload({
     $, h, api, toast, modal, albums: () => S.albums || [],

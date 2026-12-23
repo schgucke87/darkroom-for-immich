@@ -116,6 +116,7 @@
         </span>
         <button id="aspect-toggle" class="small seg-one" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="ar-orig" x="3" y="7" width="18" height="10" rx="1.5"/><rect class="ar-sq" x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
         <label class="size-ctl" title="Größe der Miniaturansichten"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg><input id="thumb-size" type="range" min="0" max="7" step="1" value="3" aria-label="Größe der Miniaturansichten"></label>
+        <button id="pane-toggle" class="small seg-one" aria-pressed="false" title="Alben daneben zeigen: Fotos auf ein Album ziehen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/><path d="M16.5 9h2M16.5 12h2"/></svg></button>
         <button id="btn-import" class="small" title="Fotos von der Speicherkarte, aus einem Ordner oder vom Handy nach Immich importieren"><svg viewBox="0 0 24 24"><path d="M12 15V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4"/></svg> Import</button>
         <button id="btn-filter" class="small" title="Filter">
           <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg> Filter <span id="filter-count" class="badge-n hidden"></span>
@@ -151,6 +152,22 @@
       <div id="grid" class="grid"></div>
       <div id="grid-more" class="grid-more"></div>
     </div>
+    <aside id="album-pane" aria-label="Alben">
+      <div id="pane-grip" title="Breite ändern (Doppelklick: Standard)"></div>
+      <div class="pane-head">
+        <b>Alben <span id="pane-count" class="muted"></span></b>
+        <select id="pane-sort" aria-label="Alben sortieren"><option value="name">Nach Name</option><option value="updated">Zuletzt geändert</option><option value="most">Meiste Fotos</option><option value="least">Wenigste Fotos</option><option value="newest">Neueste Fotos</option></select>
+        <button id="pane-close" class="small" title="Albenbereich schließen" aria-label="Albenbereich schließen">✕</button>
+        <input id="pane-search" type="search" placeholder="Alben suchen…" aria-label="Alben suchen">
+        <button id="pane-filter" class="small" title="Alben filtern: Anzahl, Zeitraum, Teilen …" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg> Filter <span id="pane-filter-count" class="badge-n hidden"></span>
+        </button>
+        <div id="pane-filter-panel" class="filter-panel hidden"></div>
+        <label class="pane-check" title="Zeigt links nur Fotos, die in keinem Album sind. Einsortierte verschwinden gleich."><input id="pane-unsorted" type="checkbox"> Nur Fotos ohne Album</label>
+        <button id="pane-new" title="Fotos hierher ziehen oder vorher markieren">+ Neues Album</button>
+      </div>
+      <div id="pane-albums"></div>
+    </aside>
     <div id="scrubber" class="scrubber hidden"></div>
   </section>
 

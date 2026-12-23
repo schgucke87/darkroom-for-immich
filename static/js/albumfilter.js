@@ -1,11 +1,12 @@
-// Filter of the Alben tab (tiles and list): number of photos, period of the photos, sharing, last
+// Filter of the albums (Alben tab and the pane beside the photos): number of photos, period of the photos, sharing, last
 // change, kind (empty, same name twice, one day). Not kept over a reload: nothing seems to be missing later.
 const EMPTY = { min: '', max: '', from: '', to: '', share: '', person: '', changed: '', kind: '' };
 const CHANGED = { 7: 'Letzte 7 Tage', 30: 'Letzte 30 Tage', 365: 'Letzte 12 Monate', old: 'Vor mehr als 12 Monaten' };
 const day = (s) => (s || '').slice(0, 10);
 const nameKey = (a) => (a.name || '').trim().toLocaleLowerCase('de');
 
-export function initAlbumFilter({ $, h, albums, changed }) {
+/** id: the button's id, with `${id}-panel` and `${id}-count`; pre: ids of the fields (used twice on the page) */
+export function initAlbumFilter({ $, h, albums, changed, id = 'alb-filter', pre = 'af' }) {
   let f = { ...EMPTY };
   const count = () => [f.min !== '' || f.max !== '', f.from || f.to, f.share, f.person, f.changed, f.kind].filter(Boolean).length;
 
@@ -40,25 +41,25 @@ export function initAlbumFilter({ $, h, albums, changed }) {
   }
 
   function badge() {
-    const n = count(), b = $('#alb-filter-count');
+    const n = count(), b = $(`#${id}-count`);
     b.textContent = n || '';
     b.classList.toggle('hidden', !n);
-    $('#alb-filter').classList.toggle('active', !!n);
+    $(`#${id}`).classList.toggle('active', !!n);
   }
-  function reset() { f = { ...EMPTY }; if (!$('#alb-filter-panel').classList.contains('hidden')) build(); badge(); changed(); }
+  function reset() { f = { ...EMPTY }; if (!$(`#${id}-panel`).classList.contains('hidden')) build(); badge(); changed(); }
 
   function build() {
     const al = albums() || [];
     const inputs = {};
     const set = (k, v) => { f[k] = v; badge(); changed(); };
     const field = (k, label, attrs) => {
-      const i = h('input', { id: `af-${k}`, value: f[k], ...attrs });
+      const i = h('input', { id: `${pre}-${k}`, value: f[k], ...attrs });
       i.addEventListener('input', () => { set(k, i.value); if (k === 'from' || k === 'to') year.value = yearOf(); });
       inputs[k] = i;
       return h('label', {}, label, i);
     };
     const select = (k, label, opts) => {
-      const s = h('select', { id: `af-${k}` }, ...opts.map(([v, t]) => h('option', { value: v }, t)));
+      const s = h('select', { id: `${pre}-${k}` }, ...opts.map(([v, t]) => h('option', { value: v }, t)));
       s.value = f[k];
       s.addEventListener('change', () => set(k, s.value));
       return h('label', {}, label, s);
@@ -67,7 +68,7 @@ export function initAlbumFilter({ $, h, albums, changed }) {
     const years = new Set();
     for (const a of al) if (a.start) for (let y = +a.start.slice(0, 4), e = +(a.end || a.start).slice(0, 4); y <= e; y++) years.add(String(y));
     const yearOf = () => { const y = f.from.slice(0, 4); return f.from === `${y}-01-01` && f.to === `${y}-12-31` ? y : ''; };
-    const year = h('select', { id: 'af-year' }, h('option', { value: '' }, 'Alle'), ...[...years].sort().reverse().map((y) => h('option', { value: y }, y)));
+    const year = h('select', { id: `${pre}-year` }, h('option', { value: '' }, 'Alle'), ...[...years].sort().reverse().map((y) => h('option', { value: y }, y)));
     year.value = yearOf();
     year.addEventListener('change', () => {
       f.from = inputs.from.value = year.value ? `${year.value}-01-01` : '';
@@ -76,10 +77,10 @@ export function initAlbumFilter({ $, h, albums, changed }) {
     const people = new Map();
     for (const a of al) for (const p of a.people || []) if (!p.me) people.set(p.id, p.name || 'Unbekannt');
     if (f.person && !people.has(f.person)) f.person = ''; // no longer shared with anybody: else a filter one cannot see
-    const clear = h('button', { class: 'small', id: 'af-reset' }, 'Zurücksetzen');
+    const clear = h('button', { class: 'small', id: `${pre}-reset` }, 'Zurücksetzen');
     clear.addEventListener('click', reset);
     const num = { type: 'number', min: 0, step: 1, inputmode: 'numeric' };
-    $('#alb-filter-panel').replaceChildren(
+    $(`#${id}-panel`).replaceChildren(
       field('min', 'Fotos mindestens', num), field('max', 'Fotos höchstens', num),
       h('label', {}, 'Fotos aus dem Jahr', year), field('from', 'Fotos ab', { type: 'date' }), field('to', 'Fotos bis', { type: 'date' }),
       select('changed', 'Album geändert', [['', 'Egal'], ['7', CHANGED[7]], ['30', CHANGED[30]], ['365', CHANGED[365]], ['old', CHANGED.old]]),
@@ -88,10 +89,10 @@ export function initAlbumFilter({ $, h, albums, changed }) {
       select('kind', 'Besonderes', [['', 'Alle'], ['double', 'Doppelte Namen'], ['empty', 'Leere Alben'], ['day', 'Fotos von einem Tag']]),
       h('div', { class: 'fp-actions' }, clear));
   }
-  $('#alb-filter').addEventListener('click', () => {
-    const open = $('#alb-filter-panel').classList.toggle('hidden');
+  $(`#${id}`).addEventListener('click', () => {
+    const open = $(`#${id}-panel`).classList.toggle('hidden');
     if (!open) build();
-    $('#alb-filter').setAttribute('aria-expanded', String(!open));
+    $(`#${id}`).setAttribute('aria-expanded', String(!open));
   });
   return { apply, count, reset };
 }
