@@ -153,6 +153,26 @@ await api('/api/duplicates/scan', {});
 await until(async () => !(await api('/api/duplicates')).body.scan.running);
 ok((await api('/api/duplicates')).body.scan.items.length === 5, 'and searched again');
 
+// ---- another tool and back while something runs: the progress goes on (all tools with a search)
+for (const [tool, path] of [['duplicates', '/api/duplicates'], ['fakeraw', '/api/fakeraw'], ['rotation', '/api/rotation'], ['import', '/api/import']]) {
+  let n = 0;
+  const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.route((u) => u.pathname === path, async (r) => {
+    const res = await r.fetch(), d = await res.json();
+    Object.assign(d.scan, { running: true, phase: 'Test', done: ++n, total: 1000 });
+    await r.fulfill({ response: res, json: d });
+  });
+  await p.goto(`${base}/#/tools/${tool}`);
+  await until(async () => n >= 2);
+  await p.evaluate(() => { location.hash = '#/tools/stackalbums'; });
+  await p.waitForTimeout(1500);
+  const left = n;
+  await p.evaluate((t) => { location.hash = `#/tools/${t}`; }, tool);
+  ok(await until(async () => n >= left + 2, 5000), `${tool}: progress goes on after coming back (${left} -> ${n})`);
+  await p.close();
+}
+
 // ---- phone
 const ph = await (await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })).newPage();
 ph.on('pageerror', (e) => errs.push(e.message));

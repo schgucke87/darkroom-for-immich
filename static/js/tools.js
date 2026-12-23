@@ -1339,7 +1339,7 @@ export function initTools(ctx) {
       tool.el = h('div', { class: 'tool' });
       main.append(tool.el);
       current = tool;
-      if (tool.state.data && tool.id !== 'geotag') tool.render(); else tool.load(false);
+      if (tool.state.data && tool.id !== 'geotag') { tool.render(); tool.poll?.(); } else tool.load(false); // poll: it stopped when the tool was left
     }
   }
   return { open };
