@@ -10,7 +10,8 @@ works as the default for the denoise task.
 Graphics memory: every run frees its working memory again (arena
 shrinkage), models that were not used for a while (setting "gpuKeep") are
 dropped from the card, and when a model does not fit, the idle ones are
-dropped first and it is tried once more before falling back to the CPU.
+dropped first and it is tried again, then after a few pauses, before falling
+back to the CPU.
 """
 from __future__ import annotations
 
@@ -233,6 +234,12 @@ def _oom(e: Exception) -> bool:
     return "out of memory" in t or "cudaerrormemoryallocation" in t or "failed to allocate" in t or "bfc_arena" in t
 
 
+# graphics memory full although Darkroom's idle models have left the card: another program (Immich's
+# machine learning) or a second model needs it just now - seconds to wait before each new try
+WAITS = (3, 7)
+WAITS_NO_FALLBACK = (3, 7, 15, 30, 60)  # the photo would fail otherwise
+
+
 _no_shrink: set[bool] = set()
 
 
@@ -351,6 +358,23 @@ class Model:
             log.info("%s: released %d other model(s) from the graphics card", self.task, n)
         return n
 
+    def _again(self, fn):
+        """fn(); graphics memory full: the idle models leave the card and it is tried again,
+        then a few times more after a pause"""
+        waits = iter(WAITS if fallback(self.task) else WAITS_NO_FALLBACK)
+        while True:
+            try:
+                return fn()
+            except Exception as e:
+                if not _oom(e):
+                    raise
+                if not self._make_room():
+                    w = next(waits, None)
+                    if w is None:
+                        raise
+                    log.info("%s: graphics memory full, next try in %d s", self.task, w)
+                    time.sleep(w)
+
     def session(self):
         with self._lock:
             self.last_used = time.monotonic()
@@ -369,12 +393,7 @@ class Model:
                 report(self.task, "cpu", "Keine Grafikkarte verfügbar", True)
             err = None
             try:
-                try:
-                    s = self._build(gpu)
-                except Exception:
-                    if not gpu or not self._make_room():
-                        raise
-                    s = self._build(gpu)  # once more with the card emptied
+                s = self._again(lambda: self._build(gpu)) if gpu else self._build(False)
             except Exception as e:
                 if not gpu:
                     raise
@@ -417,20 +436,14 @@ class Model:
 
     def run_on(self, s, outputs, feed: dict, shrink: bool = True):
         """run on session s (from session()); returns (result, session actually used).
-        Out of graphics memory: the other models leave the card, then once more; a
-        further error continues on the CPU (if allowed)."""
+        Out of graphics memory: see _again; a further error continues on the CPU (if allowed)."""
         with self.busy():
             gpu = on_gpu(s)
+            if not gpu:
+                return self._run(s, outputs, feed, False, shrink), s
             try:
-                return self._run(s, outputs, feed, gpu, shrink), s
+                return self._again(lambda: self._run(s, outputs, feed, True, shrink)), s
             except Exception as e:
-                if not gpu:
-                    raise
-                if _oom(e) and self._make_room():
-                    try:
-                        return self._run(s, outputs, feed, True, shrink), s
-                    except Exception as e2:
-                        e = e2
                 s = self.to_cpu(e)
                 return self._run(s, outputs, feed, False, shrink), s
 

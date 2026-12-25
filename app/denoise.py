@@ -122,6 +122,15 @@ def from_net(y: np.ndarray, gain: float) -> np.ndarray:
     return (_unroll(_lin(np.clip(y, 0, 1))) * np.float32(E.RAW_BASELINE / gain)).astype(np.float32)
 
 
+def _rows(fn, a: np.ndarray, out: np.ndarray | None = None, n: int = 256) -> np.ndarray:
+    """fn over strips of rows (its intermediate results stay small); out may be a itself"""
+    if out is None:
+        out = np.empty(a.shape, np.float32)
+    for y in range(0, a.shape[0], n):
+        out[y:y + n] = fn(a[y:y + n])
+    return out
+
+
 # ---------------------------------------------------------------- tiling
 def _window(n: int, pad: int) -> np.ndarray:
     """1 in the middle, cosine ramps over the overlap"""
@@ -143,6 +152,7 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     # padded canvas: PAD reflect border + room for the last tile
     PW, PH = nx * step + 2 * PAD, ny * step + 2 * PAD
     src = np.pad(x, ((PAD, PH - H - PAD), (PAD, PW - W - PAD), (0, 0)), mode="reflect")
+    del x
     out = np.zeros((PH, PW, 3), np.float32)
     wsum = np.zeros((PH, PW), np.float32)
     win = np.outer(_window(TILE, PAD), _window(TILE, PAD))
@@ -167,7 +177,9 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
             out[y:y + TILE, x0:x0 + TILE] += r.transpose(1, 2, 0) * win[..., None]
             wsum[y:y + TILE, x0:x0 + TILE] += win
         progress(min(1.0, (b0 + len(cs)) / len(coords)))
-    out /= np.maximum(wsum, 1e-6)[..., None]
+    del src
+    np.maximum(wsum, 1e-6, out=wsum)
+    out /= wsum[..., None]
     return out[PAD:PAD + H, PAD:PAD + W]
 
 
@@ -211,28 +223,32 @@ def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": No
         g2 = gain * min(1.0, 0.7 / max(float(np.percentile(m[hi], 99.9)), 1e-6))
     two = g2 < gain * 0.95
     share = 0.75 if two else 1.0
-    x = to_net(lin, gain)
-    y = run_tiles(x, sess, lambda f: progress(f * share, "Entrauschen…"))
-    del x
-    den = from_net(y, gain)
-    del y
+    # (strips and no second copies: 32 MP would take 2 GB on top of the photo otherwise)
+    den = run_tiles(_rows(lambda v: to_net(v, gain), lin), sess, lambda f: progress(f * share, "Entrauschen…"))
+    _rows(lambda v: from_net(v, gain), den, den)
     m2 = m
     if two:
-        x = to_net(lin, g2)
-        y = run_tiles(x, sess, lambda f: progress(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE)
-        del x
-        w = _smooth(m, HI0, HI1)[..., None]
-        den += (from_net(y, g2) - den) * w
-        del y, w
+        y = run_tiles(_rows(lambda v: to_net(v, g2), lin), sess, lambda f: progress(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE)
+        for r in range(0, len(den), 256):
+            s = slice(r, r + 256)
+            den[s] += (from_net(y[s], g2) - den[s]) * _smooth(m[s], HI0, HI1)[..., None]
+        del y
         m2 = m * np.float32(g2 / gain)
-    w = _smooth(m2, ORIG0, ORIG1)[..., None]
-    den += (lin - den) * w
-    del w
-    den = keep_colours(den, lin)
+    for r in range(0, len(den), 256):
+        s = slice(r, r + 256)
+        den[s] += (lin[s] - den[s]) * _smooth(m2[s], ORIG0, ORIG1)[..., None]
+    del m, m2, hi
     a = float(np.clip(strength, 0, 100)) / 100.0
     # >50 removes more, mapped so 50 is already clean
     a = min(1.0, a * 1.4)
-    out = lin + (den - lin) * np.float32(a)
+    out = np.empty(lin.shape, np.float32)
+    edge = int(COLOUR_SIGMA * 4) + 2  # the blur reaches this far
+    for r in range(0, len(lin), 512):
+        r0, r1 = max(0, r - edge), min(len(lin), r + 512 + edge)
+        k = keep_colours(den[r0:r1], lin[r0:r1])[r - r0:r - r0 + 512]
+        o = lin[r:r + 512]
+        out[r:r + 512] = o + (k - o) * np.float32(a)
+    del den
     log.info("denoised %dx%d in %.1fs (%s, lift %.2f%s)", lin.shape[1], lin.shape[0], time.time() - t0,
              info().get("device"), gain, f", bright parts {g2:.2f}" if two else "")
-    return out.astype(np.float32)
+    return out

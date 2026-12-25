@@ -78,4 +78,5 @@ EXPOSE 8080
 
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8080/healthz')" || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+# starts uvicorn, and again after a crash (e.g. memory full)
+CMD ["python", "-m", "app.serve"]

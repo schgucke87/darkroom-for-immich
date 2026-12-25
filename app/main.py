@@ -47,6 +47,7 @@ from . import scene as SC
 from . import rotation as RO
 from . import duplicates as DU
 from . import albumgaps as AG
+from . import memgate as MM
 from . import aae as AAE
 from . import notify as NT
 from . import auto as AU
@@ -126,6 +127,10 @@ _bg_tasks: set = set()
 # Saving to Immich, "Auto verbessern" for many photos and KI-Entrauschen keep their queues in
 # DATA_DIR/jobs; after a restart they go on where they stopped (what was done is not done again).
 JOBS_DIR = DATA / "jobs"
+
+
+CRASHED = os.environ.get("DARKROOM_CRASHED")  # "oom" or "signal N": see serve.py
+_started = time.time()
 
 
 def _jobs_save(name: str, data):
@@ -523,14 +528,16 @@ async def proxy_bytes(asset_id: str, size: int) -> bytes:
         if path.exists():
             os.utime(path)
             return path.read_bytes()
-        raw = await original_bytes(asset)
-        t = time.time()
 
         def work():
             dec, fw, fh = E.decode_preview(raw, asset.get("originalFileName", ""), size)
             return build_proxy(dec.img, dec.mode, fw, fh, size, dec.look), dec.mode
 
-        data, mode = await run_in_threadpool(work)
+        async with MM.room_bg(MM.pixels(asset) * 25 / 2**20, "preview"):
+            raw = await original_bytes(asset)
+            t = time.time()
+            data, mode = await run_in_threadpool(work)
+            del raw
         log.info("preview %s (%s) in %.1fs, %d KB", asset_id, mode, time.time() - t, len(data) // 1024)
         _write_proxy(path, data)
         return data
@@ -662,6 +669,13 @@ async def load(asset_id: str, cache: bool = True) -> Loaded:
     if asset_id in _mem:
         _mem.move_to_end(asset_id)
         return _mem[asset_id]
+    if MM.background.get():  # (before the lock: the editor must not wait behind it for memory)
+        async with MM.room(MM.pixels(await immich.asset(asset_id)) * 45 / 2**20, "develop"):
+            return await _load(asset_id, cache)
+    return await _load(asset_id, cache)
+
+
+async def _load(asset_id: str, cache: bool) -> Loaded:
     lock = _loading.setdefault(asset_id, asyncio.Lock())
     async with lock:
         if asset_id in _mem:
@@ -1199,6 +1213,9 @@ def _all_tasks() -> list[dict]:
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
     add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
         progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
+    if CRASHED and time.time() - _started < 6 * 3600:
+        add("crash", "server", "Darkroom neu gestartet", False, job=True, failed=True,
+            text="Der Arbeitsspeicher war voll. Offene Aufgaben laufen weiter." if CRASHED in ("oom", "signal 9") else f"Unerwartet beendet ({CRASHED}). Offene Aufgaben laufen weiter.")
     st = gap_scan.view()
     add("gap-scan", "scan", "Nicht im Album: Suche", st["running"], failed=bool(st.get("error")), tool="albumgaps",
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Lücken"))
@@ -3371,8 +3388,8 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
     ctx.ai_ok = avail
     need = AU.ai_needs(p, avail) | {k for k in RT.ai_kinds(rec) if k in avail}
     if need:
-        ld = ld or await load(asset_id)
-        async with _auto_ai_lock:  # the AI models one photo at a time (memory on the graphics card)
+        async with _auto_ai_lock:  # the AI models one photo at a time (memory, also on the graphics card)
+            ld = ld or await load(asset_id)
             for k in ("sky", "subject"):
                 if k in need:
                     try:
@@ -3385,6 +3402,7 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
                     ctx.depth = DP.decode(DP.encode(d))  # 8-bit, as the editor gets it
                 except Exception:
                     log.exception("auto: depth")
+    ld = None
     t0 = time.time()
     out, res = await run_in_threadpool(AU.run, ctx, rec, p)
     base = next((v["recipe"] for v in vs if v["editId"] == target), None) or (info.get("preset") if not vs else None)
@@ -3481,7 +3499,7 @@ class AutoJobs:
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
                               "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": [],
-                              "processed": [], "prof": prof, "size": size, "opts": opts}
+                              "processed": [], "begun": [], "tries": {}, "calm": False, "prof": prof, "size": size, "opts": opts}
         self._go(j)
         return self.public(j)
 
@@ -3491,7 +3509,7 @@ class AutoJobs:
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 
-    KEEP = ("id", "ids", "names", "done", "failed", "stop", "save", "t", "denoised", "processed", "prof", "size", "opts")
+    KEEP = ("id", "ids", "names", "done", "failed", "stop", "save", "t", "denoised", "processed", "prof", "size", "opts", "begun", "tries", "calm")
 
     def persist(self):
         _jobs_save("auto", {k: {f: j[f] for f in self.KEEP} for k, j in self.jobs.items() if j["state"] in ("queued", "running") and not j["stop"]})
@@ -3505,6 +3523,15 @@ class AutoJobs:
         for f in ("done", "failed", "denoised", "processed"):
             j[f] = list(j.get(f) or [])
         j["names"] = j.get("names") or {}
+        tries, j["begun"] = dict(j.get("tries") or {}), []
+        if CRASHED and saved.get("begun"):  # one of these may have been too much: now one at a time, and not for ever
+            j["calm"] = True
+            for aid in saved["begun"]:
+                tries[aid] = tries.get(aid, 0) + 1
+                if tries[aid] >= 2 and aid not in j["processed"]:
+                    j["processed"].append(aid)
+                    j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": "Übersprungen: Der Server ist bei diesem Foto zweimal abgestürzt"})
+        j["tries"] = tries
         log.info("resumed Auto verbessern %s: %d of %d photos left", j["id"], len(set(j["ids"]) - set(j["processed"])), len(j["ids"]))
         self._go(j)
 
@@ -3513,12 +3540,15 @@ class AutoJobs:
             j["state"] = "running"
 
             async def worker():
+                MM.background.set(True)
                 while not j["stop"] and j["i"] < len(j["ids"]):
                     aid = j["ids"][j["i"]]
                     j["i"] += 1
                     if aid in j["processed"]:
                         continue  # (done before a restart)
                     j["cur"].append(aid)
+                    j["begun"].append(aid)
+                    self.persist()
                     try:
                         r = j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts, lambda t, aid=aid: j["notes"].__setitem__(aid, t))
                         j["done"].append(r["id"])
@@ -3530,10 +3560,11 @@ class AutoJobs:
                     finally:
                         j["cur"].remove(aid)
                         j["notes"].pop(aid, None)
+                        j["begun"].remove(aid)
                         j["processed"].append(aid)
                         self.persist()
 
-            await asyncio.gather(*(worker() for _ in range(min(auto_workers(), len(j["ids"])))))
+            await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") else min(auto_workers(), len(j["ids"])))))
             j["state"] = "done"
             self.persist()
 
@@ -4281,15 +4312,18 @@ async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
     it; the photo's develop settings go along as the new file's draft. Returns (new id, name)."""
     sid = a["id"]
     prog(0, "wird geladen…")
-    data = await original_bytes(a)
-    dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
-    out = await run_in_threadpool(DN.denoise, dec.img, float(opts.get("strength", 50)), prog)
-    look = dec.look
-    del dec
-    h, w = out.shape[:2]
-    prog(1, "DNG wird geschrieben…")
-    dng = await run_in_threadpool(MG.write_dng, out, look=look)
-    del out
+    async with MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
+        data = await original_bytes(a)
+        dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
+        del data
+        out = await run_in_threadpool(DN.denoise, dec.img, float(opts.get("strength", 50)), prog)
+        look = dec.look
+        del dec
+        h, w = out.shape[:2]
+        prog(1, "DNG wird geschrieben…")
+        dng = await run_in_threadpool(MG.write_dng, out, look=look)
+        del out
+        await run_in_threadpool(E._trim_heap)
     src = _orig_path(a)
     if not src.exists():
         await original_bytes(a)

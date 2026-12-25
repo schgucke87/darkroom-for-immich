@@ -21,7 +21,7 @@ class FakeGpu:
 
     def run(self, *a, **k):
         self.n += 1
-        if self.n == self.fail_at:
+        if self.n in (self.fail_at if not isinstance(self.fail_at, int) else (self.fail_at,)):
             raise RuntimeError("CUDA failure 2: out of memory (simulated)")
         return self.real.run(*a, **k)
 
@@ -31,7 +31,22 @@ rng = np.random.default_rng(1)
 x = rng.random((600, 700, 3), dtype=np.float32)
 cpu = DN.session()
 ref = DN.run_tiles(x, cpu, batch=1)
-fake = FakeGpu(cpu, fail_at=3)
+DN.AC.WAITS = DN.AC.WAITS_NO_FALLBACK = (0.01, 0.01)
+# graphics memory full for a moment: tried again on the card, no change to the CPU
+fake = FakeGpu(cpu, fail_at=(3, 4))
+DN._model._s = fake
+d = float(np.abs(DN.run_tiles(x, fake) - ref).max())
+ok &= d < 1e-5 and DN._model._s is fake and not DN.info().get("fellBack")
+print("full for a moment: still on the card", DN._model._s is fake)
+# ... and for good without fallback: the error is reported
+real_fallback, DN.AC.fallback = DN.AC.fallback, lambda t: False
+try:
+    DN.run_tiles(x, FakeGpu(cpu, fail_at=range(1, 99)))
+    ok = False
+except RuntimeError as e:
+    ok &= "Grafikkarte" in str(e)
+DN.AC.fallback = real_fallback
+fake = FakeGpu(cpu, fail_at=range(3, 99))
 DN._model._s = fake
 out = DN.run_tiles(x, fake)
 d = float(np.abs(out - ref).max())
@@ -53,7 +68,7 @@ except RuntimeError:
 from app import accel as AC  # noqa: E402
 AC.put({"denoise": {"fallback": False}})
 try:
-    DN.run_tiles(x, FakeGpu(cpu, 2))
+    DN.run_tiles(x, FakeGpu(cpu, range(2, 99)))
     ok = False
     print("no error without fallback")
 except RuntimeError as e:
@@ -61,13 +76,13 @@ except RuntimeError as e:
 AC.put({"denoise": {"fallback": True}})
 # the shared model wrapper (depth, retouch) does the same
 m = AC.Model("depth", DN.MODEL)
-m._s, m._gen = FakeGpu(cpu, 1), AC._gen
+m._s, m._gen = FakeGpu(cpu, range(1, 99)), AC._gen
 inp = {cpu.get_inputs()[0].name: x[:256, :256].transpose(2, 0, 1)[None].astype(np.float32)}
 r = m.run(None, inp)[0]
 ok &= float(np.abs(r - cpu.run(None, inp)[0]).max()) < 1e-5 and not AC.on_gpu(m._s)
 ok &= AC.status()["depth"].get("fellBack") is True and AC.status()["depth"]["device"] == "cpu"
 AC.put({"depth": {"fallback": False}})
-m._s, m._gen = FakeGpu(cpu, 1), AC._gen
+m._s, m._gen = FakeGpu(cpu, range(1, 99)), AC._gen
 try:
     m.run(None, inp)
     ok = False
