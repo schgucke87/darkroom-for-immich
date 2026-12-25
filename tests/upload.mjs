@@ -63,6 +63,7 @@ await page.selectOption('#up-mode', 'stack');
 ok(await page.$eval('#up-album-badge', (b) => b.classList.contains('alb-off')), 'no album name: no album (grey)');
 await page.fill('#up-album', 'Kartenimport');
 ok(await page.$eval('#up-album-badge', (b) => b.classList.contains('alb-new') && /Neu/.test(b.textContent)), 'a new album name: blue badge');
+ok(await page.$eval('#up-album', (i) => i.getBoundingClientRect().width > 200), 'the name field stays wide next to the badge');
 await page.screenshot({ path: `${out}/upload-chosen.png` });
 await page.click('#up-go');
 await page.waitForSelector('#up-result', { timeout: 30000 });

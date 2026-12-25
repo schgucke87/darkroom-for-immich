@@ -10,6 +10,7 @@ import { initLocal, newMask, MAX_MASKS } from './local.js';
 import { initVideoEditor } from './vedit.js';
 import { attachZoom } from './zoom.js';
 import { initScrubber, monthName } from './scrubber.js';
+import { initThumbWait } from './thumbwait.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, versionsDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
@@ -103,6 +104,8 @@ const H2F = (() => {
   }
   return t;
 })();
+
+initThumbWait();
 
 // ====================================================================== state
 const S = {
@@ -2422,7 +2425,22 @@ vImg.addEventListener('load', () => {
 vImg.addEventListener('error', () => {
   if (vImg.dataset.full) return;
   vImg.classList.remove('loading');
-  const m = $('#v-msg'); m.textContent = 'Vorschau nicht verfügbar.'; m.classList.remove('hidden');
+  const m = $('#v-msg'), id = S.vid, src = vImg.getAttribute('src');
+  m.textContent = 'Noch keine Vorschau. Nach einem Import erstellt Immich sie erst – sie erscheint hier von selbst.'; m.classList.remove('hidden');
+  peekCache.delete(id);
+  const again = () => {
+    if (S.vid !== id || S.view !== 'viewer' || vImg.getAttribute('src') !== src) return;
+    const im = new Image();
+    im.onload = () => {
+      if (S.vid !== id || vImg.getAttribute('src') !== src) return;
+      m.classList.add('hidden');
+      vImg.removeAttribute('src'); // the same address again
+      vImg.src = src;
+    };
+    im.onerror = () => setTimeout(again, 4000);
+    im.src = src;
+  };
+  setTimeout(again, 3000);
 });
 function renderViewerBar() {
   const a = S.vAsset;
