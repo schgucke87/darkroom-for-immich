@@ -448,6 +448,7 @@ const imq = {
           h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, q.label),
             h('span', { class: 'jp-st' }, q.paused ? `angehalten · ${fmtN(q.waiting)} warten` : `${fmtN(q.active)} in Arbeit${q.waiting ? ` · ${fmtN(q.waiting)} warten` : ''}`))));
       }
+      if (st.byDarkroom?.length) list.append(h('div', { class: 'hint imq-note', id: 'imq-paused' }, `⏸ Von Darkroom angehalten, geht danach von selbst weiter: ${st.byDarkroom.join(', ')}`));
       list.append(h('div', { class: 'hint imq-note' }, 'Neue Fotos bekommen erst danach Miniaturen, Smart Search, Gesichter usw. in Darkroom und Immich.'));
     }
     pop.append(list);
@@ -6200,8 +6201,9 @@ function openSettings() {
         aiSettingsBox()),
       group('notify', 'Benachrichtigungen', 'wenn Hintergrundaufgaben fertig sind – auch bei geschlossener App',
         notifySettingsBox()),
-      group('server', 'Server', 'Arbeitsspeicher',
-        serverSettingsBox()),
+      group('server', 'Server', 'Arbeitsspeicher, Immich währenddessen anhalten',
+        serverSettingsBox(),
+        pauseSettingsBox()),
       group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
         backupSettingsBox()),
       group('about', 'Über', `Version ${updates.version || '?'}`,
@@ -6403,6 +6405,35 @@ function backupSettingsBox() {
       list);
   };
   api('/api/backup').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
+
+/** settings: Immich's queues paused while Darkroom computes */
+function pauseSettingsBox() {
+  const box = h('div', { id: 'pause-settings' });
+  const fill = (c) => {
+    const p = c.pause, st = c.pauseState;
+    const save = async (d) => {
+      try { fill(await api('/api/server/settings', { method: 'PUT', json: { pause: { ...p, ...d } } })); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); fill(c); }
+    };
+    const on = h('input', { type: 'checkbox', id: 'set-pause', checked: p.on, onchange: () => save({ on: on.checked }) });
+    const when = h('select', { id: 'set-pause-when', disabled: !p.on, onchange: () => save({ when: when.value }) },
+      h('option', { value: 'denoise' }, 'Nur beim KI-Entrauschen'), h('option', { value: 'all' }, 'Auch bei Auto verbessern (Auswahl), HDR, Panorama'));
+    when.value = p.when;
+    const qs = c.pauseQueues.map((q) => {
+      const i = h('input', { type: 'checkbox', 'data-q': q.id, disabled: !p.on, checked: p.queues.includes(q.id),
+        onchange: () => save({ queues: i.checked ? [...p.queues, q.id] : p.queues.filter((x) => x !== q.id) }) });
+      return h('label', { class: 'check' }, i, h('span', {}, q.label));
+    });
+    box.replaceChildren(h('h4', {}, 'Immich währenddessen anhalten'),
+      h('label', { class: 'check autosave' }, on, h('span', {}, h('b', {}, 'Immichs Aufgaben anhalten, solange Darkroom rechnet'), h('br'),
+        h('span', { class: 'muted' }, 'Macht Grafikkarte, Prozessor und Speicher frei. Danach geht es in Immich von selbst weiter; was du selbst angehalten hast, bleibt angehalten.'))),
+      !p.on ? '' : h('div', { class: 'hint ' + (st.error ? 'err' : 'ok'), id: 'pause-status' }, st.error ? `✕ ${st.error}` : st.paused.length ? `⏸ Gerade angehalten: ${st.paused.join(', ')}` : '✓ Bereit'),
+      h('div', { class: 'field' }, h('span', {}, 'Wann'), when),
+      h('div', { class: 'pause-qs' }, ...qs),
+      h('div', { class: 'hint' }, 'Miniaturen besser weiterlaufen lassen: Ohne Immichs Vorschaubild erkennt die KI-Automatik bei frisch importierten Fotos nicht, was darauf ist. Laufende Aufgaben beendet Immich noch, und seine KI-Modelle bleiben danach meist noch etwa 5 Minuten auf der Grafikkarte. Der API-Key braucht die Berechtigung „queue.update“ und muss einem Admin gehören.'));
+  };
+  api('/api/server/settings').then(fill).catch(() => {});
   return box;
 }
 

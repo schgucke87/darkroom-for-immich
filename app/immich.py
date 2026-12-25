@@ -52,6 +52,10 @@ class Immich:
         """Immich's job queues (admin, queue.read; from 2.4 on) - older servers: legacy_jobs()"""
         return await self._req("GET", "/queues")
 
+    async def queue_update(self, name: str, body: dict):
+        """{"isPaused": bool}, {} changes nothing (admin, queue.update; from 2.4 on)"""
+        return await self._req("PUT", f"/queues/{name}", json=body)
+
     async def legacy_jobs(self):
         return await self._req("GET", "/jobs")
 

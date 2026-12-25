@@ -1621,3 +1621,7 @@ img.thumb-new { animation: thumb-new .5s ease-out; }
 @keyframes thumb-wait { from { opacity: .45; } to { opacity: 1; } }
 @keyframes thumb-new { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { img.thumb-wait, img.thumb-new { animation: none; } }
+
+.pause-qs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; margin: 8px 0; }
+#pause-status.ok { color: #7ee2a8; }
+#pause-status.err { color: #ff9a9a; }

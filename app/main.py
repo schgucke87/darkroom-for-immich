@@ -48,6 +48,7 @@ from . import rotation as RO
 from . import duplicates as DU
 from . import albumgaps as AG
 from . import memgate as MM
+from . import immichpause as IP
 from . import aae as AAE
 from . import notify as NT
 from . import auto as AU
@@ -117,6 +118,7 @@ async def _startup():
     immich = from_env()
     geotag.start()
     backups.start(run_in_threadpool)
+    pauser.start(immich)
     _bg(_push_loop())
     _bg(_resume_jobs())
 
@@ -180,6 +182,7 @@ def _bg(coro):
 @app.on_event("shutdown")
 async def _shutdown():
     if immich:
+        await pauser.close()
         await immich.close()
     if geotag.dawarich:
         await geotag.dawarich.close()
@@ -706,7 +709,7 @@ def server_cfg() -> dict:
     """server-side settings from the settings page (DATA/server_settings.json)"""
     global _server_cfg
     if _server_cfg is None:
-        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT}
+        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT, "pause": IP.DEFAULT}
         p = DATA / "server_settings.json"
         try:
             if p.exists():
@@ -716,10 +719,16 @@ def server_cfg() -> dict:
                     c["memImages"] = v
                 if isinstance(j.get("mlUrl"), str):
                     c["mlUrl"] = j["mlUrl"]
+                if "pause" in j:
+                    c["pause"] = IP.clean(j["pause"])
         except Exception as e:
             log.warning("server settings unreadable: %s", e)
         _server_cfg = c
     return _server_cfg
+
+
+pauser = IP.Pauser(JOBS_DIR / "immich-pause.json", lambda: server_cfg()["pause"])
+pauser.on_change = lambda: _queues_cache.update(t=0.0)
 
 
 def _evict_mem():
@@ -797,7 +806,7 @@ async def immich_queues():
         return {"name": name, "label": IMMICH_QUEUES[name], "active": int(st.get("active") or 0),
                 "waiting": int(st.get("waiting") or 0) + int(st.get("delayed") or 0) + int(st.get("paused") or 0), "paused": bool(paused)}
 
-    out = {"available": False, "queues": []}
+    out = {"available": False, "queues": [], "byDarkroom": pauser.public()["paused"]}
     try:
         try:
             raw = await immich.queues()
@@ -808,7 +817,7 @@ async def immich_queues():
             raw = await immich.legacy_jobs()
             qs = [norm(k, v.get("jobCounts"), (v.get("queueStatus") or {}).get("isPaused")) for k, v in raw.items() if k in IMMICH_QUEUES]
         busy = [q for q in qs if q["active"] or q["waiting"]]
-        out = {"available": True, "queues": busy, "busy": bool(busy), "pending": sum(q["active"] + q["waiting"] for q in busy)}
+        out |= {"available": True, "queues": busy, "busy": bool(busy), "pending": sum(q["active"] + q["waiting"] for q in busy)}
     except ImmichError as e:
         out["reason"] = ("Der API-Key darf Immichs Aufgaben nicht lesen: er muss einem Admin gehören und die Berechtigung "
                          "„queue.read“ (ältere Immich-Versionen: „job.read“) haben." if e.status in (401, 403) else f"Immich: {e}")
@@ -2905,7 +2914,8 @@ async def server_load_now():
 def _server_public() -> dict:
     return {**server_cfg(), "memDefault": _mem_default(), "memMax": MEM_MAX, "memLoaded": len(_mem),
             "megapixels": [round(ld.img.shape[0] * ld.img.shape[1] / 1e6, 1) for ld in _mem.values()],
-            "rssMb": _rss_mb(), "ml": SC.status()}
+            "rssMb": _rss_mb(), "ml": SC.status(),
+            "pauseQueues": [{"id": k, "label": v} for k, v in IP.QUEUES.items()], "pauseState": pauser.public()}
 
 
 @app.get("/api/server/settings")
@@ -2932,12 +2942,23 @@ async def server_settings_put(body: dict = Body(...)):
         if not _ml_url_ok(u):
             raise HTTPException(400, "Adresse wie http://192.168.1.20:3003")
         c["mlUrl"] = u
+    if "pause" in body:
+        try:
+            c["pause"] = IP.clean(body["pause"])
+        except ValueError:
+            raise HTTPException(400, "pause: {on, when: denoise | all, queues}")
     p = DATA / "server_settings.json"
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(c))
     tmp.replace(p)
     _server_cfg = c
     _evict_mem()
+    if "pause" in body:
+        if c["pause"]["on"]:
+            await pauser.check()
+        else:
+            pauser.error = None
+        await pauser.sync()  # (also while something runs)
     return _server_public()
 
 
@@ -3564,7 +3585,8 @@ class AutoJobs:
                         j["processed"].append(aid)
                         self.persist()
 
-            await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") else min(auto_workers(), len(j["ids"])))))
+            async with pauser.hold("all"):
+                await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") else min(auto_workers(), len(j["ids"])))))
             j["state"] = "done"
             self.persist()
 
@@ -4174,7 +4196,8 @@ class Merges:
         async with self.lock:  # one merge at a time (memory)
             j["state"] = "running"
             try:
-                await (self._denoise(j, ids, opts) if j["kind"] == "denoise" else self._run(j, ids, opts))
+                async with pauser.hold("denoise" if j["kind"] == "denoise" else "all"):
+                    await (self._denoise(j, ids, opts) if j["kind"] == "denoise" else self._run(j, ids, opts))
                 j.update(state="done", progress=1.0, step="Fertig")
             except Exception as e:
                 log.exception("merge failed")
@@ -4312,7 +4335,7 @@ async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
     it; the photo's develop settings go along as the new file's draft. Returns (new id, name)."""
     sid = a["id"]
     prog(0, "wird geladen…")
-    async with MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
+    async with pauser.hold("denoise"), MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
         data = await original_bytes(a)
         dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
         del data

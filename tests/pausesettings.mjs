@@ -1,0 +1,51 @@
+// Setting "Immich währenddessen anhalten": stored on the server, permission checked, and during a
+// real KI-Entrauschen the chosen queues are paused and go on afterwards (fresh mock).
+// Usage: node tests/pausesettings.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const mock = process.env.MOCK || 'http://localhost:2283';
+const H = { 'x-api-key': 'test-key', 'content-type': 'application/json' };
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const mq = async (b = {}) => (await fetch(mock + '/mock/queues', { method: 'PUT', headers: H, body: JSON.stringify(b) })).json();
+const get = async (p) => (await fetch(base + p)).json();
+const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 150)); } return false; };
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+const errs = [];
+page.on('pageerror', (e) => errs.push(e.message));
+await mq({ mode: 'forbidden', paused: ['videoConversion'] });
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell');
+await page.click('#btn-settings');
+await page.evaluate(() => { const d = document.querySelector('#pause-settings').closest('details'); if (d) d.open = true; });
+await page.waitForSelector('#set-pause', { state: 'attached' });
+await page.locator('#set-pause').scrollIntoViewIfNeeded();
+ok(!(await page.isChecked('#set-pause')) && await page.isDisabled('#set-pause-when'), 'off at first');
+await page.click('#set-pause');
+await page.waitForSelector('#pause-status.err');
+ok(/queue\.update/.test(await page.textContent('#pause-status')), 'no permission: says which one');
+await mq({ mode: 'new' });
+await page.click('#set-pause');
+await page.waitForSelector('#pause-status', { state: 'detached' });
+await page.click('#set-pause');
+await page.waitForSelector('#pause-status.ok');
+ok((await mq()).log.length === 0, 'the check changes nothing in Immich');
+await page.click('#pause-settings [data-q=ocr]');
+await page.waitForFunction(() => !document.querySelector('#pause-settings [data-q=ocr]').checked);
+await page.screenshot({ path: out + '/pause.png' });
+ok(await until(async () => (await get('/api/server/settings')).pause.queues.join() === 'smartSearch,faceDetection,videoConversion', 3000), 'choice stored');
+ok((await fetch(base + '/api/server/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"pause":{"on":1}}' })).status === 400, 'nonsense refused');
+
+const as = Object.values((await (await fetch(mock + '/mock/state', { headers: H })).json()).assets);
+const nef = as.find((a) => a.originalFileName === 'DSC_0002.NEF');
+await mq({ counts: { smartSearch: { waiting: 9 } } });
+await fetch(base + '/api/denoise', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [nef.id], strength: 50 }) });
+ok(await until(async () => (await mq()).paused.length === 3, 20000), 'denoising: paused');
+ok((await get('/api/immich-queues')).byDarkroom.join() === 'Smart Search (KI),Gesichter erkennen (KI)', 'shown with Immich\'s tasks');
+ok(await until(async () => (await get('/api/tasks')).tasks.some((t) => t.kind === 'denoise' && t.state === 'done'), 120000), 'denoised');
+ok(await until(async () => (await mq()).paused.join() === 'videoConversion', 45000), 'goes on afterwards, the one paused by hand stays');
+ok((await mq()).log.join() === 'pause smartSearch,pause faceDetection,resume smartSearch,resume faceDetection', 'nothing else changed: ' + (await mq()).log.join());
+ok(!errs.length, 'no page errors ' + errs.join());
+await browser.close();
