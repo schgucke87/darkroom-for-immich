@@ -5,7 +5,7 @@ is one, else on the CPU.
 The network was trained on sRGB images, so the linear data is brought into
 that range first: an automatic exposure lift for dark photos, a soft and
 invertible highlight roll-off (nothing is clipped) and the sRGB curve.  The
-result goes back the same way, mixed with the input by the strength.
+result goes back the same way, mixed with the input by the strength (see shares).
 Bright parts get a second pass with less lift (see HI0), and the photo's own coarse
 colours are kept (keep_colours).
 """
@@ -216,8 +216,35 @@ def keep_colours(den: np.ndarray, lin: np.ndarray, sigma: float = COLOUR_SIGMA) 
     return (den * np.clip(bo / bd, 0.5, 2.0)).astype(np.float32)
 
 
+GRAIN_REF = 2.5  # noise (as noise_of) up to which the kept grain is not reduced further
+
+
+def noise_of(lin: np.ndarray, gain: float) -> float:
+    """how strong the noise is once the photo is brightened by the lift (auto.noise_level at
+    full size, middle one of nine places)"""
+    from . import auto as AU
+
+    H, W = lin.shape[:2]
+    n = 512
+    lv = [AU.noise_level(lin[y:y + n, x:x + n], gain / E.RAW_BASELINE)
+          for y in {int(max(0, H - n) * f) for f in (0.15, 0.5, 0.85)} for x in {int(max(0, W - n) * f) for f in (0.15, 0.5, 0.85)}]
+    lv = [v for v in lv if v > 0]
+    return float(np.median(lv)) if lv else 0.0
+
+
+def shares(strength: float, noise: float) -> tuple[float, float]:
+    """how much of what the network removed stays: (brightness, colour). Coloured noise is never
+    wanted: gone from 50 on. The grain of the brightness keeps the photo from looking like
+    plastic, but a fixed share of strong noise is still strong: from 50 on it stays about
+    equally fine for every ISO. Below 50 both fade over to the photo as it was (0)."""
+    s = float(np.clip(strength, 0, 100)) / 100.0
+    rest = 1.0 - min(1.0, s * 1.4)
+    t = min(1.0, s * 2)
+    return rest * (1 - t * (1 - min(1.0, GRAIN_REF / max(noise, 1e-6)))), rest * (1 - t)
+
+
 def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": None) -> np.ndarray:
-    """lin: linear Rec.2020 (engine units).  strength 0..100: 100 = network output, 50 = half way (keeps some grain)."""
+    """lin: linear Rec.2020 (engine units).  strength 0..100: 100 = network output, 50 = a fine grain of the brightness is kept (see shares)."""
     sess = session()
     t0 = time.time()
     gain = lift_for(lin)
@@ -243,17 +270,17 @@ def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": No
         s = slice(r, r + 256)
         den[s] += (lin[s] - den[s]) * _smooth(m2[s], ORIG0, ORIG1)[..., None]
     del m, m2, hi
-    a = float(np.clip(strength, 0, 100)) / 100.0
-    # >50 removes more, mapped so 50 is already clean
-    a = min(1.0, a * 1.4)
+    noise = noise_of(lin, gain)
+    grain, colour = shares(strength, noise)
     out = np.empty(lin.shape, np.float32)
     edge = int(COLOUR_SIGMA * 4) + 2  # the blur reaches this far
     for r in range(0, len(lin), 512):
         r0, r1 = max(0, r - edge), min(len(lin), r + 512 + edge)
         k = keep_colours(den[r0:r1], lin[r0:r1])[r - r0:r - r0 + 512]
-        o = lin[r:r + 512]
-        out[r:r + 512] = o + (k - o) * np.float32(a)
+        d = lin[r:r + 512] - k
+        y = (d @ E.YC.astype(np.float32))[..., None]
+        out[r:r + 512] = k + d * np.float32(colour) + y * np.float32(grain - colour)
     del den
-    log.info("denoised %dx%d in %.1fs (%s, lift %.2f%s)", lin.shape[1], lin.shape[0], time.time() - t0,
-             info().get("device"), gain, f", bright parts {g2:.2f}" if two else "")
+    log.info("denoised %dx%d in %.1fs (%s, lift %.2f%s, noise %.1f, grain kept %.0f %%)", lin.shape[1], lin.shape[0], time.time() - t0,
+             info().get("device"), gain, f", bright parts {g2:.2f}" if two else "", noise, grain * 100)
     return out
