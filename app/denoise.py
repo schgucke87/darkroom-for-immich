@@ -80,6 +80,11 @@ def session():
     return _model.session()
 
 
+def stay():
+    """context manager: the network stays loaded meanwhile (several photos in a row)"""
+    return _model.busy()
+
+
 def _on_gpu(sess) -> bool:
     return AC.on_gpu(sess)
 

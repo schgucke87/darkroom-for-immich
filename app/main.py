@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zlib
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -705,11 +706,21 @@ def _mem_default() -> int:
     return max(1, min(MEM_MAX, MEM_IMAGES))
 
 
+AUTO_BLOCKS = (10, 25, 50, 100)
+
+
+def _auto_cfg(v) -> dict:
+    """"Auto verbessern" for a selection: in steps, that many photos per block"""
+    if not isinstance(v, dict) or not isinstance(v.get("steps"), bool) or isinstance(v.get("block"), bool) or v.get("block") not in AUTO_BLOCKS:
+        raise ValueError("auto")
+    return {"steps": v["steps"], "block": v["block"]}
+
+
 def server_cfg() -> dict:
     """server-side settings from the settings page (DATA/server_settings.json)"""
     global _server_cfg
     if _server_cfg is None:
-        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT, "pause": IP.DEFAULT}
+        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT, "auto": {"steps": True, "block": 25}, "pause": IP.DEFAULT}
         p = DATA / "server_settings.json"
         try:
             if p.exists():
@@ -719,6 +730,8 @@ def server_cfg() -> dict:
                     c["memImages"] = v
                 if isinstance(j.get("mlUrl"), str):
                     c["mlUrl"] = j["mlUrl"]
+                if "auto" in j:
+                    c["auto"] = _auto_cfg(j["auto"])
                 if "pause" in j:
                     c["pause"] = IP.clean(j["pause"])
         except Exception as e:
@@ -1202,18 +1215,24 @@ def _all_tasks() -> list[dict]:
     for j in list(auto_jobs.jobs.values()):
         run = j["state"] in ("queued", "running")
         n, done, bad = len(j["ids"]), len(j["done"]), len(j["failed"])
+        s = j.get("step")
         if run:
             cur = ", ".join(x for x in (j["names"].get(i, "") + (f" ({j['notes'][i]})" if j["notes"].get(i) else "") for i in j["cur"]) if x)
             text = (f"Wird nach {'diesem Foto' if len(j['cur']) < 2 else 'diesen Fotos'} beendet …" if j["stop"]
-                    else f"{max(1, min(j['i'], n))} von {n}" + (f" · {cur}" if cur else ""))
+                    else (f"Block {s['block']} von {s['blocks']} · " if s["blocks"] > 1 else "") + f"Schritt {s['n']} von 4: {s['label']} {min(s['done'] + 1, s['total'])} von {s['total']}" + (f" · {cur}" if cur else "")
+                    if s and s["total"] else f"{max(1, min(j['i'], n))} von {n}" + (f" · {cur}" if cur else ""))
         else:
             text = (f"{done} {'Foto' if done == 1 else 'Fotos'} {'werden gespeichert' if j['save'] else 'als Entwurf'}"
                     + (f" · {len(j['denoised'])} davon KI-entrauscht" if j["denoised"] else "")
                     + (f" · {bad} nicht möglich ({', '.join(f['name'] for f in j['failed'][:3])}{' …' if bad > 3 else ''})" if bad else "")
                     + (" · abgebrochen" if j["stop"] else ""))
-        waiting = list(j["ids"][j["i"]:]) if run and not j["stop"] else []
+        waiting = [x for x in j["ids"] if x not in j["processed"] and x not in j["cur"]] if run and not j["stop"] else []
+        part = 0.0
+        if run and s:  # within the block: about how long the steps take
+            start, span = {1: (0, .05), 2: (.05, .7), 3: (.75, .15), 4: (.9, .1)}[s["n"]]
+            part = s["before"] + s["size"] * (start + span * s["done"] / max(1, s["total"]))
         add(f"auto-{j['id']}", "auto", "Auto verbessern", run, job=True, failed=not done and bad > 0,
-            progress=(done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
+            progress=(part or done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
             assets=list(j["cur"]) if run else None, waiting=waiting if run else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
             drafts=list(j["done"]) if not j["save"] else None, saving=j["save"], open=list(j["denoised"]) or None)
@@ -2914,7 +2933,7 @@ async def server_load_now():
 def _server_public() -> dict:
     return {**server_cfg(), "memDefault": _mem_default(), "memMax": MEM_MAX, "memLoaded": len(_mem),
             "megapixels": [round(ld.img.shape[0] * ld.img.shape[1] / 1e6, 1) for ld in _mem.values()],
-            "rssMb": _rss_mb(), "ml": SC.status(),
+            "rssMb": _rss_mb(), "ml": SC.status(), "autoBlocks": AUTO_BLOCKS,
             "pauseQueues": [{"id": k, "label": v} for k, v in IP.QUEUES.items()], "pauseState": pauser.public()}
 
 
@@ -2942,6 +2961,11 @@ async def server_settings_put(body: dict = Body(...)):
         if not _ml_url_ok(u):
             raise HTTPException(400, "Adresse wie http://192.168.1.20:3003")
         c["mlUrl"] = u
+    if "auto" in body:
+        try:
+            c["auto"] = _auto_cfg(body["auto"])
+        except ValueError:
+            raise HTTPException(400, f"auto: {{steps, block: {', '.join(map(str, AUTO_BLOCKS))}}}")
     if "pause" in body:
         try:
             c["pause"] = IP.clean(body["pause"])
@@ -3332,10 +3356,13 @@ def _save_opts(body: dict) -> dict:
     }
 
 
-async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict, note=None) -> dict:
+async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict, note=None, pre: dict | None = None, upto: str | None = None) -> dict | None:
     """The automatic for one photo, as the editor does it when "Auto" is pressed (app.js
     autoTone): opens what the editor would open (draft, saved version, XMP start settings),
-    measures on the same preview, keeps the result as a draft and, if wanted, saves it."""
+    measures on the same preview, keeps the result as a draft and, if wanted, saves it.
+    In steps (many photos): upto "check" | "denoise" | "masks" stops after that part and leaves
+    what was found out in pre, for the next call."""
+    pre = {} if pre is None else pre
     info = await asset_info(asset_id)
     wanted_id = None
     if info.get("redirect"):  # a saved version in the library: its original, with that version
@@ -3380,35 +3407,53 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
     p = {**AU.AUTO_DEF, **prof}
     found = None
     if prof.get("smart"):
-        try:
-            sc = await SC.analyse(immich, await _original_of(asset_id), server_cfg().get("mlUrl", ""))
-        except Exception as e:
-            log.info("auto: scene %s: %s", asset_id, e)
-            sc = None
+        if "scene" not in pre:
+            try:
+                pre["scene"] = await SC.analyse(immich, await _original_of(asset_id), server_cfg().get("mlUrl", ""))
+            except Exception as e:
+                log.info("auto: scene %s: %s", asset_id, e)
+                pre["scene"] = None
+        sc = pre["scene"]
         p = AU.smart_profile(prof, sc)
         found = p.get("found")
     if p.get("nr") in ("detect", "iso"):  # KI-Entrauschen first, the automatic then on the new DNG
-        chk = await _nr_check(asset_id, a, ctx, rec, p)
+        chk = pre["nr"] = pre.get("nr") or await _nr_check(asset_id, a, ctx, rec, p)
         if chk["want"] and (chk["have"] or DN.info()["available"]):
-            new_id = chk["have"]
+            new_id = chk["have"] or pre.get("made")
+            pre["denoise"] = not new_id
+            if upto == "check":
+                return None
             if not new_id:
                 if note:
                     note("wartet aufs Entrauschen …")
                 async with merges.lock:  # one denoise / merge at a time (memory, graphics card)
                     new_id, _ = await _denoise_photo(a, {"strength": max(0.0, min(100.0, AU.num(p.get("nrStrength")) or 50.0)), "stack": True},
                                                      lambda f, t="": note and note(f"Entrauschen {round(float(f) * 100)} %"))
+                pre["made"], pre["denoise"] = new_id, False
             if note:
                 note("")
+            if upto == "denoise":
+                return None
             # (the profile as found for this photo: the new file is not recognised again)
-            res = await _auto_one(new_id, {**p, "nr": "off"}, size, save, opts, note)
+            res = await _auto_one(new_id, {**p, "nr": "off", "smart": False}, size, save, opts, note, pre.setdefault("new", {}), upto)
+            if upto:
+                return None
             return {**res, "found": found, "denoised": {"from": asset_id, "id": new_id, "new": not chk["have"], "why": chk["why"]}}
         if chk["want"]:
             log.info("auto %s: %s, but KI-Entrauschen is not available", asset_id, chk["why"])
+    if upto in ("check", "denoise"):
+        return None
     ai = RT.info()
     avail = {k for k in ("sky", "subject", "depth") if (ai.get(k) or {}).get("available")}
     ctx.ai_ok = avail
     need = AU.ai_needs(p, avail) | {k for k in RT.ai_kinds(rec) if k in avail}
-    if need:
+    if "maps" in pre:  # (packed: a block of photos has many)
+        for k, (shape, z) in pre["maps"].items():
+            if k == "depth":
+                ctx.depth = DP.decode(z)
+            else:
+                ctx.ai[k] = np.frombuffer(zlib.decompress(z), np.uint8).reshape(shape).copy()
+    elif need:
         async with _auto_ai_lock:  # the AI models one photo at a time (memory, also on the graphics card)
             ld = ld or await load(asset_id)
             for k in ("sky", "subject"):
@@ -3421,9 +3466,14 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
                 try:
                     d = await run_in_threadpool(ld.depth)
                     ctx.depth = DP.decode(DP.encode(d))  # 8-bit, as the editor gets it
+                    if upto:
+                        pre.setdefault("packed", {})["depth"] = (None, DP.encode(d))
                 except Exception:
                     log.exception("auto: depth")
     ld = None
+    if upto:
+        pre["maps"] = {**pre.pop("packed", {}), **{k: (m.shape, zlib.compress(np.ascontiguousarray(m), 1)) for k, m in ctx.ai.items() if k in need}}
+        return None
     t0 = time.time()
     out, res = await run_in_threadpool(AU.run, ctx, rec, p)
     base = next((v["recipe"] for v in vs if v["editId"] == target), None) or (info.get("preset") if not vs else None)
@@ -3520,7 +3570,7 @@ class AutoJobs:
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
                               "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": [],
-                              "processed": [], "begun": [], "tries": {}, "calm": False, "prof": prof, "size": size, "opts": opts}
+                              "processed": [], "begun": [], "tries": {}, "calm": False, "made": [], "step": None, "prof": prof, "size": size, "opts": opts}
         self._go(j)
         return self.public(j)
 
@@ -3530,7 +3580,7 @@ class AutoJobs:
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 
-    KEEP = ("id", "ids", "names", "done", "failed", "stop", "save", "t", "denoised", "processed", "prof", "size", "opts", "begun", "tries", "calm")
+    KEEP = ("id", "ids", "names", "done", "failed", "stop", "save", "t", "denoised", "processed", "prof", "size", "opts", "begun", "tries", "calm", "made")
 
     def persist(self):
         _jobs_save("auto", {k: {f: j[f] for f in self.KEEP} for k, j in self.jobs.items() if j["state"] in ("queued", "running") and not j["stop"]})
@@ -3540,8 +3590,8 @@ class AutoJobs:
         its denoised DNG, if it got to Immich, is used again)"""
         if saved.get("stop") or not saved.get("ids") or saved.get("id") in self.jobs:
             return
-        j = self.jobs[saved["id"]] = {**{f: saved.get(f) for f in self.KEEP}, "state": "queued", "i": 0, "cur": [], "results": {}, "notes": {}}
-        for f in ("done", "failed", "denoised", "processed"):
+        j = self.jobs[saved["id"]] = {**{f: saved.get(f) for f in self.KEEP}, "state": "queued", "i": 0, "cur": [], "results": {}, "notes": {}, "step": None}
+        for f in ("done", "failed", "denoised", "processed", "made"):
             j[f] = list(j.get(f) or [])
         j["names"] = j.get("names") or {}
         tries, j["begun"] = dict(j.get("tries") or {}), []
@@ -3559,36 +3609,92 @@ class AutoJobs:
     async def run(self, j: dict, prof: dict, size: int, opts: dict):
         async with self.lock:
             j["state"] = "running"
-
-            async def worker():
-                MM.background.set(True)
-                while not j["stop"] and j["i"] < len(j["ids"]):
-                    aid = j["ids"][j["i"]]
-                    j["i"] += 1
-                    if aid in j["processed"]:
-                        continue  # (done before a restart)
-                    j["cur"].append(aid)
-                    j["begun"].append(aid)
-                    self.persist()
-                    try:
-                        r = j["results"][aid] = await _auto_one(aid, prof, size, j["save"], opts, lambda t, aid=aid: j["notes"].__setitem__(aid, t))
-                        j["done"].append(r["id"])
-                        if (r.get("denoised") or {}).get("new"):
-                            j["denoised"].append(r["id"])
-                    except Exception as e:
-                        log.exception("auto %s failed", aid)
-                        j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
-                    finally:
-                        j["cur"].remove(aid)
-                        j["notes"].pop(aid, None)
-                        j["begun"].remove(aid)
-                        j["processed"].append(aid)
-                        self.persist()
-
+            todo = [i for i in j["ids"] if i not in j["processed"]]  # (the others: done before a restart)
+            steps = server_cfg()["auto"]
+            p = {**AU.AUTO_DEF, **prof}
             async with pauser.hold("all"):
-                await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") else min(auto_workers(), len(j["ids"])))))
+                if steps["steps"] and len(todo) > 1 and (p.get("smart") or p.get("nr") in ("detect", "iso") or AU.ai_needs(p, {"sky", "subject", "depth"})):
+                    await self._in_steps(j, todo, steps["block"])
+                else:
+                    await self._each(j, todo, lambda aid: self._finish(j, aid, {}))
             j["state"] = "done"
             self.persist()
+
+    async def _each(self, j: dict, ids: list[str], fn, parallel: bool = True):
+        """fn for each photo, several at a time; one that fails is noted and takes no further part"""
+        left = iter(ids)
+
+        async def worker():
+            MM.background.set(True)
+            for aid in left:
+                if j["stop"]:
+                    return
+                j["i"] = max(j["i"], j["ids"].index(aid) + 1)
+                j["cur"].append(aid)
+                j["begun"].append(aid)
+                self.persist()
+                try:
+                    await fn(aid)
+                except Exception as e:
+                    log.exception("auto %s failed", aid)
+                    j["failed"].append({"id": aid, "name": j["names"].get(aid) or aid, "error": str(getattr(e, "detail", e))[:200]})
+                    j["processed"].append(aid)
+                finally:
+                    j["cur"].remove(aid)
+                    j["notes"].pop(aid, None)
+                    j["begun"].remove(aid)
+                    if j.get("step"):
+                        j["step"]["done"] += 1
+                    self.persist()
+
+        await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") or not parallel else min(auto_workers(), len(ids)))))
+
+    async def _finish(self, j: dict, aid: str, pre: dict):
+        r = j["results"][aid] = await self._one(j, aid, pre)
+        j["done"].append(r["id"])
+        if (r.get("denoised") or {}).get("new") or aid in j["made"]:
+            j["denoised"].append(r["id"])
+        j["processed"].append(aid)
+
+    def _one(self, j: dict, aid: str, pre: dict, upto: str | None = None):
+        return _auto_one(aid, j["prof"], j["size"], j["save"], j["opts"], lambda t: j["notes"].__setitem__(aid, t), pre, upto)
+
+    async def _in_steps(self, j: dict, todo: list[str], size: int):
+        """one kind of work after the other for a block of photos: Immich's machine learning, the
+        denoise network and the mask networks do not push each other off a small graphics card"""
+        blocks = [todo[i:i + size] for i in range(0, len(todo), size)]
+        for n, block in enumerate(blocks):
+            pre: dict[str, dict] = {i: {} for i in block}  # what the steps found out, by photo
+
+            def live() -> list[str]:
+                return [] if j["stop"] else [i for i in block if i not in j["processed"]]
+
+            def step(k: int, label: str, ids: list[str]) -> list[str]:
+                j["step"] = {"n": k, "label": label, "done": 0, "total": len(ids), "block": n + 1, "blocks": len(blocks), "size": len(block), "before": sum(map(len, blocks[:n]))}
+                if ids:
+                    log.info("auto %s: block %d of %d, %s: %d photos", j["id"], n + 1, len(blocks), label, len(ids))
+                return ids
+
+            await self._each(j, step(1, "Prüfen", live()), lambda aid: self._one(j, aid, pre[aid], "check"))
+            noisy = step(2, "Entrauschen", [i for i in live() if pre[i].get("denoise")])
+            if noisy:
+                async def denoise(aid):
+                    await self._one(j, aid, pre[aid], "denoise")
+                    if pre[aid].get("made") and aid not in j["made"]:
+                        j["made"].append(aid)
+
+                await run_in_threadpool(AC.release_all)
+                async with pauser.hold("denoise"):
+                    keep = DN.stay()  # on the card also while a DNG is written and sent
+                    await run_in_threadpool(keep.__enter__)
+                    try:
+                        await self._each(j, noisy, denoise, parallel=False)
+                    finally:
+                        await run_in_threadpool(keep.__exit__, None, None, None)
+                await run_in_threadpool(AC.release_all)
+            await self._each(j, step(3, "Masken", live()), lambda aid: self._one(j, aid, pre[aid], "masks"), parallel=False)
+            await self._each(j, step(4, "Regler", live()), lambda aid: self._finish(j, aid, pre[aid]))
+        j["step"] = None
 
     def public(self, j: dict) -> dict:
         return {k: j[k] for k in ("id", "state", "ids", "i", "cur", "done", "failed", "stop", "save")}

@@ -69,6 +69,8 @@ let st = await state();
 ok(pick.every((c) => !versionsOf(st, c.id).length), 'drafts only: nothing saved to Immich');
 
 // 2. saved, cancel: the photos already started (several at a time, AUTO_WORKERS) are finished, the rest stays
+// (photo by photo; in steps: tests/autosteps.mjs)
+await fetch(`${base}/api/server/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ auto: { steps: false, block: 25 } }) });
 await select(pick);
 await page.check('#bauto-save');
 await page.click('#bauto-go');

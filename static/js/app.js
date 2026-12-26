@@ -6201,8 +6201,9 @@ function openSettings() {
         aiSettingsBox()),
       group('notify', 'Benachrichtigungen', 'wenn Hintergrundaufgaben fertig sind – auch bei geschlossener App',
         notifySettingsBox()),
-      group('server', 'Server', 'Arbeitsspeicher, Immich währenddessen anhalten',
+      group('server', 'Server', 'Arbeitsspeicher, Auto verbessern in Schritten, Immich anhalten',
         serverSettingsBox(),
+        stepsSettingsBox(),
         pauseSettingsBox()),
       group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
         backupSettingsBox()),
@@ -6405,6 +6406,28 @@ function backupSettingsBox() {
       list);
   };
   api('/api/backup').then(fill).catch((e) => { box.querySelector('.hint').textContent = 'Nicht verfügbar: ' + e.message; });
+  return box;
+}
+
+/** settings: "Auto verbessern" for a selection step by step */
+function stepsSettingsBox() {
+  const box = h('div', { id: 'steps-settings' });
+  const fill = (c) => {
+    const p = c.auto;
+    const save = async (d) => {
+      try { fill(await api('/api/server/settings', { method: 'PUT', json: { auto: { ...p, ...d } } })); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); fill(c); }
+    };
+    const on = h('input', { type: 'checkbox', id: 'set-steps', checked: p.steps, onchange: () => save({ steps: on.checked }) });
+    const n = h('select', { id: 'set-steps-block', disabled: !p.steps, onchange: () => save({ block: +n.value }) },
+      ...c.autoBlocks.map((v) => h('option', { value: String(v) }, `${v} Fotos${v === 25 ? ' (Standard)' : ''}`)));
+    n.value = String(p.block);
+    box.replaceChildren(h('h4', {}, 'Auto verbessern (Auswahl)'),
+      h('label', { class: 'check autosave' }, on, h('span', {}, h('b', {}, 'In Schritten arbeiten'), h('br'),
+        h('span', { class: 'muted' }, 'Erst alle Fotos prüfen, dann alle entrauschen, dann alle KI-Masken, zuletzt die Regler. So verdrängen sich die KI-Modelle nicht gegenseitig – gut bei wenig Grafikspeicher. Aus: jedes Foto für sich, mehrere gleichzeitig.'))),
+      h('div', { class: 'field' }, h('span', {}, 'Fotos je Block'), n),
+      h('div', { class: 'hint' }, 'Nach jedem Block sind dessen Fotos fertig. Kleinere Blöcke liefern früher Ergebnisse, größere wechseln seltener die Modelle. Gilt ab dem nächsten Auftrag.'));
+  };
+  api('/api/server/settings').then(fill).catch(() => {});
   return box;
 }
 
