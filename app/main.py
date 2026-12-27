@@ -60,6 +60,7 @@ from . import importer as IM
 from . import xmpimport as XI
 from . import backup as BK
 from . import upload as UP
+from . import eta as ET
 from .auth import Auth, safe_next, slow_fail
 from .cleanup import Cleanup
 from .geotag import DawarichError, Geotagger
@@ -1155,6 +1156,67 @@ async def search(body: dict = Body(...)):
     return {"items": items, "nextPage": next_page}
 
 
+# ---------------------------------------------------------------- time left (app/eta.py)
+times = ET.Times(DATA / "jobs" / "times.json")
+trail = ET.Trail()
+one_nr = ET.OnePhoto(times, lambda: DN.info().get("device"))
+
+
+def _denoise_left(photos: float) -> float | None:
+    """seconds for the photo being denoised now and the others of `photos`"""
+    if photos <= 0:
+        return 0.0
+    whole = one_nr.whole()
+    if whole is None:
+        return None
+    return (one_nr.left() if one_nr.cur else whole) + whole * max(0.0, photos - 1)
+
+
+def _merge_left(j: dict) -> float | None:
+    if j["kind"] == "denoise":
+        return _denoise_left(j["total"] - j["done"]) if j.get("total") else None
+    t = times.get(f"{j['kind']}-photo")
+    if t is not None and j.get("t0"):
+        return max(3.0, t * len(j["ids"]) - (time.monotonic() - j["t0"]))
+    return trail.left(f"merge-{j['id']}", j.get("progress") or 0) if (j.get("progress") or 0) > 0.1 else None
+
+
+AUTO_SEC = {1: 2.0, 3: 3.0, 4: 2.0}  # per photo, until this server's own times are known
+
+
+def _auto_left(j: dict) -> float | None:
+    if j["stop"]:
+        return None
+    sec = {k: times.get(f"auto-{k}", v) for k, v in AUTO_SEC.items()}
+    denoises = j["prof"].get("nr") in ("detect", "iso")
+    share = times.get("auto-noisy", 0.5) if denoises else 0.0
+    left = [i for i in j["ids"] if i not in j["processed"]]
+    s = j.get("step")
+    if not s:  # photo by photo
+        at = [i for i in left if i in j["cur"]]
+        noted = sum("ntrausch" in (j["notes"].get(i) or "") for i in at)
+        if not denoises and len(j["processed"]) >= 2 and (t := trail.left(f"auto-{j['id']}", len(j["processed"]) / len(j["ids"]))) is not None:
+            return t
+        new = sum(i not in j["notes"] for i in left)  # not yet known whether they are noisy
+        nr = _denoise_left(noted + share * new) if denoises else 0.0
+        return None if nr is None else nr + sum(sec.values()) * len(left)
+    now, k = time.monotonic(), s["n"]
+    if s["done"] and k != 2:  # the pace of this step so far
+        sec[k] = (s["last"] - s["t0"]) / s["done"]
+    if s["checked"] >= 3:  # and how many of these photos are noisy
+        share = s["noisy"] / s["checked"] if denoises else 0.0
+    todo = s["total"] - s["done"]
+    here = _denoise_left(todo) if k == 2 else max(1.0, sec[k] * todo - (now - s["last"])) if todo else 0.0
+    if here is None:
+        return None
+    after = max(0, len(left) - s["alive"])  # photos of the blocks to come
+    noisy = share * ((s["alive"] if k == 1 else 0) + after)
+    one = one_nr.whole() if noisy else 0.0
+    if one is None:
+        return None
+    return here + one * noisy + sum(sec[x] * ((s["alive"] if x > k else 0) + after) for x in sec)
+
+
 # ---------------------------------------------------------------- every background task in one list
 _task_seen: dict[str, dict] = {}  # key -> {"run": seen running, "end": first seen finished}
 _tasks_cleared = {"t": 0.0}
@@ -1183,6 +1245,13 @@ def _all_tasks() -> list[dict]:
         if end == 0.0 or (end and (time.time() - end > TASK_KEEP or end <= _tasks_cleared["t"])):
             return
         state = "running" if running else "failed" if failed else "done"
+        phase = extra.pop("phase", None)
+        if state == "running" and not extra.get("queued"):
+            left = extra.pop("eta") if "eta" in extra else trail.left(key, progress, phase) if progress is not None else None
+            extra["eta"] = None if left is None else round(max(0.0, left))
+            extra["etaStep"] = bool(phase)  # (of this part only: how long the next ones take is not known)
+        else:
+            extra.pop("eta", None)
         out.append({"key": key, "kind": kind, "label": label, "state": state, "end": end,
                     "progress": None if progress is None else max(0.0, min(1.0, float(progress))), "text": text, **extra})
 
@@ -1200,7 +1269,7 @@ def _all_tasks() -> list[dict]:
             text = j.get("error") or (f"{n} Fotos" if n > 1 else j.get("name") or "")
         opn = [x for x in (j.get("newIds") or ([j["newId"]] if j.get("newId") else [])) if x]
         add(f"merge-{j['id']}", kind or "merge", label, run, job=True, failed=j["state"] == "failed",
-            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None)
+            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None, eta=_merge_left(j) if j["state"] == "running" else None)
     for j in list(downloads.jobs.values()):
         run = j["state"] in ("queued", "running")
         add(f"dl-{j['id']}", "export", "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
@@ -1233,11 +1302,11 @@ def _all_tasks() -> list[dict]:
             part = s["before"] + s["size"] * (start + span * s["done"] / max(1, s["total"]))
         add(f"auto-{j['id']}", "auto", "Auto verbessern", run, job=True, failed=not done and bad > 0,
             progress=(part or done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
-            assets=list(j["cur"]) if run else None, waiting=waiting if run else None,
+            assets=list(j["cur"]) if run else None, waiting=waiting if run else None, eta=_auto_left(j) if j["state"] == "running" else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
             drafts=list(j["done"]) if not j["save"] else None, saving=j["save"], open=list(j["denoised"]) or None)
     st = rot_scan.state
-    add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation",
+    add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
     add("rot-fix", "fix", "Falsch gedreht: Drehen", _rotfix["running"], failed=bool(_rotfix.get("failed")), tool="rotation",
         progress=frac(_rotfix["done"], _rotfix["total"]), text=f"{_rotfix['done']} von {_rotfix['total']}" + (f" · {len(_rotfix['failed'])} fehlgeschlagen" if _rotfix.get("failed") else ""))
@@ -1245,10 +1314,10 @@ def _all_tasks() -> list[dict]:
         add("crash", "server", "Darkroom neu gestartet", False, job=True, failed=True,
             text="Der Arbeitsspeicher war voll. Offene Aufgaben laufen weiter." if CRASHED in ("oom", "signal 9") else f"Unerwartet beendet ({CRASHED}). Offene Aufgaben laufen weiter.")
     st = gap_scan.view()
-    add("gap-scan", "scan", "Nicht im Album: Suche", st["running"], failed=bool(st.get("error")), tool="albumgaps",
+    add("gap-scan", "scan", "Nicht im Album: Suche", st["running"], failed=bool(st.get("error")), tool="albumgaps", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Lücken"))
     st = dup_scan.state
-    add("dup-scan", "scan", "Doppelte Fotos: Suche", st["running"], failed=bool(st.get("error")), tool="duplicates",
+    add("dup-scan", "scan", "Doppelte Fotos: Suche", st["running"], failed=bool(st.get("error")), tool="duplicates", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} gefunden"))
     add("dup-fix", "fix", "Doppelte Fotos: Aufräumen", _dupfix["running"], failed=bool(_dupfix.get("failed")), tool="duplicates",
         progress=frac(_dupfix["done"], _dupfix["total"]), text=f"{_dupfix['done']} von {_dupfix['total']}" + (f" · {len(_dupfix['failed'])} nicht möglich" if _dupfix.get("failed") else ""))
@@ -1258,7 +1327,7 @@ def _all_tasks() -> list[dict]:
     add("fake-fix", "fix", "Falsche RAWs: Korrigieren", _fakefix["running"], failed=bool(_fakefix.get("failed")), tool="fakeraw",
         progress=frac(_fakefix["done"], _fakefix["total"]), text=f"{_fakefix['done']} von {_fakefix['total']}")
     st = importer.state
-    add("imp-scan", "scan", "Import: Ordner prüfen", st["running"], failed=bool(st.get("error")), tool="import",
+    add("imp-scan", "scan", "Import: Ordner prüfen", st["running"], failed=bool(st.get("error")), tool="import", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Dateien"))
     st = importer.apply_state
     add("imp-apply", "import", "Import nach Immich", st["running"], failed=bool(st.get("failed")), tool="import",
@@ -1267,6 +1336,7 @@ def _all_tasks() -> list[dict]:
         progress=frac(_refresh.get("done", 0), _refresh.get("total", 0)), text=f"{_refresh.get('done', 0)} von {_refresh.get('total', 0)}")
     order = {"running": 0, "failed": 1, "done": 2}
     out.sort(key=lambda t: (order[t["state"]], -(t["end"] or 0)))
+    trail.keep({t["key"] for t in out if t["state"] == "running"})
     return out
 
 
@@ -3245,6 +3315,7 @@ class Batch:
         self.saved: list[str] = []
         self.task: asyncio.Task | None = None
         self.seq = 0  # changes whenever something finished
+        self.since = 0.0  # when the running one was started
         self.names: dict[str, str] = {}  # file names for the queue window
 
     async def _name(self, i: str):
@@ -3264,10 +3335,18 @@ class Batch:
             "failed": self.failed[-20:],
             "saved": self.saved[-200:],
             "pending": len(self.queue) + (1 if self.running else 0),
+            "eta": self.left(),
             "seq": self.seq,
             "names": {i: self.names.get(i, "") for i in [j["id"] for j in self.queue] + self.saved[-12:]
                       + ([self.running["id"]] if self.running else [])},
         }
+
+    def left(self) -> int | None:
+        """seconds until all are saved"""
+        t = times.get("save")
+        if t is None or not (self.queue or self.running):
+            return None
+        return round(t * len(self.queue) + (max(1.0, t - (time.monotonic() - self.since)) if self.running else 0))
 
     def _persist(self):
         _jobs_save("save-queue", ([self.running] if self.running else []) + self.queue)
@@ -3298,8 +3377,10 @@ class Batch:
     async def run(self):
         while self.queue:
             job = self.running = self.queue.pop(0)
+            self.since = time.monotonic()
             try:
-                await self.save(job)
+                if await self.save(job):
+                    times.learn("save", time.monotonic() - self.since)
                 self.done += 1
             except Exception as e:
                 log.exception("background save %s failed", job["id"])
@@ -3342,6 +3423,7 @@ class Batch:
         async with _export_locks.setdefault(oid, asyncio.Lock()):
             await _export(oid, body, cache=False, draft=d)
         self.saved.append(oid)
+        return True
 
 
 batch = Batch()
@@ -3645,6 +3727,7 @@ class AutoJobs:
                     j["begun"].remove(aid)
                     if j.get("step"):
                         j["step"]["done"] += 1
+                        j["step"]["last"] = time.monotonic()
                     self.persist()
 
         await asyncio.gather(*(worker() for _ in range(1 if j.get("calm") or not parallel else min(auto_workers(), len(ids)))))
@@ -3663,6 +3746,13 @@ class AutoJobs:
         """one kind of work after the other for a block of photos: Immich's machine learning, the
         denoise network and the mask networks do not push each other off a small graphics card"""
         blocks = [todo[i:i + size] for i in range(0, len(todo), size)]
+        seen = {"n": 0, "noisy": 0}
+
+        def took():  # for the time left of later jobs
+            s = j["step"]
+            if s["done"] and not j["stop"]:
+                times.learn(f"auto-{s['n']}", (s["last"] - s["t0"]) / s["done"])
+
         for n, block in enumerate(blocks):
             pre: dict[str, dict] = {i: {} for i in block}  # what the steps found out, by photo
 
@@ -3670,12 +3760,18 @@ class AutoJobs:
                 return [] if j["stop"] else [i for i in block if i not in j["processed"]]
 
             def step(k: int, label: str, ids: list[str]) -> list[str]:
-                j["step"] = {"n": k, "label": label, "done": 0, "total": len(ids), "block": n + 1, "blocks": len(blocks), "size": len(block), "before": sum(map(len, blocks[:n]))}
+                j["step"] = {"n": k, "label": label, "done": 0, "total": len(ids), "block": n + 1, "blocks": len(blocks), "size": len(block), "before": sum(map(len, blocks[:n])),
+                             "t0": time.monotonic(), "last": time.monotonic(), "alive": len(live()), "checked": seen["n"], "noisy": seen["noisy"]}
                 if ids:
                     log.info("auto %s: block %d of %d, %s: %d photos", j["id"], n + 1, len(blocks), label, len(ids))
                 return ids
 
             await self._each(j, step(1, "Prüfen", live()), lambda aid: self._one(j, aid, pre[aid], "check"))
+            took()
+            seen["n"] += len(live())
+            seen["noisy"] += sum(bool(pre[i].get("denoise")) for i in live())
+            if j["prof"].get("nr") in ("detect", "iso") and live():
+                times.learn("auto-noisy", seen["noisy"] / seen["n"])
             noisy = step(2, "Entrauschen", [i for i in live() if pre[i].get("denoise")])
             if noisy:
                 async def denoise(aid):
@@ -3693,7 +3789,9 @@ class AutoJobs:
                         await run_in_threadpool(keep.__exit__, None, None, None)
                 await run_in_threadpool(AC.release_all)
             await self._each(j, step(3, "Masken", live()), lambda aid: self._one(j, aid, pre[aid], "masks"), parallel=False)
+            took()
             await self._each(j, step(4, "Regler", live()), lambda aid: self._finish(j, aid, pre[aid]))
+            took()
         j["step"] = None
 
     def public(self, j: dict) -> dict:
@@ -4301,10 +4399,13 @@ class Merges:
     async def run(self, j: dict, ids: list[str], opts: dict):
         async with self.lock:  # one merge at a time (memory)
             j["state"] = "running"
+            j["t0"] = time.monotonic()
             try:
                 async with pauser.hold("denoise" if j["kind"] == "denoise" else "all"):
                     await (self._denoise(j, ids, opts) if j["kind"] == "denoise" else self._run(j, ids, opts))
                 j.update(state="done", progress=1.0, step="Fertig")
+                if j["kind"] != "denoise":
+                    times.learn(f"{j['kind']}-photo", (time.monotonic() - j["t0"]) / len(ids))
             except Exception as e:
                 log.exception("merge failed")
                 j.update(state="failed", error=str(getattr(e, "detail", e))[:300])
@@ -4437,11 +4538,27 @@ class Merges:
 
 
 async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
+    """_denoise_photo_ with its time taken (for the time left)"""
+    def noted(f, t=""):
+        one_nr.at(f)
+        prog(f, t)
+
+    good = False
+    try:
+        r = await _denoise_photo_(a, opts, noted, one_nr.begin)
+        good = True
+        return r
+    finally:
+        one_nr.end(good)
+
+
+async def _denoise_photo_(a: dict, opts: dict, prog, begin) -> tuple[str, str]:
     """KI-Entrauschen of one photo: a new DNG "…-Enhanced-NR.dng" in Immich, stacked on top of
     it; the photo's develop settings go along as the new file's draft. Returns (new id, name)."""
     sid = a["id"]
     prog(0, "wird geladen…")
     async with pauser.hold("denoise"), MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
+        begin()
         data = await original_bytes(a)
         dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
         del data

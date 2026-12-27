@@ -106,5 +106,25 @@ await ph.goto(base + '/');
 await ph.waitForSelector('.cell img');
 await ph.evaluate(() => window.__darkroomTasks.set([{ key: 'y', kind: 'denoise', label: 'Entrauschen', state: 'running', progress: 0.25, text: '' }]));
 ok((await ph.textContent('#jobs')).trim() === '25 %', 'phone: short indicator');
+// ---- time left (the server knows now how long a photo takes: the next one shows the time left from the start)
+{
+  await page.goto(base + '/#/');
+  await page.waitForSelector('.cell img');
+  if (await page.$('#jobs-pop.hidden')) await page.click('#jobs');
+  const j = await (await fetch(base + '/api/denoise', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [(await byName('DSC_0002.NEF')).id], options: { stack: false } }) })).json();
+  let eta = null, shown = '';
+  for (const t = Date.now(); Date.now() - t < 120000;) {
+    const x = (await (await fetch(base + '/api/tasks')).json()).tasks.find((k) => k.key === `merge-${j.id}`);
+    if (x && x.state !== 'running') break;
+    eta ??= x?.eta ?? null;
+    await page.evaluate(() => window.__darkroomTasks.refresh());
+    await page.waitForTimeout(60);
+    if (!shown && await page.$('.jp-task.run .jp-eta')) await page.screenshot({ path: `${out}/tasks_eta.png` });
+    shown ||= await page.evaluate(() => document.querySelector('.jp-task.run .jp-eta')?.textContent || '');
+  }
+  await page.waitForFunction(() => document.querySelector('#jobs').classList.contains('idle'), null, { timeout: 30000 });
+  ok(eta != null && eta >= 0, 'second denoise: time left ' + eta + ' s');
+  ok(/noch|gleich/.test(shown), 'in the list: ' + shown);
+}
 ok(!errs.length, 'no page errors ' + JSON.stringify(errs));
 await browser.close();

@@ -191,6 +191,8 @@ body.mobile .jobs-pop { left: 8px !important; right: 8px; width: auto; }
 .jp-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 12px; }
 .jp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-st { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jp-eta { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jp-saveeta { padding: 0 6px 2px; }
 .jp-row.run .jp-st { color: var(--accent2); }
 .jp-row.ok .jp-st { color: var(--ok); }
 .jp-row.fail .jp-st { color: var(--danger); }

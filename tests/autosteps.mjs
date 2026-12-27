@@ -17,6 +17,7 @@ const st0 = await state();
 const by = (n) => Object.values(st0.assets).find((a) => a.originalFileName === n && !a.isTrashed).id;
 const cr2 = by('IMG_0001.CR2'), nef = by('DSC_0002.NEF'), jpg = by('PHONE_0003.jpg'), ids = [cr2, jpg, nef];
 const dngs = async () => { const st = await state(); return Object.values(st.assets).filter((a) => !a.isTrashed && st.meta[`${a.id}:darkroom`]?.merged?.kind === 'denoise').map((a) => ({ id: a.id, src: st.meta[`${a.id}:darkroom`].merged.sources[0] })); };
+const etas = [];
 const run = async (body, during) => {
   const j = (await send('/api/auto/batch', body)).body, seen = [];
   let prog = 0, back = false;
@@ -26,6 +27,7 @@ const run = async (body, during) => {
     if (t.state !== 'running') return { seen, t, back };
     if (t.progress < prog - 1e-9) back = true;
     prog = t.progress;
+    if (t.eta != null) etas.push({ eta: t.eta, at: Date.now() });
     const s = /(?:Block (\d+) von \d+ · )?Schritt (\d) von 4: (\S+)/.exec(t.text);
     const k = s ? `${s[1] || 1}.${s[2]}` : null;
     if (k && seen.at(-1) !== k) seen.push(k);
@@ -44,6 +46,7 @@ let early = 0;
 const a = await run({ ids, profile: prof }, async (t) => { if (/Schritt [12]/.test(t.text) && (await get(`/api/asset/${jpg}`)).draft) early++; });
 ok(a.seen.join() === [...a.seen].sort().join() && a.seen.includes('1.2'), 'one step after the other: ' + a.seen.join(' '));
 ok(!a.back, 'the progress never goes back');
+ok(etas.length && etas.every((e) => Number.isFinite(e.eta) && e.eta >= 0 && e.eta < 600), `time left shown (${etas.length} times, first ${etas[0]?.eta} s, last ${etas.at(-1)?.eta} s)`);
 ok(!early, 'the JPEG is finished in the last step, not before the denoising');
 const d1 = await dngs();
 ok(d1.length === 2 && d1.some((d) => d.src === cr2) && d1.some((d) => d.src === nef), 'both RAWs denoised, once each');

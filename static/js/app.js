@@ -1923,6 +1923,7 @@ Object.assign(jobs, {
     if (tl.length) list.append(...tl.map(taskRow));
     if (rows.length) {
       if (tl.length) list.append(h('div', { class: 'jp-sec' }, 'Speichern in Immich'));
+      if (st.pending && st.eta != null) list.append(h('div', { class: 'jp-saveeta' }, leftEl(st.eta)));
       list.append(...rows);
     }
     pop.append(tl.length || rows.length ? list : h('div', { class: 'hint jp-empty' }, 'Keine Hintergrundaufgaben.'));
@@ -1971,6 +1972,15 @@ const tasks = {
     this.timer = setTimeout(() => this.refresh(), this.list.some((t) => t.state === 'running') ? 1500 : 20000);
   },
 };
+/** seconds left, roughly (it is an estimate) */
+function leftText(s, step = false) {
+  if (s == null) return '';
+  const m = Math.round(s / 60), hr = Math.floor(m / 60), r = Math.round((m % 60) / 5) * 5;
+  const t = s < 10 ? 'gleich fertig' : s < 50 ? 'noch unter 1 Min.' : m < 60 ? `noch ca. ${Math.max(1, m > 20 ? Math.round(m / 5) * 5 : m)} Min.`
+    : `noch ca. ${r === 60 ? hr + 1 : hr} Std.${r && r < 60 ? ` ${r} Min.` : ''}`;
+  return step ? `dieser Schritt: ${t}` : t;
+}
+const leftEl = (s, step) => (s == null ? null : h('span', { class: 'jp-eta', title: step ? 'Geschätzt, nur für diesen Schritt' : `Geschätzt: fertig gegen ${new Date(Date.now() + s * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` }, leftText(s, step)));
 function taskRow(t) {
   const pct = t.progress != null ? Math.round(t.progress * 100) : null;
   const acts = [];
@@ -1988,6 +1998,7 @@ function taskRow(t) {
       : h('span', { class: 'jp-ico', 'aria-hidden': 'true' }, TASK_ICON[t.kind] || '•'),
     h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, t.label + (t.state === 'running' && pct != null ? ` · ${pct} %` : '')),
       h('span', { class: 'jp-st', title: status }, status),
+      t.state === 'running' ? leftEl(t.eta, t.etaStep) : null,
       t.state === 'running' ? h('span', { class: 'jp-bar' + (pct == null ? ' indet' : '') }, h('i', { style: `width:${pct ?? 30}%` })) : null),
     acts.length ? h('span', { class: 'jp-acts' }, ...acts) : null,
     t.state === 'running' ? h('span', { class: 'spinner' }) : null);
@@ -2007,10 +2018,11 @@ function renderTaskBadge() {
   else if (saving) txt = `${S.mobile ? '' : 'Speichert '}${st.done + st.failed.length + 1}/${st.pending + st.done + st.failed.length}`;
   else {
     const t = run[0], pct = t.progress != null ? ` ${Math.round(t.progress * 100)} %` : '';
-    txt = S.mobile ? (pct.trim() || TASK_ICON[t.kind] || '…') : `${t.label}${pct}`;
+    txt = S.mobile ? (pct.trim() || TASK_ICON[t.kind] || '…') : `${t.label}${pct}${t.eta != null && !t.etaStep ? ' · ' + leftText(t.eta) : ''}`;
   }
   el.replaceChildren(...(n ? [h('span', { class: 'spinner' })] : []), h('span', { class: 'jobs-txt' }, txt));
-  el.title = n ? 'Läuft im Hintergrund – antippen für die Aufgabenliste' : 'Hintergrundaufgaben: fertig – antippen für die Liste';
+  const eta = n === 1 ? leftText(saving ? st.eta : run[0].eta, !saving && run[0].etaStep) : '';
+  el.title = n ? `Läuft im Hintergrund${eta ? ` (${eta})` : ''} – antippen für die Aufgabenliste` : 'Hintergrundaufgaben: fertig – antippen für die Liste';
   el.setAttribute('aria-label', el.title);
 }
 window.__darkroomTasks = tasks; // (tests)
