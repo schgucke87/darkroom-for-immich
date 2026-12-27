@@ -148,6 +148,10 @@ class Immich:
         req = self.client.build_request("GET", f"/assets/{asset_id}/video/playback", headers=headers)
         return await self.client.send(req, stream=True)
 
+    async def stream_original(self, asset_id: str):
+        req = self.client.build_request("GET", f"/assets/{asset_id}/original")
+        return await self.client.send(req, stream=True)
+
     async def stream_thumbnail(self, asset_id: str, size: str):
         req = self.client.build_request("GET", f"/assets/{asset_id}/thumbnail", params={"size": size})
         return await self.client.send(req, stream=True)

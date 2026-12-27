@@ -38,6 +38,9 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
 - **Vergleichen:** 2–4 Fotos nebeneinander, Zoom und Verschieben gekoppelt, bewerten per Taste
 - **Stichwörter & Beschreibung** (Immich-Tags, mit Hierarchie „Urlaub/Italien“) für einzelne Fotos
   oder die ganze Auswahl, Filter nach Stichwort
+- **Drucken:** einzelne Fotos oder eine Auswahl, mit Vorschau – Papier von 10 × 15 bis A3, mehrere Fotos
+  pro Seite, feste Größen (9 × 13, 10 × 15, Passbild …), auch vom Handy; oder als PDF
+- **⤓ Herunterladen** im Viewer: das gezeigte Foto oder die gezeigte Version direkt als Datei
 - **Exportieren / Herunterladen:** JPEG oder TIFF 16 Bit oder das Original, lange Kante, Qualität,
   Wasserzeichen, Standort entfernen; mehrere Fotos als ZIP. Metadaten (EXIF, GPS, Stichwörter,
   Beschreibung, Bewertung) kommen mit.
@@ -337,6 +340,24 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   in der Bibliothek. (Außerhalb eines Albums erscheint der Knopf nicht.)
 - **Beim Bearbeiten:** Der Bereich **Alben** zeigt, in welchen Alben das Foto ist; „×“ entfernt
   es, „+ Zu Album hinzufügen…“ fügt Original und alle Versionen hinzu.
+
+## Drucken
+
+Im Viewer über das Drucker-Symbol, in der Bibliothek über die Auswahl → *Drucken…*, beim Entwickeln im
+Menü ▾ neben *Speichern* (nimmt den aktuellen, auch ungespeicherten Stand) – oder `Strg+P`.
+
+- **Papier** (A3–A6, 10 × 15, 13 × 18, 20 × 30, Letter), Ausrichtung, Rand oder randlos, 1–9 **Fotos pro
+  Seite**, Kontaktabzug oder eine **feste Fotogröße** (so viele, wie auf das Papier passen, mit Schnittmarken).
+- Ganzes Foto oder Fläche füllen, Exemplare, Beschriftung (Dateiname, Aufnahmedatum, Beschreibung). Die Vorschau zeigt
+  jede Seite.
+- **Drucken** öffnet den Druckdialog des Geräts. Der Server setzt die Seiten vorher mit 300 dpi zusammen.
+  Im Dialog dasselbe Papier wählen und dort keine zusätzlichen Ränder.
+- **Android / iPhone:** genauso; gedruckt wird auf jedem Drucker, den das Handy kennt. **Teilen …** gibt die Seiten
+  als PDF an eine andere App, z. B. die des Druckerherstellers (braucht HTTPS).
+- **Als PDF** speichert die Seiten in ihrer genauen Größe (höchstens 100 Seiten auf einmal).
+
+In der Bibliothek und im Viewer wird das gedruckt, was dort zu sehen ist: die gespeicherte Version, ein JPEG
+wie es ist, ein RAW entwickelt.
 
 ## Bewerten, Vergleichen, Stichwörter, Exportieren
 
@@ -1246,6 +1267,8 @@ zum Schließen des Browsers (höchstens 12 Stunden). „Abmelden“ steht oben r
 | `1`–`5`, `0`, `P`, `X`, `U` | Sterne, keine Sterne, Favorit, Ablehnen, zurücksetzen (auch in der Bibliothek) |
 | `C` | Vergleichen (Bibliothek, 2–4 Fotos ausgewählt) |
 | `Strg+Umschalt+E` | Exportieren / Herunterladen |
+| `Strg+P` | Drucken (gezeigtes Foto, Editor-Stand oder Auswahl) |
+| `D` | Im Viewer: das gezeigte Foto / die Version herunterladen |
 | `Z` / Doppelklick | Einpassen ↔ 1:1 |
 | `←` / `→` | Vorheriges / nächstes Foto |
 | `Strg+S` | In Immich speichern |
@@ -1416,7 +1439,7 @@ Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für 
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
 `tests/denoise.mjs` fürs KI-Entrauschen – dafür reicht jedes ONNX-Modell mit Eingang N×3×256×256
-in `DENOISE_MODEL`; `tests/denoise_highlights.py` prüft mit Ersatz-Netzen, dass helle Flächen keine Farbflecken bekommen; `tests/marks.mjs` prüft, dass Favorit, Sterne, Beschreibung und Stichwörter einer Version beim erneuten Speichern und Entrauschen bleiben; `tests/lensblur_soft.py` prüft, dass die Objektivunschärfe auch mit Klarheit, Lichter, Tiefen und Dunst weich bleibt; `tests/denoise_grain.py` prüft, was vom Rauschen übrig bleibt (ab Stärke 50 kein Farbrauschen, nur ein feines Helligkeitskorn, je stärker das Rauschen, desto kleiner der Anteil); `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
+in `DENOISE_MODEL`; `tests/denoise_highlights.py` prüft mit Ersatz-Netzen, dass helle Flächen keine Farbflecken bekommen; `tests/print.mjs` prüft das Drucken (Aufteilung, Seiten, PDF, Handy) und den Direkt-Download im Viewer; `tests/marks.mjs` prüft, dass Favorit, Sterne, Beschreibung und Stichwörter einer Version beim erneuten Speichern und Entrauschen bleiben; `tests/lensblur_soft.py` prüft, dass die Objektivunschärfe auch mit Klarheit, Lichter, Tiefen und Dunst weich bleibt; `tests/denoise_grain.py` prüft, was vom Rauschen übrig bleibt (ab Stärke 50 kein Farbrauschen, nur ein feines Helligkeitskorn, je stärker das Rauschen, desto kleiner der Anteil); `tests/denoise_fallback.py` prüft den Wechsel auf den Prozessor bei einem
 GPU-Fehler (auch für Tiefe/Retusche und mit abgeschaltetem Rückfall), `tests/gpu_memory.py` das
 Freigeben des Grafikspeichers (mit nachgeahmten CUDA-Sitzungen) und `tests/gpumeter.mjs` die
 GPU-Anzeige (App mit `NVML_LIBRARY` auf eine aus `tests/fake_nvml.c` gebaute Bibliothek starten) – und `tests/timeline.mjs` für Zeitachse, Rückblick, Alben und Handy-Navigation, `tests/quick.mjs` fürs Bearbeiten mit der Immich-Vorschau, `tests/viewer.mjs` für Ansicht, Leisten ausblenden und EXIF, `tests/viewerversions.mjs` für den Versionswähler im Viewer, `tests/fold.mjs` für ein aufgeklapptes Falt-Handy (Stapel mit JPEG, RAW, KI-Entrauschung und Version: Auswahl, Löschen, Editor-Leiste), `tests/replaceorig.mjs` für „Original ersetzen“, `tests/fakeraw.mjs` für falsche RAWs (Erkennung, Werkzeug, Korrektur), `tests/delorig.mjs` für „Originale löschen“ aus der Auswahl, `tests/deletephotos.mjs` für „Löschen…“ aus der Auswahl (mit Stapel und Versionen, Taste Entf), `tests/listview.mjs` für die Ansichtsknöpfe, die Listenansicht (Spalten, Sortieren, Vorschau, Auswahl) und den Dateigrößen-Filter (Mock mit `MOCK_BULK=600` starten), `tests/versionsoverview.mjs` für die Versionsübersicht der Auswahl, `tests/importorig.mjs` für „Originale zuordnen“ (braucht exiftool; Import-Ordner wie `IMPORT_DIR` der App), `tests/importxmp.mjs` für XMP-Begleitdateien beim Zuordnen, `tests/importaae.mjs` für Apple-AAE-Dateien beim Zuordnen, `tests/import_match.py` für die Wahl des Partners (Zeitzone vor Bildvergleich, AAE-Zuschnitt im Vergleich), `tests/aae_orient.py` für Drehen/Spiegeln, den Zuschnitt aus iPhoto/Aperture und die selektive Farbe, `tests/importsingle.mjs` für „ohne Zuordnung importieren“, `tests/sidecars.mjs` für XMP/AAE beim normalen Import und die XMP im Export, `tests/stackalbums.mjs` für Stapel in Alben (nur das oberste Foto; Werkzeug zum Aufräumen), `tests/duplicates.mjs` für „Doppelte Fotos“ (neu gespeicherte und kleinere Kopien, Serienbilder, Übernahme von Alben usw., gesperrte Fotos; braucht `PYTHON` mit OpenCV), `tests/albumgaps.mjs` für „Nicht im Album“ (Lücken, Gründe, Stapel, Hinzufügen, Rückgängig, Ausnahmen, Handy), `tests/rotation.mjs` für „Falsch gedreht“ (mit `tests/mock_ml.py`: Erkennung, Gesichtsprüfung, Auswahl, „so lassen“, verlustfrei drehen), `tests/backnav.mjs` dafür, dass Zurück aus dem Viewer immer in die Übersicht führt (auch nach Blättern, Editor, anderem Foto im Editor, Versionen, Neuladen, Direktlink), `tests/autopresets.mjs` für Auto-Profile, `tests/filmstrip.mjs` für den Filmstreifen (Mock mit `MOCK_BULK=300` starten), `tests/csp.mjs` für die Schutz-Header und dass die App unter ihrer Content-Security-Policy überall läuft, `tests/selbottom.mjs` dafür, dass am Handy beim Auswählen auch die letzte Reihe antippbar bleibt (Mock mit `MOCK_BULK=60`), `tests/albumremove.mjs` für „Aus Album entfernen…“ in der Auswahl, `tests/albumlist.mjs` für die Alben als Liste (Sortieren, Filtern, Umbenennen, Teilen, Zusammenführen, Löschen, fehlende Rechte, Handy), `tests/albumpane.mjs` für den Albenbereich neben den Fotos (Ziehen, Rückgängig, „Nur Fotos ohne Album“ mit Nachladen; Mock mit `MOCK_BULK=600`), `tests/fastswipe.mjs` für schnelles Wischen im Editor, während RAWs noch entwickelt werden (Mock mit `MOCK_BULK=40 MOCK_BULK_RAWS=40`), `tests/versioncompare.mjs` für „Vergleichen“ in der Versionsleiste, `tests/crash.py` für den Neustart nach einem Absturz und die Speicherbremse, `tests/resume.mjs` dafür, dass Aufträge nach einem Neustart weiterlaufen (`DATA_DIR` und `RESTART` = Befehl, der nur die App neu startet), `tests/push_notify.py` für Benachrichtigungen (Schlüssel, Verschlüsselung, Aufgaben-Beobachter), `tests/pushsettings.mjs` für die Einstellung je Gerät, `tests/stackfilter.mjs` dafür, dass Filter und Suche ganze Stapel finden (RAW unter einer Version), `tests/immichpause.py` für das Anhalten von Immichs Aufgaben (nur eigene, nach Fehler, Absturz und Ende wieder an), `tests/pausesettings.mjs` für die Einstellung dazu, `tests/autosteps.mjs` für „Auto verbessern“ in Schritten, `tests/eta.py` für die Restzeit, `tests/immichqueues.mjs` für die Anzeige von Immichs Warteschlangen am Verbindungspunkt (Immich 2.4+, ältere, ohne Admin-Key), `tests/srvmeter.mjs` für die Serveranzeige in der oberen Leiste (Ringe am Handy, Stufen nach Platz, nichts überlappt), `tests/backup.mjs` für die Sicherung (automatisch, Export, Import, Wiederherstellen, Aufräumen), `tests/thumbwait.mjs` für Fotos, zu denen Immich noch keine Miniaturansicht hat, `tests/upload.mjs` für den Import aus dem Browser (Ordner, RAW+JPEG-Stapel, Album, ein Album je Unterordner, Fortsetzen nach Abbruch und Neuladen, Proxy-Grenze, Ziehen und Ablegen, Handy), `tests/effects.mjs` für die Effekte (Überlagerungen, Überblenden; mit `tests/mock_ml.py`), `tests/smartauto.mjs` für die KI-Automatik (dazu `tests/mock_ml.py` als Immich-ML auf Port 3003 starten), `tests/autosky.mjs` für die KI-Masken der Automatik (Himmel, Motiv, Hintergrund) (braucht die Modelle wie `tests/airetouch.mjs`), `tests/original.mjs` für das Menü am Verwerfen-Button und den Clipping-Schalter, `tests/video.mjs` für Videos, Live-Fotos und den Video-Editor (Mock mit `MOCK_VIDEOS=1` starten, braucht ffmpeg), `tests/paging.mjs` fürs Nachladen beim Scrollen mit Filtern (Mock mit `MOCK_BULK=2400 MOCK_BULK_RAWS=30` starten: 2400 weitere Fotos, nur die 30 ältesten RAW), `tests/albums.mjs` für Kachelgröße, Zurück aus Alben und Tippen/lange Drücken auf dem Tablet, `tests/dupsave.mjs` für Zurückspringen beim Hintergrund-Speichern, Verwerfen und Versionen löschen, `tests/lensblur.mjs` für die Objektivunschärfe, die mit jedem ONNX-Modell

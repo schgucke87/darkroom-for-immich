@@ -11,6 +11,7 @@ import { initVideoEditor } from './vedit.js';
 import { attachZoom } from './zoom.js';
 import { initScrubber, monthName } from './scrubber.js';
 import { initThumbWait } from './thumbwait.js';
+import { initPrint, printDialog } from './print.js';
 import { initManage, renderKeywords, keywordsDialog, exportDialog, versionsDialog, compareView, mergeDialog, denoiseDialog, loadTags, tagName } from './manage.js';
 import {
   defaultRecipe, mergeRecipe, clone, curveLut, wbMult, wbFromNeutral, isDefaultCurve,
@@ -67,7 +68,7 @@ const ALBUM_CHANGE = /^\/api\/(delete$|families\/delete|originals\/trash|cleanup
 let albumsTimer = 0;
 /** reload the album list a moment later (several changes in a row: once) */
 function albumsChanged(ms = 600) { clearTimeout(albumsTimer); albumsTimer = setTimeout(() => loadAlbums(), ms); }
-const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|video\/[^/]+\/export|(rotation|duplicates)\/(scan|fix)|gaps\/scan|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
+const TASK_START = /^\/api\/(auto\/batch|merge|denoise|download|print|video\/[^/]+\/export|(rotation|duplicates)\/(scan|fix)|gaps\/scan|fakeraw\/(scan|fix)|import\/(scan|apply|refresh-presets))/;
 
 function toast(msg, { error = false, ms = 4000, html = false } = {}) {
   const t = $('#toast');
@@ -1546,6 +1547,7 @@ function updateSelBar() {
   $('#sel-auto').disabled = !n;
   $('#sel-kw').disabled = !n;
   $('#sel-export').disabled = !n;
+  $('#sel-print').disabled = !n;
   $('#sel-merge').disabled = n < 2;
   $('#sel-denoise').disabled = !n;
   $('#sel-delorig').disabled = !n;
@@ -1595,6 +1597,21 @@ $('#sel-auto').addEventListener('click', () => { const ids = photoIds(S.lib.item
 $('#sel-sync').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Übertragen'); if (ids.length) openSync(ids); });
 $('#sel-compare').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Vergleichen'); if (ids.length >= 2) compareView(ids); });
 $('#sel-kw').addEventListener('click', () => { if (S.sel.size) keywordsDialog([...S.sel]); });
+$('#sel-print').addEventListener('click', () => printSelection());
+/** the selection, the photo shown or the one in the editor (as it is now) */
+function printSelection() { const ids = photoIds([...S.sel], 'Drucken'); if (ids.length) printDialog(ids); }
+function printCurrent() {
+  if (S.view === 'viewer' && S.vid) { const ids = photoIds([S.vid], 'Drucken'); if (ids.length) printDialog(ids); }
+  else if (S.view === 'develop' && S.recipe && S.px) {
+    let cv = null;
+    try { cv = lookCanvas(); } catch { /* preview from Immich */ }
+    printDialog([S.id], { current: true, snapshot: cv });
+  } else if (S.sel?.size) printSelection();
+  else return false;
+  return true;
+}
+/** the photo or version shown, as it is stored in Immich - one file, no ZIP */
+function downloadShown() { if (S.vid) h('a', { href: `/api/file/${S.vid}`, download: '' }).click(); }
 $('#sel-export').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Exportieren'); if (ids.length) exportDialog(ids); });
 $('#sel-merge').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Zusammenfügen'); if (ids.length >= 2) mergeDialog(ids); });
 $('#sel-denoise').addEventListener('click', () => { const ids = photoIds([...S.sel], 'Entrauschen'); if (ids.length) denoiseDialog(ids); });
@@ -1696,6 +1713,7 @@ async function deleteOriginalsDialog(ids) {
     h('div', { class: 'actions' }, cancel, go),
   ]);
 }
+initPrint({ api, h, modal, toast, saveDraft: () => saveDraftNow(), thumb: (id) => thumbSrc(id, 'big') });
 initManage({
   api, h, $, modal, toast, setFlags, items: () => S.lib.items, saveDraft: () => saveDraftNow(), reload: () => loadGrid(true),
   changed: () => { S.lib.stale = true; loadGrid(true); },
@@ -2038,17 +2056,21 @@ function dropLook(id) {
   savingLook.delete(id);
   if (e && ![...savingLook.values()].some((x) => x.url === e.url)) URL.revokeObjectURL(e.url);
 }
-/** the photo as it is in the editor now (small), for its tile and the viewer while it is saved */
-function captureLook(ids, orig) {
-  if (!R || !S.recipe || !S.px) return;
-  let px;
-  try { px = R.readSmall(S.recipe, S.mode, 1600); } catch { return; }
-  const { data, w, h: hh } = px;
+/** the photo as it is in the editor now, small */
+function lookCanvas() {
+  const { data, w, h: hh } = R.readSmall(S.recipe, S.mode, 1600);
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = hh;
   const ctx = cv.getContext('2d'), img = ctx.createImageData(w, hh), row = w * 4;
   for (let y = 0; y < hh; y++) img.data.set(data.subarray((hh - 1 - y) * row, (hh - y) * row), y * row); // (read back bottom-up)
   ctx.putImageData(img, 0, 0);
+  return cv;
+}
+/** the photo as it is in the editor now (small), for its tile and the viewer while it is saved */
+function captureLook(ids, orig) {
+  if (!R || !S.recipe || !S.px) return;
+  let cv;
+  try { cv = lookCanvas(); } catch { return; }
   cv.toBlob((b) => {
     if (!b) return;
     const url = URL.createObjectURL(b);
@@ -2884,6 +2906,8 @@ $('#v-prev').addEventListener('click', () => vGo(-1));
 $('#v-next').addEventListener('click', () => vGo(1));
 $('#btn-view-edit').addEventListener('click', editFromViewer);
 $('#v-btn-info').addEventListener('click', () => togglePhotoInfo());
+$('#v-btn-dl').addEventListener('click', downloadShown);
+$('#v-btn-print').addEventListener('click', printCurrent);
 $('#v-btn-exif').addEventListener('click', () => showExif(S.vid));
 $('#v-rate').addEventListener('click', () => { if (S.vid) rateMenu([S.vid]); });
 new ResizeObserver(() => vLayout()).observe(vStage);
@@ -6590,7 +6614,8 @@ function openSaveMenu() {
   for (const c of saveChoices()) menu.append(h('button', { role: 'menuitem', onclick: () => doSave(c) }, c.label, h('small', {}, c.sub)));
   menu.append(h('hr'), replaceOriginalItem());
   menu.append(h('hr'), h('button', { role: 'menuitem', onclick: () => { closeSaveMenu(); exportDialog([S.id], { current: true }); } }, 'Exportieren / Herunterladen …',
-    h('small', {}, 'Als Datei auf dieses Gerät (Strg+Umschalt+E)')));
+    h('small', {}, 'Als Datei auf dieses Gerät (Strg+Umschalt+E)')),
+    h('button', { role: 'menuitem', onclick: () => { closeSaveMenu(); printCurrent(); } }, 'Drucken …', h('small', {}, 'Mit den Einstellungen, wie sie jetzt sind (Strg+P)')));
   menu.append(h('button', { role: 'menuitem', onclick: openSettings }, 'Einstellungen …', h('small', {}, `${settings.format === 'tiff' ? 'TIFF 16 Bit' : `JPEG, Qualität ${settings.quality}`}`)));
   menu.classList.remove('hidden');
   const r = $('#save-split').getBoundingClientRect();
@@ -6713,6 +6738,7 @@ document.addEventListener('keydown', (e) => {
     if (ids.length && flagKey(e, ids, cur)) { e.preventDefault(); return; }
     if ((e.key === 'c' || e.key === 'C') && S.sel.size >= 2 && S.sel.size <= 4) { e.preventDefault(); compareView([...S.sel]); return; }
   }
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p' && $('#modal').classList.contains('hidden') && printCurrent()) { e.preventDefault(); return; }
   if (S.view === 'viewer' && !typing && !mod && !e.altKey && $('#modal').classList.contains('hidden')) {
     if (S.vAsset && flagKey(e, [S.vid], S.vAsset)) { e.preventDefault(); return; }
     const k = e.key;
@@ -6720,6 +6746,7 @@ document.addEventListener('keydown', (e) => {
     if (k === 'ArrowRight' || k === 'ArrowLeft') { e.preventDefault(); vGo(k === 'ArrowRight' ? 1 : -1); }
     else if (k === 'e' || k === 'E' || k === 'Enter') { e.preventDefault(); editFromViewer(); }
     else if (k === 'I') showExif(S.vid);
+    else if (k === 'd' || k === 'D') downloadShown();
     else if (k === 'i') togglePhotoInfo();
     else if ((k === 'z' || k === 'Z') && !vIsVideo()) vToggleZoom();
     else if (k === 'f' || k === 'F') filmstrip.toggle();

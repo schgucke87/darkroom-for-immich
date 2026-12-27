@@ -26,6 +26,7 @@ import zlib
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import numpy as np
@@ -54,6 +55,7 @@ from . import aae as AAE
 from . import notify as NT
 from . import auto as AU
 from . import xmpexport as XE
+from . import printing as PR
 from . import video as VID
 from . import fakeraw as FR
 from . import importer as IM
@@ -1273,7 +1275,7 @@ def _all_tasks() -> list[dict]:
             progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None, eta=_merge_left(j) if j["state"] == "running" else None)
     for j in list(downloads.jobs.values()):
         run = j["state"] in ("queued", "running")
-        add(f"dl-{j['id']}", "export", "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
+        add(f"dl-{j['id']}", "export", "Drucken" if j.get("print") else "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
             progress=frac(j["done"], j["total"]), text=f"{j['done']} von {j['total']}" + (f" · {len(j['errors'])} Fehler" if j.get("errors") else ""),
             file=f"/api/download/{j['id']}/file" if j["state"] == "done" else None, name=j.get("name"))
     for j in list(video_jobs.jobs.values()):
@@ -4138,7 +4140,7 @@ class Downloads:
         self.lock = asyncio.Lock()
 
     def public(self, j: dict) -> dict:
-        return {k: j[k] for k in ("id", "state", "done", "total", "current", "errors", "name", "size")}
+        return {k: j[k] for k in ("id", "state", "done", "total", "current", "errors", "name", "size", "pages")}
 
     def start(self, ids: list[str], opts: dict) -> dict:
         DL_DIR.mkdir(parents=True, exist_ok=True)
@@ -4149,7 +4151,7 @@ class Downloads:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "done": 0, "total": len(ids), "current": None, "errors": [],
-                              "name": None, "size": 0, "path": None, "t": time.time(), "cancel": False}
+                              "name": None, "size": 0, "path": None, "t": time.time(), "cancel": False, "pages": 0, "print": "print" in opts}
         j["task"] = asyncio.create_task(self.run(j, ids, opts))
         return self.public(j)
 
@@ -4171,6 +4173,10 @@ class Downloads:
             a = await immich.asset(aid)
             return a.get("originalFileName") or f"{aid}.bin", await original_bytes(a)
         oid, recipe = await self.recipe_for(aid, opts["drafts"])
+        if "print" in opts and not opts["current"] and not (opts["drafts"] and (read_draft(oid) or {}).get("recipe")):
+            pa = await immich.asset(aid)
+            if not E.is_raw_name(pa.get("originalFileName") or ""):
+                oid, recipe = aid, None  # the picture as shown: the saved file itself
         ld = await load(oid, cache=False)
         a = await immich.asset(oid)  # fresh: tags, description, location
         recipe = E.merge_recipe(recipe, ld.mode)
@@ -4200,6 +4206,17 @@ class Downloads:
             out, ext = await run_in_threadpool(work)
         stem = (a.get("originalFileName") or "photo").rsplit(".", 1)[0]
         return f"{stem}{opts['suffix']}.{ext}", out
+
+    async def caption(self, aid: str, kind: str | None) -> str:
+        if not kind:
+            return ""
+        a = await immich.asset(aid)
+        if kind == "name":
+            return a.get("originalFileName") or ""
+        if kind == "text":
+            return (a.get("exifInfo") or {}).get("description") or ""
+        d = str(a.get("localDateTime") or a.get("fileCreatedAt") or "")[:10].split("-")
+        return ".".join(reversed(d)) if len(d) == 3 else ""
 
     async def sidecar(self, aid: str, opts: dict) -> bytes:
         """the XMP next to an exported file: Immich's metadata; for an exported camera
@@ -4236,6 +4253,7 @@ class Downloads:
             tmp = DL_DIR / f"{j['id']}.parts"
             tmp.mkdir(exist_ok=True)
             used: set[str] = set()
+            captions: list[str] = []
             try:
                 for aid in ids:
                     if j["cancel"]:
@@ -4243,6 +4261,8 @@ class Downloads:
                     j["current"] = aid
                     try:
                         name, data = await self.one(aid, opts)
+                        if "print" in opts:
+                            captions.append(await self.caption(aid, opts["print"]["caption"]))
                     except Exception as e:
                         log.warning("download %s failed: %s", aid, e)
                         j["errors"].append({"id": aid, "error": str(getattr(e, "detail", e))[:200]})
@@ -4276,7 +4296,16 @@ class Downloads:
                 if not files:
                     j["state"] = "failed"
                     return
-                if len(files) == 1:
+                if "print" in opts:
+                    o = opts["print"]
+                    name, dest = f"Druck-{datetime.now().strftime('%Y%m%d-%H%M')}.pdf", DL_DIR / f"{j['id']}.pdf"
+
+                    def sheets():
+                        ps = PR.pages([(p, c) for (_, p), c in zip(files, captions)], o, lambda n: DL_DIR / f"{j['id']}.p{n}")
+                        PR.pdf(ps, o["paper"], dest)
+                        return len(ps)
+                    j["pages"] = await run_in_threadpool(sheets)
+                elif len(files) == 1:
                     name, p = files[0]
                     dest = DL_DIR / f"{j['id']}.file"
                     p.replace(dest)
@@ -4323,6 +4352,50 @@ async def download_start(body: dict = Body(...)):
     return downloads.start(ids, opts)
 
 
+@app.post("/api/print")
+async def print_start(body: dict = Body(...)):
+    """finished print pages (JPEG, 300 dpi) and a PDF of them; the job is one of /api/download"""
+    ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:2000]
+    if not ids:
+        raise HTTPException(400, "Keine Fotos")
+    try:
+        layout = PR.clean(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, "Seitenaufteilung ungültig") from e
+    if len(ids) * layout["copies"] > PR.MAX_PAGES * len(layout["cells"]):
+        raise HTTPException(400, f"Höchstens {PR.MAX_PAGES} Seiten auf einmal")
+    # (enough pixels for the largest cell, also when a part is cut off)
+    long = PR.px(max(max(c[2], c[3]) for c in layout["cells"]) * (1.8 if layout["fill"] else 1.05))
+    return downloads.start(ids, {"format": "jpeg", "quality": 97, "long": long, "watermark": {}, "stripGps": True, "suffix": "", "drafts": bool(body.get("drafts")),
+                                 "current": bool(body.get("current")), "print": layout})
+
+
+@app.get("/api/print/{jid}/page/{n}")
+async def print_page(jid: str, n: int):
+    j = _dl_job(jid)
+    p = DL_DIR / f"{j['id']}.p{n}"
+    if j["state"] != "done" or not 0 <= n < j["pages"] or not p.exists():
+        raise HTTPException(404, "Seite nicht gefunden (abgelaufen?)")
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/file/{asset_id}")
+async def asset_file(asset_id: str):
+    """one photo, version or video as it is stored in Immich, as a download"""
+    a = await immich.asset(asset_id)
+    r = await immich.stream_original(asset_id)
+    if r.status_code >= 400:
+        await r.aclose()
+        raise HTTPException(r.status_code, "Datei nicht verfügbar")
+    name = a.get("originalFileName") or f"{asset_id}.bin"
+    plain = re.sub(r'[^A-Za-z0-9 ._()+-]', "_", name)
+    headers = {"Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}", "Cache-Control": "no-store"}
+    if "content-length" in r.headers and "content-encoding" not in r.headers:
+        headers["Content-Length"] = r.headers["content-length"]
+    return StreamingResponse(r.aiter_bytes(), media_type=a.get("originalMimeType") or r.headers.get("content-type") or "application/octet-stream",
+                             headers=headers, background=BackgroundTask(r.aclose))
+
+
 def _dl_job(jid: str) -> dict:
     j = downloads.jobs.get(jid)
     if not j:
@@ -4348,7 +4421,7 @@ async def download_file(jid: str):
     if j["state"] != "done" or not j["path"] or not Path(j["path"]).exists():
         raise HTTPException(409, "Export noch nicht fertig")
     ext = j["name"].rsplit(".", 1)[-1].lower()
-    mime = {"jpg": "image/jpeg", "tif": "image/tiff", "zip": "application/zip"}.get(ext, "application/octet-stream")
+    mime = {"jpg": "image/jpeg", "tif": "image/tiff", "zip": "application/zip", "pdf": "application/pdf"}.get(ext, "application/octet-stream")
     return FileResponse(j["path"], media_type=mime, filename=j["name"])
 
 
