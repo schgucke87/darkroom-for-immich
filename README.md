@@ -412,6 +412,10 @@ in der Bibliothek („Entrauschen…“). Pro Foto entsteht ein neues DNG
 übernommen (die manuelle Rauschreduzierung steht dann auf 0). Die Stärke regelt, wie viel vom
 Ergebnis des Netzes verwendet wird.
 
+**Dateigröße** (Einstellungen → KI → „Entrauschte DNGs“, bei 32 Megapixeln): *Kompakt* (Standard, etwa 100 MB: 12 Bit mit
+Tonwertkurve, verlustfrei gepackt, ohne sichtbaren Unterschied), *Verlustfrei* (etwa 140 MB, 16 Bit, identisch) oder *Klein*
+(etwa 20 MB, JPEG-komprimiert, leichter Verlust). Gilt für neu entrauschte Fotos; HDR und Panorama bleiben unkomprimiert.
+
 Helle Flächen (z. B. eine weiße Tischdecke in einem dunklen Raum) bekommen keine Farbflecken:
 Für das Netz wird ein dunkles Foto aufgehellt, helle Stellen landen dabei in einer weichen
 Lichter-Kompression, in der schon winzige Abweichungen des Netzes zu blauen oder türkisen Flecken

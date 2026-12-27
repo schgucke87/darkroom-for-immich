@@ -10,4 +10,5 @@ rawpy==0.28.0
 tzdata==2025.2
 lensfunpy==1.18.0
 tifffile==2026.11.26
+imagecodecs==2026.11.11
 pywebpush==2.5.0

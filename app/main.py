@@ -724,7 +724,7 @@ def server_cfg() -> dict:
     """server-side settings from the settings page (DATA/server_settings.json)"""
     global _server_cfg
     if _server_cfg is None:
-        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT, "auto": {"steps": True, "block": 25}, "pause": IP.DEFAULT}
+        c = {"memImages": _mem_default(), "mlUrl": SC.ML_DEFAULT, "auto": {"steps": True, "block": 25}, "pause": IP.DEFAULT, "dng": MG.DNG_MODES[0]}
         p = DATA / "server_settings.json"
         try:
             if p.exists():
@@ -738,6 +738,8 @@ def server_cfg() -> dict:
                     c["auto"] = _auto_cfg(j["auto"])
                 if "pause" in j:
                     c["pause"] = IP.clean(j["pause"])
+                if j.get("dng") in MG.DNG_MODES:
+                    c["dng"] = j["dng"]
         except Exception as e:
             log.warning("server settings unreadable: %s", e)
         _server_cfg = c
@@ -3044,6 +3046,10 @@ async def server_settings_put(body: dict = Body(...)):
             c["pause"] = IP.clean(body["pause"])
         except ValueError:
             raise HTTPException(400, "pause: {on, when: denoise | all, queues}")
+    if "dng" in body:  # how denoised DNGs are packed
+        if body["dng"] not in MG.DNG_MODES:
+            raise HTTPException(400, f"dng: {', '.join(MG.DNG_MODES)}")
+        c["dng"] = body["dng"]
     p = DATA / "server_settings.json"
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(c))
@@ -4680,7 +4686,7 @@ async def _denoise_photo_(a: dict, opts: dict, prog, begin) -> tuple[str, str]:
         del dec
         h, w = out.shape[:2]
         prog(1, "DNG wird geschrieben…")
-        dng = await run_in_threadpool(MG.write_dng, out, look=look)
+        dng = await run_in_threadpool(MG.write_dng, out, look=look, mode=server_cfg()["dng"])
         del out
         await run_in_threadpool(E._trim_heap)
     src = _orig_path(a)

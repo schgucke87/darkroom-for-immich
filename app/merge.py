@@ -3,7 +3,7 @@ panoramas.  Both work on the scene-linear Rec.2020 data the engine decodes and
 produce a linear DNG, so the result is developed like a raw file afterwards.
 
 DNG layout (read back by read_dng, other raw software via LibRaw / any DNG reader):
-  uncompressed 16 bit LinearRaw, RGB = linear Rec.2020, white balance already
+  LinearRaw (see DNG_MODES for how it is packed), RGB = linear Rec.2020, white balance already
   applied (AsShotNeutral 1,1,1), normalised to the brightest value; the
   BaselineExposure tag holds the EV to undo that.
 """
@@ -12,6 +12,9 @@ from __future__ import annotations
 import io
 import logging
 import math
+import os
+import struct
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -29,11 +32,84 @@ CAMERA_MODELS = (CAMERA_MODEL, "Immich Darkroom Linear")  # (older files)
 
 # ---------------------------------------------------------------- DNG
 LOOK_TAG = "darkroom-look "
+# how the pixels are packed (sizes: a 32 MP photo, denoised, some grain left)
+#   None      uncompressed 16 bit, 195 MB
+#   lossless  16 bit as lossless JPEG tiles, about 137 MB
+#   compact   12 bit on a square root curve (LinearizationTable), lossless JPEG tiles, about 100 MB:
+#             the steps are far below what can be seen (at most 1 of 255 in the finished picture)
+#   small     8 bit on the same curve (MapPolynomial opcodes), JPEG tiles in DNG's lossy form, about 20 MB
+DNG_MODES = ("compact", "lossless", "small")
+DNG_TILE = 512
+
+
+def _square_opcodes(h: int, w: int) -> bytes:
+    """OpcodeList2: x -> x² for each colour plane (LibRaw wants one opcode per plane)"""
+    out = struct.pack(">I", 3)
+    for c in range(3):
+        body = struct.pack(">8I", 0, 0, h, w, c, 1, 1, 1) + struct.pack(">I", 2) + struct.pack(">3d", 0, 0, 1)
+        out += struct.pack(">4I", 8, 0x01030000, 0, len(body)) + body
+    return out
+
+
+def _tiles(data: np.ndarray, mode: str) -> list[bytes]:
+    import imagecodecs
+
+    lut = None
+    if mode != "lossless":
+        top = 255 if mode == "small" else 4095
+        lut = np.rint(np.sqrt(np.arange(65536) / 65535.0) * top).astype(np.uint8 if mode == "small" else np.uint16)
+    t, (h, w) = DNG_TILE, data.shape[:2]
+
+    def one(p):
+        a = data[p[0]:p[0] + t, p[1]:p[1] + t]
+        a = np.pad(a, ((0, t - a.shape[0]), (0, t - a.shape[1]), (0, 0)), "edge")
+        if lut is not None:
+            a = lut[a]
+        a = np.ascontiguousarray(a)
+        if mode == "small":
+            return imagecodecs.jpeg8_encode(a, level=98, subsampling="444")
+        return imagecodecs.jpeg8_encode(a, lossless=True, predictor=7, bitspersample=16)
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        return list(ex.map(one, [(y, x) for y in range(0, h, t) for x in range(0, w, t)]))
+
+
+def _untile(page, fh) -> np.ndarray:
+    """the pixels of our tiled DNGs, linear, 0..1 float"""
+    import imagecodecs
+
+    h, w = page.imagelength, page.imagewidth
+    t = page.tilelength
+    small = page.bitspersample == 8
+    table = page.tags.get(50712)
+    if small:
+        lut = (np.arange(256, dtype=np.float32) / 255) ** 2
+    elif table is not None:
+        lut = np.asarray(table.value, np.float32) / 65535
+    else:
+        lut = None
+    out = np.empty((h, w, 3), np.float32)
+    raw = []
+    for off, n in zip(page.dataoffsets, page.databytecounts):
+        fh.seek(off)
+        raw.append(fh.read(n))
+    pos = [(y, x) for y in range(0, h, t) for x in range(0, w, t)]
+    if len(pos) != len(raw):
+        raise ValueError("tiles")
+
+    def one(k):
+        (y, x), a = pos[k], imagecodecs.jpeg8_decode(raw[k])
+        a = a[:h - y, :w - x]
+        out[y:y + t, x:x + t] = lut[a] if lut is not None else a.astype(np.float32) / 65535
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        list(ex.map(one, range(len(pos))))
+    return out
 
 
 def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_model: str = CAMERA_MODEL,
-              look: dict | None = None) -> bytes:
-    """`look`: the source photo's camera look (look.fit), kept in the
+              look: dict | None = None, mode: str | None = None) -> bytes:
+    """`mode`: see DNG_MODES. `look`: the source photo's camera look (look.fit), kept in the
     ImageDescription so the new DNG develops like the photo it came from"""
     import json
     import tifffile
@@ -47,15 +123,32 @@ def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_mod
     cm_vals = [x for v in cm.reshape(-1) for x in srat(v)]
     extratags = [
         (50706, 1, 4, (1, 4, 0, 0), True),  # DNGVersion
-        (50707, 1, 4, (1, 1, 0, 0), True),  # DNGBackwardVersion
+        (50707, 1, 4, (1, 4, 0, 0) if mode == "small" else (1, 1, 0, 0), True),  # DNGBackwardVersion
         (50708, 2, 0, camera_model, True),  # UniqueCameraModel
-        (50717, 3, 3, (65535, 65535, 65535), True),  # WhiteLevel
+        (50717, 3, 3, (255 if mode == "small" else 65535,) * 3, True),  # WhiteLevel
         (50721, 10, 9, cm_vals, True),  # ColorMatrix1 (XYZ -> "camera" = Rec.2020)
         (50778, 3, 1, 21, True),  # CalibrationIlluminant1 = D65
         (50728, 5, 3, (1, 1, 1, 1, 1, 1), True),  # AsShotNeutral
         (50730, 10, 1, srat(be), True),  # BaselineExposure
     ]
     buf = io.BytesIO()
+    if mode in DNG_MODES:
+        h, w = data.shape[:2]
+        if mode == "compact":
+            extratags.append((50712, 3, 4096, tuple(int(round((i / 4095) ** 2 * 65535)) for i in range(4096)), True))  # LinearizationTable
+        elif mode == "small":
+            op = _square_opcodes(h, w)
+            extratags.append((51009, 7, len(op), op, True))  # OpcodeList2
+        tifffile.imwrite(buf, iter(_tiles(data, mode)), shape=data.shape, dtype=np.uint8 if mode == "small" else np.uint16,
+                         tile=(DNG_TILE, DNG_TILE), photometric=34892, planarconfig="contig", compression=34892 if mode == "small" else 7,
+                         subfiletype=0, extratags=extratags, software=software, metadata=None,
+                         description=LOOK_TAG + json.dumps(look) if look else None)
+        if mode != "small":  # (tifffile writes 12 for any 16 bit data in JPEG tiles)
+            with tifffile.TiffFile(io.BytesIO(buf.getvalue())) as tf:
+                at = tf.pages[0].tags[258].valueoffset
+                buf.seek(at)
+                buf.write(np.array([16] * 3, tf.byteorder + "u2").tobytes())
+        return buf.getvalue()
     tifffile.imwrite(buf, data, photometric=34892, planarconfig="contig", compression=None,
                      subfiletype=0, extratags=extratags, software=software, metadata=None, rowsperstrip=64,
                      description=LOOK_TAG + json.dumps(look) if look else None)
@@ -74,10 +167,13 @@ def read_dng(data: bytes) -> np.ndarray | None:
                 return None
             be_t = p.tags.get(50730)
             be = be_t.value[0] / be_t.value[1] if be_t else 0.0
+            if p.is_tiled:
+                return _untile(p, tf.filehandle) * np.float32(2.0**be)
             wl = p.tags.get(50717)
             white = float(np.max(wl.value)) if wl else 65535.0
             arr = p.asarray()
-    except Exception:
+    except Exception as e:
+        log.warning("own DNG not read: %s", e)
         return None
     if arr.ndim != 3 or arr.shape[2] != 3:
         return None

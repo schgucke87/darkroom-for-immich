@@ -6460,9 +6460,10 @@ function openSettings() {
           h('label', { class: 'check' }, st, h('span', {}, h('b', {}, 'Mit dem Original stapeln'), h('br'), h('span', { class: 'muted' }, 'Bearbeitung oben, Original darunter (Standard).'))),
           h('label', { class: 'check' }, lo, h('span', {}, h('b', {}, 'Als eigenständiges Foto'), h('br'), h('span', { class: 'muted' }, 'Zweites Foto neben dem Original, ohne Stapel.')))),
         check(as, 'Beim Weiterschalten automatisch speichern', 'Bearbeiten, nächstes Foto – das bearbeitete Foto wird im Hintergrund in Immich gespeichert. Aus: Änderungen bleiben als Entwurf, gespeichert wird per „Speichern“ oder gesammelt in der Bibliothek.')),
-      group('ai', 'KI', 'KI-Automatik (Immich-KI), Grafikkarte',
+      group('ai', 'KI', 'KI-Automatik (Immich-KI), Grafikkarte, Größe entrauschter DNGs',
         mlSettingsBox(),
-        aiSettingsBox()),
+        aiSettingsBox(),
+        dngSettingsBox()),
       group('notify', 'Benachrichtigungen', 'wenn Hintergrundaufgaben fertig sind – auch bei geschlossener App',
         notifySettingsBox()),
       group('server', 'Server', 'Arbeitsspeicher, Auto verbessern in Schritten, Immich anhalten',
@@ -6820,6 +6821,27 @@ function stepsSettingsBox() {
         h('span', { class: 'muted' }, 'Erst alle Fotos prüfen, dann alle entrauschen, dann alle KI-Masken, zuletzt die Regler. So verdrängen sich die KI-Modelle nicht gegenseitig – gut bei wenig Grafikspeicher. Aus: jedes Foto für sich, mehrere gleichzeitig.'))),
       h('div', { class: 'field' }, h('span', {}, 'Fotos je Block'), n),
       h('div', { class: 'hint' }, 'Nach jedem Block sind dessen Fotos fertig. Kleinere Blöcke liefern früher Ergebnisse, größere wechseln seltener die Modelle. Gilt ab dem nächsten Auftrag.'));
+  };
+  api('/api/server/settings').then(fill).catch(() => {});
+  return box;
+}
+
+/** settings: how the DNGs of the KI-Entrauschen are packed */
+function dngSettingsBox() {
+  const box = h('div', { id: 'dng-settings' });
+  const HINT = {
+    compact: '12 Bit mit Tonwertkurve, verlustfrei gepackt. Im fertigen Bild kein sichtbarer Unterschied, auch bei stark aufgehellten Schatten.',
+    lossless: '16 Bit, Pixel für Pixel identisch mit dem Ergebnis der KI. Größer, ohne sichtbaren Vorteil.',
+    small: 'Mit JPEG komprimiert, kleiner als das Kamera-RAW. Leichter Verlust: feine Strukturen und stark aufgehellte Schatten sind etwas ungenauer.',
+  };
+  const fill = (c) => {
+    const sel = h('select', { id: 'set-dng', onchange: async () => {
+      try { fill(await api('/api/server/settings', { method: 'PUT', json: { dng: sel.value } })); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); fill(c); }
+    } }, h('option', { value: 'compact' }, 'Kompakt (Standard)'), h('option', { value: 'lossless' }, 'Verlustfrei'), h('option', { value: 'small' }, 'Klein'));
+    sel.value = c.dng;
+    box.replaceChildren(h('h4', {}, 'Entrauschte DNGs'),
+      h('div', { class: 'field' }, h('span', {}, 'Dateigröße'), sel),
+      h('div', { class: 'hint' }, `${HINT[c.dng]} Bei 32 Megapixeln etwa: Kompakt 100 MB, Verlustfrei 140 MB, Klein 20 MB. Gilt für neu entrauschte Fotos.`));
   };
   api('/api/server/settings').then(fill).catch(() => {});
   return box;
