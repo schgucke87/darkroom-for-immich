@@ -105,11 +105,39 @@ ok(!ids.includes('pop') && ids.includes(serie.id) && ids.includes(mine.id), 'edi
 await page.click('#btn-auto-manage');
 await page.waitForSelector('#ap-box .ap-item');
 ok(await page.isVisible('#ap-box .ap-list'), '"Profile verwalten" opens the settings there');
+// sort: the clone stands below its original; drag, arrow keys, reset
+const order = () => page.$$eval('#ap-box .ap-item', (r) => r.map((x) => x.dataset.id));
+let o = await order();
+ok(o.indexOf(serie.id) === o.indexOf('smart') + 1, 'a clone comes right below its original');
+const grip = async (id) => { await row(id).locator('.ap-grip').scrollIntoViewIfNeeded(); const b = await row(id).locator('.ap-grip').boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+await page.locator('#ap-box .ap-list').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+const [gx, gy] = await grip('smart-nr'), [, ty] = await grip('std');
+await page.mouse.move(gx, gy); await page.mouse.down(); await page.mouse.move(gx, gy - 30, { steps: 3 }); await page.mouse.move(gx, ty - 12, { steps: 8 });
+await page.waitForTimeout(200);
+await page.screenshot({ path: `${out}/profiles-sort.png` });
+await page.mouse.up(); await settle();
+o = await order();
+ok(o[0] === 'smart-nr' && (await server()).order.join() === o.join(), 'dragged to the top and stored: ' + o.slice(0, 4).join());
+await row('smart-nr').locator('.ap-grip').focus();
+await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await settle();
+o = await order();
+ok(o[2] === 'smart-nr' && (await server()).order[2] === 'smart-nr', 'arrow keys move it');
+const visible = o.filter((x) => x !== 'pop');
+ok((await opts('#set-auto-batch')).slice(1).join() === visible.join(), 'the choices follow the order');
+await close();
+await page.click('#ah-more');
+ok((await page.$$eval('#auto-menu .ap-pick', (b) => b.map((x) => x.dataset.id))).join() === visible.join(), 'the list in the editor too');
+await page.click('#btn-auto-manage');
+await page.waitForSelector('#ap-box .ap-item');
+
 // delete (it was the one for many photos) / reset
 await row(serie.id).locator('.ap-t-del').click(); await settle();
 ok(!(await server()).presets.some((p) => p.id === serie.id) && await page.inputValue('#set-auto-batch') === '', 'deleted; the choice for many photos is free again');
 await row('warm').locator('.ap-t-reset').click(); await settle();
 ok(!(await server()).presets.some((p) => p.id === 'warm') && /Warm/.test(await row('warm').textContent()), 'reset to the original');
+ok(!(await server()).order.includes(serie.id), 'the deleted one is gone from the order');
+await page.click('#ap-order-reset'); await settle();
+ok(!(await server()).order.length && (await order())[0] === 'std' && await page.isHidden('#ap-order-reset'), 'order reset');
 await row('pop').locator('.ap-t-hide').click(); await settle();
 ok(!(await server()).hidden.length && (await opts('#set-auto-default')).includes('pop'), 'shown again');
 await page.close();
@@ -129,6 +157,15 @@ ok(!wide.length, 'phone: nothing sticks out ' + wide.join(' '));
 const lines = await mp.evaluate(() => new Set([...document.querySelectorAll('#ap-box .ap-item')][0].querySelectorAll('.ap-tools button').values().map((b) => Math.round(b.getBoundingClientRect().top))).size);
 ok(lines === 1, 'phone: the buttons of a built-in profile fit in one line');
 await mp.screenshot({ path: `${out}/profiles-phone.png` });
+{ // with a finger: the list must not scroll away under it
+  await mp.locator('#ap-box h4').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+  const b = await mp.locator('#ap-box .ap-grip').first().boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+  const cdp = await mp.context().newCDPSession(mp), t = (type, yy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: yy == null ? [] : [{ x, y: yy }] });
+  await t('touchStart', y); for (let k = 1; k <= 8; k++) { await t('touchMove', y + k * 14); await mp.waitForTimeout(30); } await mp.waitForTimeout(100); await mp.screenshot({ path: `${out}/profiles-phone.png` }); await t('touchEnd');
+  await mp.waitForTimeout(400);
+  const so = (await server()).order;
+  ok(so.length && so[0] !== 'std' && so.includes('std'), 'phone: sorted with a finger ' + so.slice(0, 3).join());
+}
 await mp.click('#modal .actions button >> text=Fertig');
 await mp.click('#btn-select');
 await mp.locator('#grid .cell').first().tap();

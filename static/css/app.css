@@ -1159,6 +1159,10 @@ body.mobile .v-stage .v-vbar, body.mobile .v-stage .v-vers { bottom: calc(10px +
 .ap-box .ap-list { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
 .ap-box .ap-item { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; }
 .ap-box .ap-item + .ap-item { border-top: 1px solid var(--line); }
+.ap-box .ap-item { position: relative; padding-left: 34px; }
+.ap-box .ap-item.drag { background: var(--sel); z-index: 1; }
+.ap-box .ap-grip { position: absolute; left: 2px; top: 4px; width: 30px; height: 38px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: grab; touch-action: none; }
+.ap-box .ap-item.drag .ap-grip { cursor: grabbing; color: #fff; }
 .ap-box .ap-name { flex: 1 1 190px; min-width: 0; }
 .ap-box .ap-name small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-box .ap-name input { width: 100%; }
@@ -1171,6 +1175,7 @@ body.mobile .ap-box .ap-form .ap-slider { grid-template-columns: 112px minmax(0,
 body.mobile .ap-box .ap-name { flex-basis: 100%; }
 body.mobile .ap-box .ap-tools button { padding: 8px 5px; font-size: 11px; letter-spacing: -.1px; }
 body.mobile .ap-box .ap-item { padding: 8px 6px; }
+body.mobile .ap-box .ap-item .ap-name { padding-left: 30px; }
 body.mobile .modal-box.wide .settings .field > select { flex: 1 1 0; min-width: 0; }
 .ah-btn.on { background: var(--sel); box-shadow: inset 0 0 0 1px var(--accent); }
 .ah-btn.busy { animation: ahbusy 1.1s ease-in-out infinite; }

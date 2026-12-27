@@ -3200,13 +3200,13 @@ async def put_presets(body: list = Body(...)):
 
 @app.get("/api/auto-presets")
 async def get_auto_presets():
-    """profiles for the automatic tones: {"active": id | None, "presets": [{id, name, ev, contrast, ...}], "hidden": [id]}"""
+    """profiles for the automatic tones: {"active": id | None, "presets": [{id, name, ev, contrast, ...}], "hidden": [id], "order": [id]}"""
     p = DATA / "auto-presets.json"
     try:
         d = json.loads(p.read_text()) if p.exists() else {}
     except ValueError:
         d = {}
-    return {"active": d.get("active"), "presets": d.get("presets") or [], "hidden": d.get("hidden") or []}
+    return {"active": d.get("active"), "presets": d.get("presets") or [], "hidden": d.get("hidden") or [], "order": d.get("order") or []}
 
 
 @app.put("/api/auto-presets")
@@ -3215,11 +3215,9 @@ async def put_auto_presets(body: dict = Body(...)):
     if not isinstance(presets, list) or not all(isinstance(x, dict) and str(x.get("name", "")).strip() for x in presets):
         raise HTTPException(400, "Ungültige Auto-Profile")
     active = body.get("active")
-    hidden = body.get("hidden")
-    if not isinstance(hidden, list):  # (an app version that does not know them)
-        hidden = (await get_auto_presets())["hidden"]
-    (DATA / "auto-presets.json").write_text(json.dumps({"active": active if isinstance(active, str) else None, "presets": presets,
-                                                        "hidden": [x for x in hidden if isinstance(x, str)]}))
+    old = await get_auto_presets()  # (an app version that does not know hidden / order: they stay)
+    lists = {k: [x for x in (body[k] if isinstance(body.get(k), list) else old[k]) if isinstance(x, str)] for k in ("hidden", "order")}
+    (DATA / "auto-presets.json").write_text(json.dumps({"active": active if isinstance(active, str) else None, "presets": presets, **lists}))
     return {"ok": True}
 
 

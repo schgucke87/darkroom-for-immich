@@ -140,7 +140,7 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   Mal startet, wenn du den Editor öffnest, steht unter Einstellungen → Auto verbessern → „Auto-Profil
   beim Öffnen“ (Standard: *KI-Automatik*; „Zuletzt gewähltes behalten“ merkt sich die letzte Wahl).
   Darunter „Für mehrere Fotos“: das Profil, das bei „Auto verbessern…“ für eine Auswahl vorgewählt ist.
-  Dort steht auch die **Profilverwaltung**: Profile bearbeiten, umbenennen, klonen, ausblenden (fehlen
+  Dort steht auch die **Profilverwaltung**: Profile sortieren (am Griff ⠿ ziehen), bearbeiten, umbenennen, klonen, ausblenden (fehlen
   dann in den Auswahllisten), neu anlegen und eigene löschen – auch über „Profile verwalten …“ im Profilmenü.
   Unter Bearbeiten, für das Handy: „Regler beim Öffnen“ – aufgeklappt (Licht), zugeklappt (nur das Foto)
   oder wie zuletzt. Ein Profil legt fest:

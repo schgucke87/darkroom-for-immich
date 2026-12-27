@@ -5486,7 +5486,7 @@ const BUILTIN_AUTO = [
   { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140, bokeh: 25 },
   { id: 'bw', name: 'Schwarz-Weiß', builtin: true, tone: 60, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
-S.autoPresets = { active: null, presets: [], hidden: [] };
+S.autoPresets = { active: null, presets: [], hidden: [], order: [] };
 // (tests: the automatic in the browser against the one on the server, tests/autoserver.mjs)
 window.__darkroomAuto = { autoTone: (...a) => autoTone(...a), profiles: () => allAutoProfiles(), AUTO_DEF, AUTO_PARAMS, SCENE_ADJ: () => SCENE_ADJ, SCENE_LABEL: () => SCENE_LABEL,
   setScene: (id, sc) => sceneCache.set(id, sc), smartProfile: (p, sc) => smartProfile(p, sc) };
@@ -5495,10 +5495,13 @@ const BUILTIN_IDS = new Set(BUILTIN_AUTO.map((p) => p.id));
 const allAutoProfiles = () => {
   const own = S.autoPresets.presets || [];
   const ov = new Map(own.filter((q) => BUILTIN_IDS.has(q.id)).map((q) => [q.id, q]));
-  return [
+  const all = [
     ...BUILTIN_AUTO.map((b) => (ov.has(b.id) ? { ...AUTO_DEF, ...ov.get(b.id), id: b.id, builtin: true, edited: true } : b)),
     ...own.filter((q) => !BUILTIN_IDS.has(q.id)).map((q) => ({ ...AUTO_DEF, ...q })),
   ];
+  // the own order (settings); profiles it does not know yet come last
+  const pos = new Map((S.autoPresets.order || []).map((id, i) => [id, i]));
+  return pos.size ? all.sort((x, y) => (pos.get(x.id) ?? 1e6) - (pos.get(y.id) ?? 1e6)) : all;
 };
 /** the profiles offered for choosing (hidden ones not, except the one in use: keep) */
 const autoHidden = (id) => (S.autoPresets.hidden || []).includes(id);
@@ -5507,7 +5510,7 @@ function activeAutoProfile() {
   return allAutoProfiles().find((p) => p.id === S.autoPresets.active) || BUILTIN_AUTO[0];
 }
 async function loadAutoPresets() {
-  try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [], hidden: [] }; }
+  try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [], hidden: [], order: [] }; }
   autoDefault();
   updateAutoButtons();
 }
@@ -5742,6 +5745,7 @@ async function dropAutoProfile(p) {
   S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
   if (!p.builtin) {
     S.autoPresets.hidden = (S.autoPresets.hidden || []).filter((x) => x !== p.id);
+    S.autoPresets.order = (S.autoPresets.order || []).filter((x) => x !== p.id);
     if (S.autoPresets.active === p.id) S.autoPresets.active = null;
     if (settings.autoBatch === p.id || settings.autoDefault === p.id) {
       if (settings.autoBatch === p.id) settings.autoBatch = '';
@@ -6489,6 +6493,48 @@ function autoProfilesBox(changed) {
       if (!taken.has(x.toLowerCase())) return x;
     }
   };
+  /** the grip of a row: drag it (mouse, finger) or move it with the arrow keys */
+  const keepOrder = () => { S.autoPresets.order = [...box.querySelectorAll('.ap-item')].map((r) => r.dataset.id); return store(); };
+  function grip(p) {
+    const g = h('button', { class: 'ap-grip', title: 'Ziehen zum Sortieren (oder Pfeiltasten)', 'aria-label': `${p.name} verschieben` }, '⠿');
+    let y = null, raf = 0, moved = false;
+    // (the neighbours change places, not the dragged row: taking it out of the page would end the drag)
+    const step = () => {
+      const row = g.closest('.ap-item'), sc = $('#modal-box'), r = sc.getBoundingClientRect();
+      if (y < r.top + 40) sc.scrollTop -= 8; else if (y > r.bottom - 40) sc.scrollTop += 8;
+      const mid = (e) => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; };
+      while (row.nextElementSibling && y > mid(row.nextElementSibling)) { row.before(row.nextElementSibling); moved = true; }
+      while (row.previousElementSibling && y < mid(row.previousElementSibling)) { row.after(row.previousElementSibling); moved = true; }
+      raf = requestAnimationFrame(step);
+    };
+    const end = () => {
+      if (y === null) return;
+      y = null; cancelAnimationFrame(raf);
+      g.closest('.ap-item')?.classList.remove('drag');
+      if (moved) { keepOrder(); reset(); }
+    };
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.preventDefault(); g.focus({ preventScroll: true });
+      g.setPointerCapture(e.pointerId);
+      y = e.clientY; moved = false;
+      g.closest('.ap-item').classList.add('drag');
+      raf = requestAnimationFrame(step);
+    });
+    g.addEventListener('pointermove', (e) => { if (y !== null) y = e.clientY; });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => g.addEventListener(t, end));
+    g.addEventListener('keydown', (e) => {
+      const row = g.closest('.ap-item'), up = e.key === 'ArrowUp', to = up ? row.previousElementSibling : row.nextElementSibling;
+      if (!up && e.key !== 'ArrowDown') return;
+      e.preventDefault(); e.stopPropagation();
+      if (!to) return;
+      if (up) row.after(to); else row.before(to);
+      row.scrollIntoView({ block: 'nearest' });
+      keepOrder(); reset();
+    });
+    return g;
+  }
+  const reset = () => box.querySelector('#ap-order-reset')?.classList.toggle('hidden', !S.autoPresets.order?.length);
   /** the list; renaming: id of the profile whose name is being typed */
   function list(renaming = null) {
     const rows = allAutoProfiles().map((p) => {
@@ -6503,12 +6549,15 @@ function autoProfilesBox(changed) {
           h('div', { class: 'ap-tools' }, h('button', { class: 'small', onclick: () => list() }, 'Abbrechen'), h('button', { class: 'small primary ap-rename-ok', onclick: done }, 'Übernehmen')));
       }
       head = h('div', { class: 'ap-name' }, p.name, h('small', { title: autoSummary(p) }, [off ? 'ausgeblendet' : '', p.builtin ? (p.edited ? 'mitgeliefert, geändert' : 'mitgeliefert') : 'eigenes', autoSummary(p)].filter(Boolean).join(' · ')));
-      return h('div', { class: 'ap-item' + (off ? ' off' : ''), 'data-id': p.id }, head, h('div', { class: 'ap-tools' },
+      return h('div', { class: 'ap-item' + (off ? ' off' : ''), 'data-id': p.id }, grip(p), head, h('div', { class: 'ap-tools' },
         act('Bearbeiten', 'Alle Werte dieses Profils ändern', 'ap-t-edit', () => form(p)),
         act('Umbenennen', 'Namen ändern', 'ap-t-rename', () => list(p.id)),
         act('Klonen', 'Kopie als eigenes Profil anlegen', 'ap-t-clone', async () => {
           const rec = putAutoProfile(p, null, { value: unusedName(p.name), focus() {} });
           if (!rec) return;
+          const ids = allAutoProfiles().map((q) => q.id).filter((x) => x !== rec.id);
+          ids.splice(ids.indexOf(p.id) + 1, 0, rec.id); // right below the one it was made from
+          S.autoPresets.order = ids;
           list(rec.id); // (name it right away)
           await store();
         }),
@@ -6527,8 +6576,10 @@ function autoProfilesBox(changed) {
         })));
     });
     box.replaceChildren(h('h4', {}, 'Profile'),
-      h('div', { class: 'hint' }, 'Ausgeblendete Profile fehlen in den Auswahllisten, bleiben aber erhalten. Mit Vorschau am Foto bearbeitest du ein Profil im Editor über den Pfeil neben „Auto verbessern“.'),
-      h('div', { class: 'ap-list' }, ...rows), h('button', { class: 'small', id: 'ap-new', onclick: () => form(null) }, '＋ Neues Profil'));
+      h('div', { class: 'hint' }, 'Am Griff ⠿ ziehen sortiert die Profile – so stehen sie auch in den Auswahllisten. Ausgeblendete fehlen dort, bleiben aber erhalten. Mit Vorschau am Foto bearbeitest du ein Profil im Editor über den Pfeil neben „Auto verbessern“.'),
+      h('div', { class: 'ap-list' }, ...rows), h('button', { class: 'small', id: 'ap-new', onclick: () => form(null) }, '＋ Neues Profil'), ' ',
+      h('button', { class: 'small', id: 'ap-order-reset', title: 'Mitgelieferte Profile zuerst, eigene danach', onclick: async () => { S.autoPresets.order = []; list(); await store(); } }, 'Reihenfolge zurücksetzen'));
+    reset();
     const inp = box.querySelector('.ap-rename-in');
     if (inp) { setTimeout(() => { inp.focus(); inp.select(); }); }
   }
@@ -6554,8 +6605,8 @@ function autoProfilesBox(changed) {
   const asked = JSON.stringify(S.autoPresets);
   api('/api/auto-presets').then((d) => {
     if (JSON.stringify(S.autoPresets) !== asked) return; // changed here meanwhile: this is newer
-    if (JSON.stringify([d.presets, d.hidden]) === JSON.stringify([S.autoPresets.presets, S.autoPresets.hidden || []]) || box.querySelector('.ap-form, .ap-rename-in')) return;
-    S.autoPresets.presets = d.presets; S.autoPresets.hidden = d.hidden;
+    if (JSON.stringify([d.presets, d.hidden, d.order]) === JSON.stringify([S.autoPresets.presets, S.autoPresets.hidden || [], S.autoPresets.order || []]) || box.querySelector('.ap-form, .ap-rename-in')) return;
+    S.autoPresets.presets = d.presets; S.autoPresets.hidden = d.hidden; S.autoPresets.order = d.order;
     list(); changed(); updateAutoButtons();
   }).catch(() => {});
   return box;
