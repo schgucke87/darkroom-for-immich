@@ -4,7 +4,7 @@ let C = null;
 export function initPrint(ctx) { C = ctx; }
 
 const PAPERS = [['a4', 'A4 (21 × 29,7 cm)', 210, 297], ['a3', 'A3 (29,7 × 42 cm)', 297, 420], ['a5', 'A5 (14,8 × 21 cm)', 148, 210], ['a6', 'A6 / Postkarte (10,5 × 14,8 cm)', 105, 148],
-  ['10x15', 'Fotopapier 10 × 15 cm', 100, 150], ['13x18', 'Fotopapier 13 × 18 cm', 130, 180], ['20x30', 'Fotopapier 20 × 30 cm', 200, 300], ['letter', 'Letter (8,5 × 11 Zoll)', 215.9, 279.4]];
+  ['10x15', 'Fotopapier 10 × 15 cm', 100, 150], ['selphy', 'Canon SELPHY Postkarte (10 × 14,8 cm)', 100, 148], ['13x18', 'Fotopapier 13 × 18 cm', 130, 180], ['20x30', 'Fotopapier 20 × 30 cm', 200, 300], ['letter', 'Letter (8,5 × 11 Zoll)', 215.9, 279.4]];
 // n: photos per page (columns x rows upright); size: fixed photo size in mm
 const LAYOUTS = [['1', '1 Foto pro Seite', { grid: [1, 1] }], ['2', '2 Fotos pro Seite', { grid: [1, 2] }], ['4', '4 Fotos pro Seite', { grid: [2, 2] }], ['6', '6 Fotos pro Seite', { grid: [2, 3] }],
   ['9', '9 Fotos pro Seite', { grid: [3, 3] }], ['20', 'Kontaktabzug (20 pro Seite)', { grid: [4, 5] }],
@@ -13,6 +13,7 @@ const DEF = { paper: 'a4', land: false, layout: '1', margin: 5, fill: false, rot
 const KEY = 'darkroom-print';
 const stored = () => { try { return { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}'), copies: 1 }; } catch { return { ...DEF }; } };
 const MAX_PAGES = 100;
+const RANDLOS = ' Für randlose Drucke muss auch der Druckertreiber auf „Randlos“ stehen (Druckeinstellungen des Systems).';
 
 /** where the photos go on a page, in mm: { paper: [w, h], cells: [[x, y, w, h]] } (no cells: does not fit) */
 export function layoutOf(o) {
@@ -39,14 +40,16 @@ export function layoutOf(o) {
 
 /** @page size of the finished pages and the system's dialog; the pages stay until the next print
     (Android reads them only after print() has returned) */
-export async function printPages(urls, [w, h]) {
+export async function printPages(urls, [w, h], { full = false } = {}) {
   let root = document.querySelector('#print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.append(root); }
   root.replaceChildren();
   const css = document.createElement('style');
   css.textContent = `@page { size: ${w}mm ${h}mm; margin: 0 }`;
   root.append(css);
-  const imgs = urls.map((u) => { const i = new Image(); i.src = u; i.alt = ''; root.append(i); return i; });
+  const imgs = urls.map((u) => { const i = new Image(); i.src = u; i.alt = ''; const d = document.createElement('div'); d.append(i); root.append(d); return i; });
+  // borderless: a slightly different paper in the system's dialog is filled, not given white strips
+  root.className = full ? `full ${w > h ? 'land' : 'port'}` : '';
   await Promise.all(imgs.map((i) => (i.complete && i.naturalWidth ? null : new Promise((ok, bad) => { i.onload = ok; i.onerror = () => bad(new Error('Seite konnte nicht geladen werden')); }))));
   document.body.classList.add('printing');
   window.print();
@@ -92,6 +95,7 @@ export function printDialog(ids, { current = false, snapshot = null } = {}) {
       copies: Math.max(1, Math.min(50, Math.round(+copies.value) || 1)) });
     return layoutOf(o);
   };
+  const borderless = () => o.margin === 0 && o.fill && !layoutOf(o).fixed;
   const pageCount = (L) => (L.cells.length ? Math.ceil((ids.length * o.copies) / L.cells.length) : 0);
   function draw() {
     const L = read(), n = pageCount(L), [W, H] = L.paper, side = document.body.classList.contains('mobile') ? 220 : 300, k = Math.min(side / W, side / H), dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -124,7 +128,7 @@ export function printDialog(ids, { current = false, snapshot = null } = {}) {
     const bad = !L.cells.length ? 'Diese Fotogröße passt nicht auf das Papier.' : n > MAX_PAGES ? `Das sind ${n} Seiten – höchstens ${MAX_PAGES} auf einmal.` : '';
     if (!busy) {
       go.disabled = pdfBtn.disabled = share.disabled = !!bad;
-      status.textContent = bad || (jobKey && jobKey === key(L) ? readyText() : `${n} ${n === 1 ? 'Seite' : 'Seiten'} mit 300 dpi. Im Druckdialog dasselbe Papier wählen.`);
+      status.textContent = bad || (jobKey && jobKey === key(L) ? readyText() : `${n} ${n === 1 ? 'Seite' : 'Seiten'} mit 300 dpi. Im Druckdialog dasselbe Papier wählen.${o.margin === 0 ? RANDLOS : ''}`);
     }
     return L;
   }
@@ -132,7 +136,7 @@ export function printDialog(ids, { current = false, snapshot = null } = {}) {
   const key = (L) => JSON.stringify(spec(L));
   const readyText = () => {
     const bad = job.errors.length;
-    return `Fertig: ${job.pages} ${job.pages === 1 ? 'Seite' : 'Seiten'}${bad ? ` · ${bad} ${bad === 1 ? 'Foto' : 'Fotos'} nicht möglich` : ''}. Im Druckdialog dasselbe Papier wählen, ohne Ränder.`;
+    return `Fertig: ${job.pages} ${job.pages === 1 ? 'Seite' : 'Seiten'}${bad ? ` · ${bad} ${bad === 1 ? 'Foto' : 'Fotos'} nicht möglich` : ''}. Im Druckdialog dasselbe Papier wählen, ohne Ränder.${o.margin === 0 ? RANDLOS : ''}`;
   };
   /** the finished pages of the present settings (made once, then for print, PDF and sharing) */
   async function prepare() {
@@ -168,7 +172,7 @@ export function printDialog(ids, { current = false, snapshot = null } = {}) {
   }
   go.addEventListener('click', async () => {
     if (!(await prepare())) return;
-    try { await printPages(Array.from({ length: job.pages }, (_, i) => `/api/print/${job.id}/page/${i}`), layoutOf(o).paper); } catch (e) { C.toast(`${e.message} – versuche „Als PDF“`, { error: true }); }
+    try { await printPages(Array.from({ length: job.pages }, (_, i) => `/api/print/${job.id}/page/${i}`), layoutOf(o).paper, { full: borderless() }); } catch (e) { C.toast(`${e.message} – versuche „Als PDF“`, { error: true }); }
   });
   pdfBtn.addEventListener('click', async () => {
     if (await prepare()) h('a', { href: `/api/download/${job.id}/file`, download: job.name }).click();

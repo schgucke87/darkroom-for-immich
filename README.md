@@ -352,6 +352,9 @@ Menü ▾ neben *Speichern* (nimmt den aktuellen, auch ungespeicherten Stand) �
   jede Seite.
 - **Drucken** öffnet den Druckdialog des Geräts. Der Server setzt die Seiten vorher mit 300 dpi zusammen.
   Im Dialog dasselbe Papier wählen und dort keine zusätzlichen Ränder.
+- **Randlos:** Rand *Randlos* und Foto *Fläche füllen* – und im Druckertreiber ebenfalls *Randlos* (Windows/Chrome:
+  „Über das Systemdialogfeld drucken“ → Einstellungen des Druckers). Für Canon SELPHY gibt es das Papier
+  *Postkarte (10 × 14,8 cm)*.
 - **Android / iPhone:** genauso; gedruckt wird auf jedem Drucker, den das Handy kennt. **Teilen …** gibt die Seiten
   als PDF an eine andere App, z. B. die des Druckerherstellers (braucht HTTPS).
 - **Als PDF** speichert die Seiten in ihrer genauen Größe (höchstens 100 Seiten auf einmal).

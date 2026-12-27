@@ -67,6 +67,31 @@ await page.click('#pr-go');
 await page.waitForFunction(() => window.__printed === 2, null, { timeout: 120000 });
 sys = pdfInfo(await page.pdf({ preferCSSPageSize: true }));
 ok(sys.n === 1 && near(sys.box[2], 283.5) && near(sys.box[3], 425.2), 'passport photos: one page 10x15 ' + JSON.stringify(sys));
+// borderless: another paper of nearly the same shape in the system's dialog gets no white strips
+await page.selectOption('#pr-layout', '1'); await page.selectOption('#pr-margin', '0'); await page.selectOption('#pr-mode', '1'); await page.selectOption('#pr-caption', '');
+ok(/Randlos/.test(await page.textContent('#pr-status')), 'borderless: the printer setting is mentioned');
+const edges = async (w, h) => {
+  await page.setViewportSize({ width: w, height: h }); await page.emulateMedia({ media: 'print' });
+  const shot = (await page.screenshot()).toString('base64');
+  await page.emulateMedia({ media: null }); await page.setViewportSize({ width: 1400, height: 900 });
+  return page.evaluate(async (d) => {
+    const i = new Image(); i.src = 'data:image/png;base64,' + d; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    const white = (...r) => { const a = x.getImageData(...r).data; let n = 0; for (let k = 0; k < a.length; k += 4) if (a[k] > 250 && a[k + 1] > 250 && a[k + 2] > 250) n++; return n / (a.length / 4); };
+    return Math.max(white(0, 0, 1, c.height), white(c.width - 1, 0, 1, c.height), white(0, 0, c.width, 1), white(0, c.height - 1, c.width, 1));
+  }, shot);
+};
+for (const [p, w, h] of [['10x15', 378, 559], ['selphy', 378, 559], ['10x15', 378, 567]]) {
+  await page.selectOption('#pr-paper', p);
+  const n = await page.evaluate(() => window.__printed);
+  await page.click('#pr-go');
+  await page.waitForFunction((k) => window.__printed > k, n, { timeout: 120000 });
+  const e = await edges(w, h);
+  ok(e < 0.02, `borderless ${p} on ${w}x${h}: no white edge (${e})`);
+}
+sys = pdfInfo(await page.pdf({ width: '100mm', height: '148mm' }));
+ok(sys.n === 4, 'borderless: as many pages as before ' + JSON.stringify(sys));
+await page.selectOption('#pr-margin', '5'); await page.selectOption('#pr-mode', '0');
 await page.selectOption('#pr-layout', 's13x18');
 ok(await page.isDisabled('#pr-go') && /passt nicht/.test(await page.textContent('#pr-status')), 'photo larger than the paper: said, not printed');
 await page.locator('.print-dialog .actions button', { hasText: 'Abbrechen' }).click();
