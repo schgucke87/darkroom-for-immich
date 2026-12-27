@@ -49,8 +49,17 @@ const shown = (page) => page.waitForFunction(() => document.body.dataset.view ==
   await page.waitForFunction(() => document.querySelector('#v-img').dataset.full === '1', null, { timeout: 15000 }).catch(() => {});
   const z = await page.evaluate(() => [document.querySelector('#v-stage').classList.contains('zoomed'), document.querySelector('#v-img').src, document.querySelector('#v-img').dataset.full]);
   ok(z[0] && z[1].includes('size=fullsize'), 'wheel zoom, full size loaded ' + JSON.stringify(z));
+  // phones cut the large picture into pieces: through the gaps the same picture must show, not the black stage
+  await page.waitForTimeout(400);
+  const gap = await page.evaluate(() => {
+    const r = (s) => { const e = document.querySelector(s), b = e.getBoundingClientRect(); return e.classList.contains('hidden') || !e.naturalWidth ? null : [b.x, b.y, b.width, b.height]; };
+    const a = r('#v-img'), u = r('#v-under');
+    return { off: a && u ? Math.max(...a.map((v, i) => Math.abs(v - u[i]))) : null, first: document.querySelector('#v-under').compareDocumentPosition(document.querySelector('#v-img')) === 4 };
+  });
+  ok(gap.off != null && gap.off < 0.5 && gap.first, 'zoomed: the preview lies exactly below the full size ' + JSON.stringify(gap));
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForTimeout(400);
+  ok(await page.isHidden('#v-under'), 'fitted: no second picture');
   ok(!(await page.evaluate(() => document.querySelector('#v-stage').classList.contains('zoomed'))), 'double click: fit again');
   // info + EXIF
   await page.keyboard.press('i');

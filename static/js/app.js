@@ -2404,6 +2404,9 @@ function renderVersions() {
 // ====================================================================== viewer
 // Library -> look at the photo (Immich's preview, zoom loads the full size) ->
 // "Bearbeiten" opens the editor. Arrow keys / swipe go through the list.
+// vUnder: the preview exactly below the full size. Phones cut very large pictures into pieces, and when
+// zoomed the black stage showed through between them as fine lines; now the same colours do.
+const vUnder = $('#v-under');
 const vImg = $('#v-img'), vPeek = $('#v-peek'), vStage = $('#v-stage');
 const V = { z: 1, x: 0, y: 0, base: [0, 0], nat: [0, 0], ptrs: new Map(), g: null, lastTap: null };
 function vItems() { return S.lib.items; }
@@ -2776,13 +2779,16 @@ function vApply(anim) {
   vImg.style.transition = anim ? 'transform .22s ease-out' : 'none';
   vImg.style.transform = `translate(-50%,-50%) translate(${V.x}px,${V.y}px) scale(${V.z})`;
   vVid.style.transition = vImg.style.transition; vVid.style.transform = vImg.style.transform; // a live photo's motion lies over the still
+  const under = V.z > 1.01 && vImg.dataset.full === '1' && vUnder.dataset.id === S.vid;
+  if (under) for (const k of ['width', 'height', 'transition', 'transform']) vUnder.style[k] = vImg.style[k];
+  vUnder.classList.toggle('hidden', !under);
   vStage.classList.toggle('zoomed', V.z > 1.01);
   // sharper than the preview is needed: load the full size once
   if (V.z > 1.01 && !vImg.dataset.full && S.vid && !lookUrl(S.vid) && V.base[0] * V.z * (window.devicePixelRatio || 1) > V.nat[0] * 1.15) {
     const id = S.vid;
     vImg.dataset.full = 'loading';
     const im = new Image();
-    im.onload = () => { if (S.vid === id && vImg.dataset.id === id) { vImg.dataset.full = '1'; vImg.src = im.src; } };
+    im.onload = () => { if (S.vid === id && vImg.dataset.id === id) { vUnder.src = vImg.src; vUnder.dataset.id = id; vImg.dataset.full = '1'; vImg.src = im.src; vApply(); } };
     im.onerror = () => { if (S.vid === id) vImg.dataset.full = 'none'; };
     im.src = `/api/thumb/${id}?size=fullsize`;
   }

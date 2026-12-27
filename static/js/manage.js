@@ -264,12 +264,23 @@ export function compareView(ids, opts = {}) {
     p.v.cx = Math.min(bx, Math.max(ax, p.v.cx));
     p.v.cy = Math.min(by, Math.max(ay, p.v.cy));
     img.style.transform = `translate(${W / 2 - p.v.cx * iw * s}px, ${H / 2 - p.v.cy * ih * s}px) scale(${s})`;
+    // the preview below the full size: very large pictures get fine gaps on phones (see vUnder in app.js)
+    const on = !!p.under?.naturalWidth && p.v.z > 1.01;
+    if (on) p.under.style.transform = `translate(${W / 2 - p.v.cx * iw * s}px, ${H / 2 - p.v.cy * ih * s}px) scale(${(s * iw) / p.under.naturalWidth}, ${(s * ih) / p.under.naturalHeight})`;
+    p.under?.classList.toggle('hidden', !on);
     p.zl.textContent = p.v.z > 1.01 ? `${Math.round(p.v.z * 100)} %` : '';
     // zoomed in further than the preview has pixels: the full size, once (the view stays: it is kept relative)
     if (!p.full && p.v.z > 1.01 && s * (window.devicePixelRatio || 1) > 1.15) {
       p.full = 'loading';
       const im = new Image();
-      im.onload = () => { p.full = 'done'; img.src = im.src; };
+      im.onload = () => {
+        p.full = 'done';
+        p.under = C.h('img', { class: 'cmp-under hidden', alt: '', 'aria-hidden': 'true', draggable: 'false' });
+        p.under.onload = () => place(p);
+        p.under.src = img.src;
+        img.before(p.under);
+        img.src = im.src;
+      };
       im.onerror = () => { p.full = 'none'; };
       im.src = `/api/thumb/${p.id}?size=fullsize`;
     }

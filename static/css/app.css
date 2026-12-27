@@ -678,6 +678,7 @@ a.button { display: inline-flex; align-items: center; padding: 6px 14px; border-
 .cmp-pane { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 2px solid transparent; border-radius: 4px; background: #000; }
 .cmp-pane.active { border-color: var(--accent); }
 .cmp-pane.rejected .cmp-vp img { opacity: .45; }
+.cmp-pane.rejected .cmp-under { display: none; }
 .cmp-vp { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab; min-height: 0; }
 .cmp-vp img { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; max-width: none; }
 .cmp-zoom { position: absolute; top: 6px; right: 8px; font-size: 11px; color: #fff; background: #0008; padding: 1px 6px; border-radius: 8px; pointer-events: none; }
