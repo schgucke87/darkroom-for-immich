@@ -1,5 +1,6 @@
 // Lens blur (Objektivunschärfe): depth map, focus pick, depth view, server render.
 // Usage: node tests/lensblur.mjs <outdir>
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2] || '.';
@@ -115,5 +116,9 @@ ok(diff(t3, p3) < 4, `with clarity, highlights and shadows as well (${diff(t3, p
 await page.waitForTimeout(1500);
 const dr = await page.evaluate(async (id) => (await (await fetch(`/api/asset/${id}`)).json()).draft, cr2.id);
 ok(dr?.lensBlur?.amount === 100 && dr.lensBlur.fx != null, 'draft has the lens blur');
+// drivers limit the samplers per shader (seen: 14 refused although 16 are promised)
+const src = readFileSync(new URL('../static/js/shader.js', import.meta.url), 'utf8');
+const shaders = src.split('#version 300 es').slice(1).map((s) => [...s.split('`')[0].matchAll(/uniform sampler2D ([^;]+);/g)].flatMap((m) => m[1].split(',')).length);
+ok(shaders.length >= 3 && Math.max(...shaders) <= 13 && Math.max(...shaders) > 5, `at most 13 samplers per shader (${shaders})`);
 ok(!errs.length, 'no errors ' + JSON.stringify(errs));
 await browser.close();

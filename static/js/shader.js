@@ -49,7 +49,7 @@ uniform int uMaskN, uSpotN, uMkShow;
 uniform vec2 uSrcAsp;    // (W, H) / long edge
 uniform float uTemp, uTint;
 // lens blur: blurred layer (rgb, alpha) and depth map, see engine.lens_blur_layer
-uniform sampler2D uLbTex, uLbBase, uDepth;
+uniform sampler2D uLbTex, uDepth;  // (at most 13 samplers in this shader: some drivers refuse more)
 uniform int uLbOn, uDepthShow;
 uniform vec3 uLbP;       // focus, half focal range, max radius (working px)
 
@@ -259,11 +259,13 @@ void main(){
 
   // ---- lens blur
   if (uLbOn == 1) {
-    vec4 bl = texture(uLbTex, ug);
+    // lower half: the blurred photo, upper half: the blurred bases
+    float ht = 0.5 / float(textureSize(uLbTex, 0).y), ly = clamp(ug.y * 0.5, ht, 0.5 - ht);
+    vec4 bl = texture(uLbTex, vec2(ug.x, ly));
     vec3 bb = bl.rgb * vg;
     rgb = mix(rgb, bb, bl.a);
     lt = mix(lt, log2(max(dot(bb, YC), exp2(-20.0))), bl.a);
-    vec2 bs = log2(max(texture(uLbBase, ug).rg, vec2(exp2(-20.0))));  // (with the sharp bases the sliders draw outlines)
+    vec2 bs = log2(max(texture(uLbTex, vec2(ug.x, ly + 0.5)).rg, vec2(exp2(-20.0))));  // (with the sharp bases the sliders draw outlines)
     lc = mix(lc, bs.x, bl.a);
     lb = mix(lb, bs.y, bl.a);
   }
@@ -460,7 +462,7 @@ const float EPS = 0.01;
 float cocAt(ivec2 q){ return texelFetch(uW, clamp(q, ivec2(0), ivec2(uOutSize) - 1), 0).a; }
 void main(){
   int N = uN;
-  vec2 c = gl_FragCoord.xy;
+  vec2 c = gl_FragCoord.xy - vec2(0.0, uBase == 1 ? uOutSize.y : 0.0);
   ivec2 ic = ivec2(c);
   vec4 c0 = texelFetch(uW, ic, 0);
   float R = max(c0.a, 0.0), a = 0.0;
@@ -655,8 +657,7 @@ export class Renderer {
     this.setDepth(null);
     this.ai = { w: 1, h: 1, sky: null, subject: null };
     this._setAiTex();
-    this._tex('lb', 12, gl.RGBA16F, gl.RGBA, gl.FLOAT, 1, 1, new Float32Array(4), gl.LINEAR);
-    this._tex('lbBase', 13, gl.RGBA16F, gl.RGBA, gl.FLOAT, 1, 1, new Float32Array(4), gl.LINEAR);
+    this._tex('lb', 12, gl.RGBA16F, gl.RGBA, gl.FLOAT, 1, 2, new Float32Array(8), gl.LINEAR);
   }
 
   /** depth map for the lens blur: {w, h, data: Uint8Array (255 = near)} or null */
@@ -678,7 +679,7 @@ export class Renderer {
     const gl = this.gl, P = this.lbProgs;
     const { w, h } = this.depth;
     if (!this.lb || this.lb.w !== w || this.lb.h !== h) {
-      if (this.lb) { this.lb.wt.forEach((t) => gl.deleteTexture(t)); gl.deleteFramebuffer(this.lb.fw); this.lb.fb.forEach((f) => gl.deleteFramebuffer(f)); }
+      if (this.lb) { this.lb.wt.forEach((t) => gl.deleteTexture(t)); gl.deleteFramebuffer(this.lb.fw); gl.deleteFramebuffer(this.lb.fb); }
       const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
       const wt = [0, 1, 2, 3].map(() => {
         const t = gl.createTexture();
@@ -691,19 +692,15 @@ export class Renderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         return t;
       });
-      this._tex('lb', 12, gl.RGBA16F, gl.RGBA, gl.FLOAT, w, h, null, gl.LINEAR);
-      this._tex('lbBase', 13, gl.RGBA16F, gl.RGBA, gl.FLOAT, w, h, null, gl.LINEAR);
+      this._tex('lb', 12, gl.RGBA16F, gl.RGBA, gl.FLOAT, w, 2 * h, null, gl.LINEAR);
       const fw = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fw);
       wt.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
       gl.drawBuffers(wt.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
       const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-      const fb = [this.tex.lb, this.tex.lbBase].map((t) => {
-        const f = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-        return f;
-      });
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex.lb, 0);
       if (!whole || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         this.lbProgs = null; this.lbOk = false;
@@ -720,6 +717,7 @@ export class Renderer {
     for (const base of [0, 1]) {
       // pass 1: working image + radius
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.lb.fw);
+      gl.viewport(0, 0, w, h);
       gl.useProgram(P.prep);
       bind(0, this.tex.src); bind(11, this.tex.depth); bind(2, this.tex.c); bind(3, this.tex.b);
       gl.uniform1i(P.up.uSrc, 0); gl.uniform1i(P.up.uDepth, 11); gl.uniform1i(P.up.uMapC, 2); gl.uniform1i(P.up.uMapB, 3);
@@ -732,7 +730,8 @@ export class Renderer {
       const units = [13, 14, 15, 11];
       this.lb.wt.forEach((t, i) => { bind(units[i], t); gl.generateMipmap(gl.TEXTURE_2D); });
       // pass 2: gather
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.lb.fb[base]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.lb.fb);
+      gl.viewport(0, base * h, w, h);
       gl.useProgram(P.blur);
       ['uW', 'uFar', 'uNear', 'uBack'].forEach((n, i) => gl.uniform1i(P.ub[n], units[i]));
       gl.uniform1i(P.ub.uReach, 10);
@@ -885,8 +884,8 @@ export class Renderer {
     gl.bindVertexArray(this.vao);
     this._setLut(recipe.curve);
     this._setLocal(recipe);
-    const names = ['src', 't', 'c', 'b', 'lut', 'lensA', 'lensB', 'ai', 'par', 'br0', 'br1', 'depth', 'lb', 'lbBase'];
-    const unames = ['uSrc', 'uLt', 'uLc', 'uLb', 'uLut', 'uLensA', 'uLensB', 'uAi', 'uPar', 'uBr0', 'uBr1', 'uDepth', 'uLbTex', 'uLbBase'];
+    const names = ['src', 't', 'c', 'b', 'lut', 'lensA', 'lensB', 'ai', 'par', 'br0', 'br1', 'depth', 'lb'];
+    const unames = ['uSrc', 'uLt', 'uLc', 'uLb', 'uLut', 'uLensA', 'uLensB', 'uAi', 'uPar', 'uBr0', 'uBr1', 'uDepth', 'uLbTex'];
     names.forEach((n, i) => {
       if (!n) return;
       gl.activeTexture(gl.TEXTURE0 + i);
