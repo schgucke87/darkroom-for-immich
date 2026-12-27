@@ -627,6 +627,10 @@ waagerecht über eine Reglerzeile ziehen = Regler verstellen, in der Bibliothek 
   (`DELETE /api/versions/{id}`).
 - **Auswählen:** „Auswählen“ (oder Strg-/Umschalt-Klick, auf Handy/Tablet ½ s lange drücken) markiert mehrere
   Fotos. Danach: **Speichern** (nur die mit Entwurf), **Auto verbessern…** oder **Einstellungen übertragen…**
+- **Rechtsklick auf ein Foto** (Maus) öffnet ein Kontextmenü: bewerten, ansehen, bearbeiten, Auto verbessern,
+  entrauschen, Einstellungen übertragen, Versionen, Album, Stichwörter, herunterladen, exportieren, drucken,
+  Aufnahmedaten, auswählen, löschen. Auf einem ausgewählten Foto gilt es für die ganze Auswahl, sonst nur für
+  dieses Foto; die Auswahl startet dabei nicht mehr von selbst. Auch in der Ansicht (ohne Löschen).
 - **Auto verbessern** (Auswahl): wendet ein Auto-Profil auf jedes ausgewählte Foto an – genau wie der
   Auto-Knopf, samt den KI-Masken des Profils (Himmel, Motiv, Hintergrund), der Szene der KI-Automatik
   und dem Fokuspunkt der Bokeh-Profile. Das läuft komplett auf dem Server (`app/auto.py` rechnet
@@ -1441,7 +1445,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/autoprofiles.mjs` für die Verwaltung der Auto-Profile, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/denoiseauto.mjs` für Auto-Profile mit KI-Entrauschen vorher (Profil-Editor, Angebot im Editor, Auto verbessern; Mock mit `DENOISE_MODEL` wie `tests/denoise.mjs`), `tests/noise_level.py` für die Rauschmessung, `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/autoprofiles.mjs` für die Verwaltung der Auto-Profile, `tests/contextmenu.mjs` für den Rechtsklick auf Fotos, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/denoiseauto.mjs` für Auto-Profile mit KI-Entrauschen vorher (Profil-Editor, Angebot im Editor, Auto verbessern; Mock mit `DENOISE_MODEL` wie `tests/denoise.mjs`), `tests/noise_level.py` für die Rauschmessung, `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und

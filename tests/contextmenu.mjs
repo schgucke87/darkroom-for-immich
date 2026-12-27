@@ -1,0 +1,90 @@
+// Right click on a photo: a menu instead of starting a selection; for the whole selection on a
+// selected photo; list view, viewer, keyboard; touch still selects with a long press.
+// Usage: node tests/contextmenu.mjs <outdir>
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2] || '.';
+const base = process.env.APP || 'http://localhost:8080';
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+page.on('pageerror', (e) => errs.push(e.message));
+await page.goto(base + '/');
+await page.waitForSelector('#grid .cell img');
+const ids = await page.$$eval('#grid .cell', (cs) => cs.map((c) => c.dataset.id));
+const cell = (i) => page.locator(`#grid .cell[data-id="${ids[i]}"]`);
+const right = (i) => cell(i).click({ button: 'right' });
+const does = () => page.$$eval('#photo-menu [role=menuitem]', (b) => b.map((x) => x.dataset.do));
+const item = (k) => page.click(`#photo-menu [data-do=${k}]`);
+const gone = async () => !(await page.locator('#photo-menu').count());
+const picked = () => page.locator('#grid .cell.picked').count();
+
+await right(0);
+ok(await page.isVisible('#photo-menu'), 'right click opens the menu');
+ok(!(await picked()) && await page.isHidden('#sel-bar'), 'no selection is started');
+let d = await does();
+ok(['view', 'edit', 'auto', 'denoise', 'album', 'download', 'print', 'exif', 'select', 'delete'].every((k) => d.includes(k)) && !d.includes('compare') && !d.includes('unalbum'), 'one photo: ' + d.join(' '));
+await page.screenshot({ path: `${out}/contextmenu.png` });
+await cell(1).click({ position: { x: 12, y: 60 } });
+ok(await gone() && await page.evaluate(() => location.hash) !== `#/view/${ids[1]}`, 'a click beside it only closes it');
+await right(0); await page.keyboard.press('Escape');
+ok(await gone(), 'Escape closes');
+await right(0); await page.keyboard.press('ArrowDown');
+ok(await page.evaluate(() => document.activeElement.dataset.do) === 'view', 'arrow keys move in the menu');
+await item('star4'); await page.waitForTimeout(400);
+ok(await cell(0).locator('.stars').textContent() === '★★★★' && await gone(), 'stars set from the menu');
+await right(0); await item('star4'); await page.waitForTimeout(400);
+ok(!(await cell(0).locator('.stars').count()), 'the same star again takes it back');
+await right(0);
+const [dl] = await Promise.all([page.waitForEvent('download'), item('download')]);
+ok(!!dl.suggestedFilename() && !/zip$/.test(dl.suggestedFilename()), 'download: ' + dl.suggestedFilename());
+await right(1); await item('auto');
+ok(/1 Foto/.test(await page.textContent('#modal h3')), 'Auto verbessern for this photo');
+await page.keyboard.press('Escape');
+await right(1); await item('delete');
+await page.waitForSelector('#del-go');
+ok(/^1 Foto /.test(await page.textContent('#modal h3')), 'delete asks for this one');
+await page.keyboard.press('Escape');
+// selection
+await right(0); await item('select');
+ok(await picked() === 1 && await page.isVisible('#sel-bar'), '"Auswählen" starts the selection');
+await cell(1).click();
+await right(1);
+ok(/2 ausgewählte/.test(await page.textContent('#photo-menu .menu-title')), 'on a selected photo: for the whole selection');
+d = await does();
+ok(d.includes('compare') && d.includes('merge') && !d.includes('edit') && !d.includes('download'), 'several: ' + d.join(' '));
+await page.keyboard.press('Escape');
+await right(2);
+ok(await picked() === 2 && (await does()).includes('edit'), 'on another photo: only that one, the selection stays');
+await item('unselect');
+ok(!(await picked()), 'selection cleared');
+// at the edge: inside the window
+await page.evaluate(() => { const c = document.querySelector('#grid .cell'); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1395, clientY: 895 })); });
+const b = await page.locator('#photo-menu').boundingBox();
+ok(b.x + b.width <= 1400 && b.y + b.height <= 900 && b.y >= 0, 'stays inside the window');
+await page.keyboard.press('Escape');
+// viewer
+await right(0); await item('view');
+await page.waitForFunction(() => document.querySelector('#v-img')?.naturalWidth > 0);
+await page.locator('#v-stage').click({ button: 'right', position: { x: 600, y: 300 } });
+d = await does();
+ok(d.includes('edit') && d.includes('print') && !d.includes('delete') && !d.includes('select'), 'viewer: ' + d.join(' '));
+await item('edit');
+await page.waitForFunction(() => window.__darkroom?.px);
+ok(await page.evaluate(() => location.hash) === `#/edit/${ids[0]}` || /#\/edit\//.test(await page.evaluate(() => location.hash)), 'edit from the viewer');
+await page.close();
+// touch: a long press selects, no menu
+const tp = await (await browser.newContext({ viewport: { width: 1200, height: 800 }, hasTouch: true })).newPage();
+tp.on('pageerror', (e) => errs.push(e.message));
+await tp.goto(base + '/');
+await tp.waitForSelector('#grid .cell img');
+const bx = await tp.locator('#grid .cell').first().boundingBox();
+const cdp = await tp.context().newCDPSession(tp);
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bx.x + 40, y: bx.y + 40 }] });
+await tp.waitForTimeout(900);
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+await tp.waitForTimeout(200);
+ok(await tp.locator('#grid .cell.picked').count() === 1 && !(await tp.locator('#photo-menu').count()), 'touch: long press selects, no menu');
+ok(!errs.length, 'no errors ' + JSON.stringify(errs));
+await browser.close();

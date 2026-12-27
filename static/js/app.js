@@ -1078,12 +1078,12 @@ function bindCell(c, a) {
     else if (settings.openIn === 'editor') { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${a.id}`; }
     else { S.vFromLib = true; location.hash = `#/view/${a.id}`; }
   });
-  // long press (touch) or right click starts selecting. Touch uses our own timer:
+  // long press (touch) starts selecting, right click (mouse) opens the menu. Touch uses our own timer:
   // some browsers (older iPad Safari) send contextmenu for a plain tap, others never send it on touch.
   c.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    if (gridTouch.recent()) return;
-    if (!S.sel.has(a.id)) pickCell(a.id, false);
+    if (e.pointerType === 'touch' || gridTouch.recent()) return;
+    openPhotoMenu(a, e.clientX, e.clientY, c);
   });
   c.addEventListener('pointerdown', (e) => gridTouch.down(e, a.id));
   return c;
@@ -1184,6 +1184,93 @@ function rateMenu(ids) {
     h('div', { class: 'btnrow' }, h('span', { style: 'flex:1' }), h('button', { onclick: () => modal(null) }, 'Schließen')));
   modal([box]);
 }
+
+// ---------------------------------------------------------------- right click on a photo (mouse)
+function closePhotoMenu() {
+  $('#photo-menu')?.remove();
+  $$('#grid .cell.ctx').forEach((c) => c.classList.remove('ctx'));
+}
+/** The menu of a photo: for the whole selection when it was opened on a selected photo, else for this
+ *  one only - the selection itself stays as it is. In the viewer (c = null): the photo shown. */
+function openPhotoMenu(a, x, y, c = null) {
+  closePhotoMenu();
+  const viewer = S.view === 'viewer';
+  const ids = !viewer && S.sel.has(a.id) ? [...S.sel] : [a.id], n = ids.length, one = n === 1;
+  const items = ids.map((i) => (i === a.id ? a : S.lib.items.find((q) => q.id === i))).filter(Boolean);
+  const photos = items.filter((q) => !q.video).length;
+  const drafts = viewer ? [] : items.filter((q) => q.draft).map((q) => q.id);
+  (c ? (one ? [c] : $$('#grid .cell.picked')) : []).forEach((q) => q.classList.add('ctx'));
+  const menu = h('div', { id: 'photo-menu', class: 'menu photo-menu', role: 'menu', oncontextmenu: (e) => e.preventDefault() });
+  const add = (key, label, fn, { on = true, cls = '', hint = '' } = {}) => on && menu.append(
+    h('button', { role: 'menuitem', 'data-do': key, class: cls, onclick: () => { closePhotoMenu(); fn(); } }, label, hint ? h('kbd', {}, hint) : null));
+  const line = () => { if (menu.lastElementChild && menu.lastElementChild.tagName !== 'HR') menu.append(h('hr')); };
+  /** the photos without the videos */
+  const ph = (what, fn, min = 1) => () => { const p = photoIds(ids, what); if (p.length >= min) fn(p); };
+  const set = (patch) => { closePhotoMenu(); setFlags(ids, patch); };
+  menu.append(h('div', { class: 'menu-title' }, one ? a.name || 'Foto' : `${n} ausgewählte Fotos`));
+  const stars = Math.max(0, one ? a.rating || 0 : 0);
+  menu.append(h('div', { class: 'pm-rate' },
+    ...[1, 2, 3, 4, 5].map((k) => h('button', { class: 'star' + (stars >= k ? ' on' : ''), 'data-do': `star${k}`, title: `${k} ${k === 1 ? 'Stern' : 'Sterne'}`, onclick: () => set({ rating: one && a.rating === k ? null : k }) }, '★')),
+    h('button', { class: 'flag fav' + (one && a.favorite ? ' on' : ''), 'data-do': 'fav', title: 'Favorit', onclick: () => set({ favorite: !(one ? a.favorite : items.every((q) => q.favorite)) }) }, '♥'),
+    h('button', { class: 'flag rej' + (one && a.rating === -1 ? ' on' : ''), 'data-do': 'reject', title: 'Ablehnen', onclick: () => set({ rating: one && a.rating === -1 ? null : -1 }) }, '✕')));
+  line();
+  add('view', 'Ansehen', () => { S.vFromLib = true; location.hash = `#/view/${a.id}`; }, { on: one && !viewer });
+  add('edit', 'Bearbeiten', () => {
+    if (viewer) editFromViewer();
+    else if (a.video) location.hash = `#/video/${a.id}`;
+    else { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${a.id}`; }
+  }, { on: one });
+  add('auto', 'Auto verbessern…', ph('Auto verbessern', batchAutoDialog), { on: photos > 0 && !viewer });
+  add('denoise', 'Entrauschen…', ph('Entrauschen', denoiseDialog), { on: photos > 0 });
+  add('sync', 'Einstellungen übertragen…', ph('Übertragen', openSync), { on: photos > 0 && !viewer });
+  add('save', drafts.length === 1 ? 'Entwurf speichern' : `${drafts.length} Entwürfe speichern`, () => jobs.add(drafts), { on: drafts.length > 0 });
+  line();
+  add('compare', 'Vergleichen', ph('Vergleichen', compareView, 2), { on: photos > 1 && photos <= 4 });
+  add('merge', 'Zusammenfügen (HDR, Panorama)…', ph('Zusammenfügen', mergeDialog, 2), { on: photos > 1 });
+  add('versions', 'Versionen…', ph('Versionen', versionsDialog), { on: photos > 0 });
+  add('album', 'Zu Album hinzufügen…', () => albumPicker(ids, { onDone: () => { if (ids.some((i) => S.sel.has(i))) setSelecting(false); } }));
+  add('unalbum', 'Aus Album entfernen…', () => takeOutOfAlbum(ids), { on: !!S.lib.albumId && !viewer });
+  add('kw', 'Stichwörter…', () => keywordsDialog(ids));
+  line();
+  add('download', 'Herunterladen', () => h('a', { href: `/api/file/${a.id}`, download: '' }).click(), { on: one });
+  add('export', 'Exportieren…', ph('Exportieren', exportDialog), { on: photos > 0 });
+  add('print', 'Drucken…', ph('Drucken', (p) => printDialog(p)), { on: photos > 0 });
+  add('exif', 'Aufnahmedaten (EXIF)', () => showExif(a.id), { on: one });
+  add('immich', 'In Immich öffnen ↗', () => window.open(`${S.status.publicUrl}/photos/${a.id}`, '_blank', 'noopener'), { on: one && !!S.status?.publicUrl });
+  if (!viewer) {
+    line();
+    add('select', 'Auswählen', () => pickCell(a.id, false), { on: !S.sel.has(a.id), hint: 'Strg + Klick' });
+    add('unselect', 'Auswahl aufheben', () => setSelecting(false), { on: S.sel.size > 0 });
+    add('delete', 'Löschen…', () => deletePhotosDialog(ids), { cls: 'warn-item' });
+  }
+  if (menu.lastElementChild.tagName === 'HR') menu.lastElementChild.remove();
+  document.body.append(menu);
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  menu.tabIndex = -1; menu.focus({ preventScroll: true });
+  menu.addEventListener('keydown', (e) => { // (not the shortcuts of the library behind it)
+    e.stopPropagation();
+    const bs = [...menu.querySelectorAll('button[role=menuitem]')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') bs[(i + 1) % bs.length].focus();
+    else if (e.key === 'ArrowUp') bs[(i <= 0 ? bs.length : i) - 1].focus();
+    else if (e.key === 'Escape') closePhotoMenu();
+    else return;
+    e.preventDefault();
+  });
+}
+// a click beside the menu only closes it: it does not open the photo under it
+let menuShut = false;
+document.addEventListener('pointerdown', (e) => {
+  menuShut = false;
+  if (!$('#photo-menu') || e.target.closest('#photo-menu')) return;
+  closePhotoMenu();
+  menuShut = e.button === 0 && !!e.target.closest('#grid .cell');
+}, true);
+document.addEventListener('click', (e) => { if (menuShut) { menuShut = false; e.stopPropagation(); e.preventDefault(); } }, true);
+addEventListener('hashchange', closePhotoMenu);
+addEventListener('resize', closePhotoMenu);
+addEventListener('blur', closePhotoMenu);
+addEventListener('wheel', (e) => { if (!e.target.closest?.('#photo-menu')) closePhotoMenu(); }, { passive: true });
 
 const PIN = '<svg viewBox="0 0 24 24"><path d="M12 22s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 const PIN_OFF = '<svg viewBox="0 0 24 24"><path d="M12 22s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12z"/><path d="M3 3l18 18"/></svg>';
@@ -1472,8 +1559,9 @@ new ResizeObserver(() => {
 }).observe($('#sel-bar'));
 $('#sel-album').addEventListener('click', () => albumPicker([...S.sel], { onDone: () => setSelecting(false) }));
 // inside an album: take the selected photos out of it (with their stacks and versions); nothing is deleted
-$('#sel-unalbum').addEventListener('click', async () => {
-  const albumId = S.lib.albumId, ids = [...S.sel];
+$('#sel-unalbum').addEventListener('click', () => takeOutOfAlbum([...S.sel]));
+async function takeOutOfAlbum(ids) {
+  const albumId = S.lib.albumId;
   if (!albumId || !ids.length) return;
   const name = (S.albums || []).find((a) => a.id === albumId)?.name || 'diesem Album';
   const n = ids.length;
@@ -1485,7 +1573,7 @@ $('#sel-unalbum').addEventListener('click', async () => {
     S.lib.stale = true;
     if (S.lib.albumId === albumId) loadGrid(true);
   } catch (e) { toast('Entfernen: ' + e.message, { error: true }); }
-});
+}
 
 async function renderAlbums() {
   const body = $('#album-body');
@@ -2916,6 +3004,12 @@ $('#v-prev').addEventListener('click', () => vGo(-1));
 $('#v-next').addEventListener('click', () => vGo(1));
 $('#btn-view-edit').addEventListener('click', editFromViewer);
 $('#v-btn-info').addEventListener('click', () => togglePhotoInfo());
+vStage.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('button, input, .v-vers')) return;
+  e.preventDefault();
+  if (e.pointerType === 'touch' || performance.now() - (V.touchT || 0) < 1500 || !S.vid || !S.vAsset) return;
+  openPhotoMenu({ ...S.vAsset, id: S.vid }, e.clientX, e.clientY);
+});
 $('#v-btn-dl').addEventListener('click', downloadShown);
 $('#v-btn-print').addEventListener('click', printCurrent);
 $('#v-btn-exif').addEventListener('click', () => showExif(S.vid));
