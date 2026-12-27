@@ -76,6 +76,12 @@ let dn = await dngsOf(cr2.id);
 ok(dn.length === 1 && dn[0].originalFileName === 'IMG_0001-Enhanced-NR.dng' && t.open[0] === dn[0].id, 'a new DNG over the original');
 let st = await state();
 ok(Object.values(st.stacks).some((s) => s.primaryAssetId === dn[0].id && s.assets.includes(cr2.id)), 'stacked on top');
+// the editor goes to it by itself, the original is left without the automatic
+await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, dn[0].id, { timeout: 60000 }).catch(() => {});
+ok(await page.evaluate(() => window.__darkroom.id) === dn[0].id, 'the editor shows the denoised DNG when it is ready');
+await page.waitForTimeout(1500);
+ok(!(await (await fetch(`${base}/api/asset/${cr2.id}`)).json()).draft, 'the original keeps no draft with the automatic');
+ok(await page.evaluate(() => window.__darkroom.recipe.exposure) !== 0, 'the automatic is on the picture shown');
 let a = await (await fetch(`${base}/api/asset/${dn[0].id}`)).json();
 ok(a.draft && a.draft.exposure !== 0 && a.draft.nr?.luma === 0, `the automatic is on the DNG (draft exposure ${a.draft?.exposure}, manual NR off)`);
 // on the DNG itself nothing is offered
@@ -84,12 +90,25 @@ await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id
 await page.evaluate((p) => window.__darkroomAuto.autoTone(p, { force: true }), saved);
 await page.waitForTimeout(2500);
 ok(!(await page.$('#toast:not(.hidden) .toast-act')), 'no offer on the denoised DNG');
-// on the original again: its DNG is offered to open
+// on the original again (now with a crop): the editor goes to its DNG and applies the automatic there
 await page.goto(`${base}/#/edit/${cr2.id}`);
 await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, cr2.id);
-await page.evaluate((p) => window.__darkroomAuto.autoTone(p, { force: true }), saved);
-await page.waitForSelector('#toast:not(.hidden) .toast-act', { timeout: 30000 });
-ok(/schon KI-entrauscht/.test(await page.textContent('#toast')), 'already denoised: ' + (await page.textContent('#toast')).slice(0, 70));
+await fetch(`${base}/api/draft/${dn[0].id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: null }) });
+await page.evaluate((p) => { window.__darkroom.recipe.geometry.crop = [0.1, 0.1, 0.9, 0.9]; window.__darkroomAuto.autoTone(p, { force: true }); }, saved);
+await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, dn[0].id, { timeout: 60000 }).catch(() => {});
+ok(await page.evaluate(() => window.__darkroom.id) === dn[0].id, 'already denoised: the editor changes to that version');
+await page.waitForFunction(() => /entrauschte Fassung/.test(document.querySelector('#toast:not(.hidden)')?.textContent || ''), null, { timeout: 60000 }).catch(() => {});
+const onDn = await page.evaluate(() => { const r = window.__darkroom.recipe; return { ex: r.exposure, crop: r.geometry.crop, label: window.__darkroom.history.at(-1).label }; });
+ok(onDn.ex !== 0 && /^Auto \(/.test(onDn.label), 'the automatic is applied there: ' + JSON.stringify(onDn));
+ok(onDn.crop[0] === 0.1, 'the crop came along');
+await page.waitForTimeout(1500);
+const od = (await (await fetch(`${base}/api/asset/${cr2.id}`)).json()).draft;
+ok(od && od.exposure === 0 && od.geometry.crop[0] === 0.1, `the original: its crop, not the automatic (exposure ${od?.exposure})`);
+await page.click('#toast .toast-act');
+await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, cr2.id, { timeout: 30000 });
+ok(true, '"Zum Original" leads back');
+await fetch(`${base}/api/draft/${cr2.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: null }) });
+await page.goto('about:blank');
 
 // 4. "Auto verbessern" for many photos: denoise first where the profile says so
 const job = await post('/api/auto/batch', { ids: [cr2.id, nef.id, jpg.id], names: {}, profile: saved, save: false, size: 2048 });

@@ -1794,9 +1794,10 @@ async function openSync(ids) {
 /** Runs the automatic (with an auto profile, AI masks included) on each photo in
  *  turn, on the server (see runBatchAuto). */
 function batchAutoDialog(ids) {
-  const profs = allAutoProfiles();
+  const want = allAutoProfiles().find((p) => p.id === settings.autoBatch) || activeAutoProfile(); // (settings: "Auto-Profil für mehrere Fotos")
+  const profs = shownAutoProfiles(want.id);
   const sel = h('select', { id: 'bauto-profile' }, ...profs.map((p) => h('option', { value: p.id }, p.name || 'Standard')));
-  sel.value = activeAutoProfile().id;
+  sel.value = want.id;
   const nrHint = () => { const p = profs.find((x) => x.id === sel.value); const el = $('#bauto-nr-hint'); if (el) el.hidden = !p || !['detect', 'iso'].includes(p.nr); };
   sel.addEventListener('change', nrHint);
   setTimeout(nrHint);
@@ -1805,7 +1806,7 @@ function batchAutoDialog(ids) {
   const go = h('button', { class: 'primary', id: 'bauto-go', onclick: () => {
     modal(null);
     setSelecting(false);
-    runBatchAuto(ids, profs.find((p) => p.id === sel.value) || activeAutoProfile(), save.checked);
+    runBatchAuto(ids, profs.find((p) => p.id === sel.value) || want, save.checked);
   } }, 'Starten');
   modal([
     h('h3', {}, `Auto verbessern (${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'})`),
@@ -1830,12 +1831,13 @@ const until = async (fn, ms) => {
 /** Auto for many photos runs on the server (app/auto.py: the same steps and numbers as the Auto
  *  button here); the app may be closed meanwhile. Progress, cancel and the photos it works on
  *  come with the task list (GET /api/tasks). */
-async function runBatchAuto(ids, prof, save) {
+async function runBatchAuto(ids, prof, save, quiet = false) {
   const names = Object.fromEntries(ids.map((id) => [id, S.lib.items.find((a) => a.id === id)?.name || '']));
   try {
-    await api('/api/auto/batch', { method: 'POST', json: { ids, names, profile: prof, save, size: previewSize(), format: settings.format, quality: settings.quality, stack: settings.stack } });
-    toast(`Auto verbessern: ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'} – läuft auf dem Server, Fortschritt oben in den Aufgaben.`, { ms: 4000 });
-  } catch (e) { toast('Auto verbessern: ' + e.message, { error: true }); }
+    const job = await api('/api/auto/batch', { method: 'POST', json: { ids, names, profile: prof, save, size: previewSize(), format: settings.format, quality: settings.quality, stack: settings.stack } });
+    if (!quiet) toast(`Auto verbessern: ${ids.length} ${ids.length === 1 ? 'Foto' : 'Fotos'} – läuft auf dem Server, Fortschritt oben in den Aufgaben.`, { ms: 4000 });
+    return job;
+  } catch (e) { toast('Auto verbessern: ' + e.message, { error: true }); return null; }
 }
 /** a photo the server's automatic is working on right now */
 const autoOn = (id) => tasks.server.some((t) => t.kind === 'auto' && t.state === 'running' && (t.assets || []).includes(id));
@@ -1979,6 +1981,7 @@ const tasks = {
     }
     this.server = list;
     this.render();
+    nrDone(list);
     this.schedule();
   },
   async refresh() {
@@ -2283,6 +2286,7 @@ async function openAsset(id) {
     filmstrip.render();
     endPeek();
     if (note) toast(note);
+    if (nrNext?.id === id) nrOpened(ctx);
     setTimeout(() => { if (S.id === id) { prefetchNext(); preloadPeeks(); } }, 500);
   } catch (e) {
     endPeek();
@@ -3729,15 +3733,23 @@ const presetLabel = (i = S.info) => ({ AAE: 'AAE', 'XMP+AAE': 'XMP/AAE' }[i?.pre
 function baseRecipe() {
   return targetVersion()?.recipe || (!(S.info?.versions || []).length && S.info?.preset) || null;
 }
-function isUnchanged() {
+function isUnchanged(rec = S.recipe) {
   const base = baseRecipe();
-  return JSON.stringify(base ? mergeRecipe(base, S.mode) : defaultRecipe(S.mode)) === JSON.stringify(S.recipe);
+  return JSON.stringify(base ? mergeRecipe(base, S.mode) : defaultRecipe(S.mode)) === JSON.stringify(rec);
+}
+/** what is kept as the draft: the recipe - but where the automatic goes to the denoised version (nrGo),
+ *  the original stays as it was before it */
+function draftRecipe() {
+  if (!nrWaits(S.id)) return S.recipe;
+  const r = clone(S.recipe);
+  autoPut(r, S.autoUndo.before);
+  return r;
 }
 function saveDraftNow() {
   if (!S.id || !S.recipe || !S.px) return Promise.resolve();
-  const unchanged = isUnchanged();
+  const rec = draftRecipe(), unchanged = isUnchanged(rec);
   const id = S.id;
-  return api(`/api/draft/${id}`, { method: 'PUT', keepalive: true, json: { recipe: unchanged ? null : S.recipe, editId: S.target } })
+  return api(`/api/draft/${id}`, { method: 'PUT', keepalive: true, json: { recipe: unchanged ? null : rec, editId: S.target } })
     .then(() => markDrafts([id, S.openedVia].filter(Boolean), !unchanged)).catch(() => {});
 }
 const saveDraftSoon = debounce(saveDraftNow, 1200);
@@ -3748,7 +3760,7 @@ function leaveAsset() {
   quickBadge(false);
   if (!S.id || !S.recipe || !S.px || S.saving) return;
   const id = S.id;
-  const dirty = !isUnchanged();
+  const dirty = !isUnchanged(draftRecipe());
   const done = saveDraftNow();
   if (dirty && settings.autosave) {
     S.reload = id; // reopen fresh after the background save
@@ -4763,13 +4775,84 @@ async function nrOffer(p) {
   try { r = await api(`/api/noise/${id}`, { method: 'POST', json: { profile: p, ev: +S.recipe?.exposure || 0, size: previewSize() } }); } catch { return; }
   S.nrCheck = { id, ...r };
   if (S.id !== id || !r.want) return;
-  if (r.have) {
-    actionToast(`${r.why} – dieses Foto ist schon KI-entrauscht.`, 'Entrauschte Fassung öffnen', () => { S.navDir = 1; location.hash = `#/edit/${r.have}`; });
-    return;
-  }
+  if (S.view !== 'develop') return;
+  if (r.have) { nrGo(id, r.have, p); return; } // there is a denoised version: the automatic belongs there
   if (!r.available) { toast(`${r.why} – KI-Entrauschen ist auf diesem Server nicht verfügbar.`, { ms: 5000 }); return; }
-  actionToast(`${r.why}: erst KI-entrauschen? Es entsteht ein neues DNG über dem Original, das diese Automatik bekommt (auf dem Server, im Hintergrund).`,
-    'Entrauschen + Auto', async () => { await saveDraftNow(); runBatchAuto([id], p, false); });
+  actionToast(`${r.why}: erst KI-entrauschen? Es entsteht ein neues DNG über dem Original, das diese Automatik bekommt. Es öffnet sich, sobald es fertig ist.`,
+    'Entrauschen + Auto', async () => {
+      if (S.id !== id || S.view !== 'develop') return;
+      const w = { p, key: null };
+      nrWait.set(id, w);
+      await saveDraftNow(); // (the original as it was before the automatic: the new DNG starts from there)
+      const job = await runBatchAuto([id], p, false, true);
+      if (!job) { nrWait.delete(id); if (S.id === id) saveDraftSoon(); return; }
+      w.key = `auto-${job.id}`;
+      toast('Foto wird entrauscht – die entrauschte Fassung öffnet sich von selbst, wenn sie fertig ist. Du kannst solange weiterarbeiten.', { ms: 7000 });
+      tasks.refresh();
+    }, { ms: 30000 });
+}
+/** The automatic with KI-Entrauschen works on the denoised DNG, not on the original: the editor goes
+ *  there, the original goes back to what it was before. nrWait: originals whose denoised version is on its way */
+const nrWait = new Map(); // original -> { p: profile, key: its task }
+let nrNext = null; // the denoised version being opened: { id, orig, p: automatic still to be applied }
+/** is the automatic's result on this original only shown until its denoised version is there? (not once it was changed by hand) */
+const nrWaits = (id) => nrWait.has(id) && !!S.recipe && S.autoUndo?.id === id && S.autoUndo.target === S.target && autoSnap(S.recipe) === S.autoUndo.after;
+function nrGo(id, to, p) {
+  // nothing of its own on the denoised version yet: it starts with the original's settings
+  let base = null;
+  if (S.recipe) {
+    base = clone(S.recipe);
+    if (S.autoUndo?.id === id) autoPut(base, S.autoUndo.before);
+    if (isUnchanged(base) && !baseRecipe()) base = null;
+  }
+  S.autoRun = (S.autoRun || 0) + 1; // AI masks still loading are for the original
+  nrWait.set(id, { p, key: null });
+  nrNext = { id: to, orig: id, p, base };
+  pre.delete(to);
+  S.lib.stale = true;
+  S.navDir = 1; S.openedVia = null;
+  replaceHash(`#/edit/${to}`); // leaving saves the original's draft (see draftRecipe)
+}
+/** the denoised version is open: the automatic on it, and the way back to the original */
+async function nrOpened(ctx) {
+  const n = nrNext;
+  nrNext = null;
+  nrWait.delete(n.orig);
+  const here = () => S.id === n.id && ctx === S.openToken && S.view === 'develop';
+  if (n.p) {
+    // measured on the real development, not on Immich's preview shown first
+    await until(() => !here() || $('#quick-badge').classList.contains('hidden'), 60000);
+    if (!here()) return;
+    if (n.base && !S.info.draft && !(S.info.versions || []).length) {
+      S.recipe = mergeRecipe({ ...n.base, nr: { luma: 0, color: 0 } }, S.mode);
+      rememberCrop(); local.renderMasks(); local.renderSpots(); refreshControls(); layout(); draw();
+    }
+    autoTone({ ...n.p, nr: 'off' }, { force: true });
+    if (n.p.smart) await S.autoSmartP;
+    if (!here()) return;
+  }
+  actionToast('Das ist jetzt die KI-entrauschte Fassung, mit der Automatik. Das Original ist unverändert.', 'Zum Original', () => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${n.orig}`; }, { ms: 8000 });
+}
+/** denoised versions asked for in the editor that are ready now (called with every task list) */
+function nrDone(list) {
+  for (const [id, w] of [...nrWait]) {
+    const t = w.key && list.find((x) => x.key === w.key);
+    if (!t || t.state === 'running') continue;
+    const to = t.state === 'done' && t.open?.[0], here = S.view === 'develop' && S.id === id;
+    if (!to) { nrWait.delete(id); if (here) saveDraftSoon(); continue; } // failed or cancelled: the automatic stays on the original
+    S.lib.stale = true;
+    if (!here) { nrWait.delete(id); continue; }
+    if (nrWaits(id) && $('#modal').classList.contains('hidden')) {
+      w.key = null;
+      nrNext = { id: to, orig: id, p: null };
+      pre.delete(to);
+      S.navDir = 1; S.openedVia = null;
+      replaceHash(`#/edit/${to}`);
+    } else { // changed by hand meanwhile: not taken away
+      nrWait.delete(id); saveDraftSoon();
+      actionToast('Die KI-entrauschte Fassung ist fertig.', 'Öffnen', () => { S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${to}`; }, { ms: 30000 });
+    }
+  }
 }
 function autoToneMain(p, opts) {
   p = { ...AUTO_DEF, ...p };
@@ -5309,7 +5392,7 @@ const BUILTIN_AUTO = [
   { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140, bokeh: 25 },
   { id: 'bw', name: 'Schwarz-Weiß', builtin: true, tone: 60, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
 ].map((p) => ({ ...AUTO_DEF, ...p }));
-S.autoPresets = { active: null, presets: [] };
+S.autoPresets = { active: null, presets: [], hidden: [] };
 // (tests: the automatic in the browser against the one on the server, tests/autoserver.mjs)
 window.__darkroomAuto = { autoTone: (...a) => autoTone(...a), profiles: () => allAutoProfiles(), AUTO_DEF, AUTO_PARAMS, SCENE_ADJ: () => SCENE_ADJ, SCENE_LABEL: () => SCENE_LABEL,
   setScene: (id, sc) => sceneCache.set(id, sc), smartProfile: (p, sc) => smartProfile(p, sc) };
@@ -5323,11 +5406,14 @@ const allAutoProfiles = () => {
     ...own.filter((q) => !BUILTIN_IDS.has(q.id)).map((q) => ({ ...AUTO_DEF, ...q })),
   ];
 };
+/** the profiles offered for choosing (hidden ones not, except the one in use: keep) */
+const autoHidden = (id) => (S.autoPresets.hidden || []).includes(id);
+const shownAutoProfiles = (keep) => allAutoProfiles().filter((p) => p.id === keep || !autoHidden(p.id));
 function activeAutoProfile() {
   return allAutoProfiles().find((p) => p.id === S.autoPresets.active) || BUILTIN_AUTO[0];
 }
 async function loadAutoPresets() {
-  try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [] }; }
+  try { S.autoPresets = await api('/api/auto-presets'); } catch { S.autoPresets = { active: null, presets: [], hidden: [] }; }
   autoDefault();
   updateAutoButtons();
 }
@@ -5458,7 +5544,7 @@ function openAutoMenu(anchor) {
   const menu = h('div', { id: 'auto-menu', class: 'menu auto-menu', role: 'menu' });
   menu.append(h('div', { class: 'menu-title' }, 'Auto-Profil'));
   const act = activeAutoProfile();
-  for (const p of allAutoProfiles()) {
+  for (const p of shownAutoProfiles(act.id)) {
     const row = h('div', { class: 'ap-row' });
     const b = h('button', { role: 'menuitem', class: 'ap-pick' + (p.id === act.id ? ' current' : ''), 'data-id': p.id, title: 'Auswählen und anwenden',
       onclick: async () => {
@@ -5475,9 +5561,7 @@ function openAutoMenu(anchor) {
         onclick: async () => {
           const orig = BUILTIN_AUTO.find((b) => b.id === p.id);
           if (!confirm(`„${p.name}“ auf die mitgelieferte Fassung „${orig.name}“ zurücksetzen?`)) return;
-          S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
-          await storeAutoPresets();
-          updateAutoButtons();
+          await dropAutoProfile(p);
           openAutoMenu(anchor);
         } }, '↺'));
     }
@@ -5485,18 +5569,94 @@ function openAutoMenu(anchor) {
       row.append(h('button', { class: 'ap-act ap-del', title: 'Löschen', 'aria-label': `${p.name} löschen`,
         onclick: async () => {
           if (!confirm(`Auto-Profil „${p.name}“ löschen?`)) return;
-          S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
-          if (S.autoPresets.active === p.id) S.autoPresets.active = null;
-          await storeAutoPresets();
-          updateAutoButtons();
+          await dropAutoProfile(p);
           openAutoMenu(anchor);
         } }, '✕'));
     }
     menu.append(row);
   }
   menu.append(h('hr'), h('button', { role: 'menuitem', id: 'btn-auto-new', onclick: () => editAutoProfile(null, anchor) }, 'Neues Profil …',
-    h('small', {}, `Ausgehend von „${act.name}“, mit Vorschau am aktuellen Foto`)));
+    h('small', {}, `Ausgehend von „${act.name}“, mit Vorschau am aktuellen Foto`)),
+    h('button', { role: 'menuitem', id: 'btn-auto-manage', onclick: () => {
+      closeAutoMenu();
+      settings.setGroups = { ...(settings.setGroups || {}), auto: true }; storeSettings();
+      openSettings();
+      $('#modal details[data-g=auto]')?.scrollIntoView({ block: 'start' });
+    } }, 'Profile verwalten …', h('small', {}, 'Ausblenden, umbenennen, klonen (Einstellungen)')));
   placeAutoMenu(menu, anchor);
+}
+/** the fields of a profile; draft is changed in place, changed() is called for what a preview shows */
+function autoProfileForm(draft, nameValue, changed = () => {}) {
+  const out = [];
+  const name = h('input', { type: 'text', id: 'ap-name', maxlength: 40, value: nameValue, placeholder: 'Name, z. B. „Landschaft“' });
+  out.push(h('label', { class: 'ap-field' }, h('span', {}, 'Name'), name));
+  const scene = h('input', { type: 'checkbox', id: 'ap-scene', checked: draft.scene !== false });
+  scene.addEventListener('change', () => { draft.scene = scene.checked; changed(); });
+  out.push(h('div', { class: 'ap-group' }, 'Tonwert'));
+  for (const d of AUTO_PARAMS) {
+    if (d.k === 'saturation') out.push(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
+    if (d.group) out.push(h('div', { class: 'ap-group' }, d.group));
+    const r = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, 'data-k': d.k });
+    r.value = String(draft[d.k]);
+    const val = h('span', { class: 'ap-val' });
+    const show = () => { val.textContent = d.pct ? (draft[d.k] ? `${draft[d.k]} %` : 'aus') : d.fmt(+draft[d.k]); };
+    show();
+    const def = AUTO_DEF[d.k];
+    r.addEventListener('input', () => { draft[d.k] = d.step < 1 ? Math.round(+r.value * 100) / 100 : Math.round(+r.value); show(); changed(); });
+    r.addEventListener('dblclick', () => { draft[d.k] = def; r.value = String(def); show(); changed(); });
+    const noAi = d.ai && !aiAvailable(d.ai);
+    out.push(h('label', { class: 'ap-slider' + (d.ai ? ' ap-ai' : ''), title: d.title + ' – Doppelklick: Standard' },
+      h('span', {}, d.label, d.ai ? h('b', { class: 'ap-ki', title: noAi ? 'KI-Modell nicht verfügbar: wird übersprungen' : 'Nutzt KI (braucht beim ersten Mal 1–2 Sekunden)' }, noAi ? 'KI ✕' : 'KI') : ''), r, val));
+  }
+  // KI-Entrauschen first (only in "Auto verbessern" for many photos it runs by itself; in the editor Auto offers it)
+  const sel = (id, opts, val, on) => {
+    const s = h('select', { id }, ...Object.entries(opts).map(([k, v]) => h('option', { value: k }, v)));
+    s.value = String(val);
+    s.addEventListener('change', () => { on(s.value); sync(); });
+    return s;
+  };
+  const nrMode = sel('ap-nr', NR_MODES, draft.nr || 'off', (v) => { draft.nr = v; });
+  const nrLevel = sel('ap-nr-level', NR_LEVELS, draft.nrLevel || 'clear', (v) => { draft.nrLevel = v; });
+  const nrIso = sel('ap-nr-iso', Object.fromEntries(NR_ISOS.map((i) => [i, `ab ISO ${i}`])), draft.nrIso || 3200, (v) => { draft.nrIso = +v; });
+  const nrAmt = h('input', { type: 'range', min: 0, max: 100, step: 5, id: 'ap-nr-strength', value: draft.nrStrength ?? 50 });
+  const nrOut = h('span', { class: 'ap-val' }, String(nrAmt.value));
+  nrAmt.addEventListener('input', () => { draft.nrStrength = +nrAmt.value; nrOut.textContent = nrAmt.value; });
+  const lvRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrLevel);
+  const isoRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrIso);
+  const amtRow = h('label', { class: 'ap-slider', title: 'Wie viel vom Ergebnis des Netzes verwendet wird' }, h('span', {}, 'Stärke'), nrAmt, nrOut);
+  const show = (el, on) => { el.style.display = on ? '' : 'none'; };
+  const sync = () => { show(lvRow, draft.nr === 'detect'); show(isoRow, draft.nr === 'iso'); show(amtRow, draft.nr === 'detect' || draft.nr === 'iso'); };
+  sync();
+  out.push(h('div', { class: 'ap-group' }, 'KI-Entrauschen vorher'),
+    h('label', { class: 'ap-field', title: 'Erzeugt ein neues DNG „…-Enhanced-NR.dng“ über dem Original; die Automatik wird dann darauf angewendet. Im Editor bietet Auto das an, bei „Auto verbessern“ für mehrere Fotos geschieht es von selbst.' },
+      h('span', {}, 'Entrauschen'), nrMode), lvRow, isoRow, amtRow);
+  return { name, els: out };
+}
+/** stores a profile (p: the one being changed, null: a new one); null if the name is missing or taken */
+function putAutoProfile(draft, p, nameEl) {
+  const nm = nameEl.value.trim();
+  if (!nm) { nameEl.focus(); toast('Bitte einen Namen eingeben.', { ms: 1800 }); return null; }
+  if (allAutoProfiles().some((q) => q.name.toLowerCase() === nm.toLowerCase() && q.id !== p?.id)) { nameEl.focus(); toast(`Ein Profil „${nm}“ gibt es schon.`, { ms: 2000 }); return null; }
+  const rec = { ...draft, name: nm, id: p?.id || `u${Date.now().toString(36)}` };
+  delete rec.builtin; delete rec.edited;
+  if (p && S.autoPresets.presets.some((q) => q.id === p.id)) S.autoPresets.presets = S.autoPresets.presets.map((q) => (q.id === p.id ? rec : q));
+  else S.autoPresets.presets.push(rec); // new, or the first change of a built-in profile
+  return rec;
+}
+/** deletes an own profile / puts a built-in one back to the original */
+async function dropAutoProfile(p) {
+  S.autoPresets.presets = S.autoPresets.presets.filter((q) => q.id !== p.id);
+  if (!p.builtin) {
+    S.autoPresets.hidden = (S.autoPresets.hidden || []).filter((x) => x !== p.id);
+    if (S.autoPresets.active === p.id) S.autoPresets.active = null;
+    if (settings.autoBatch === p.id || settings.autoDefault === p.id) {
+      if (settings.autoBatch === p.id) settings.autoBatch = '';
+      if (settings.autoDefault === p.id) settings.autoDefault = 'smart';
+      storeSettings();
+    }
+  }
+  await storeAutoPresets();
+  updateAutoButtons();
 }
 /** create (p = null) or edit a profile (own or built-in); every change is previewed live on the open photo */
 function editAutoProfile(p, anchor) {
@@ -5519,66 +5679,21 @@ function editAutoProfile(p, anchor) {
     clearTimeout(tm);
     tm = setTimeout(() => { if (S.recipe && S.px) autoTone(draft, { force: true, silent: true, before }); }, 120);
   };
-  const name = h('input', { type: 'text', id: 'ap-name', maxlength: 40, value: p ? p.name : '', placeholder: 'Name, z. B. „Landschaft“' });
+  const { name, els } = autoProfileForm(draft, p ? p.name : '', preview);
   const menu = h('div', { id: 'auto-menu', class: 'menu auto-menu ap-edit' });
-  menu.append(h('div', { class: 'menu-title' }, p ? 'Auto-Profil bearbeiten' : 'Neues Auto-Profil'), h('label', { class: 'ap-field' }, h('span', {}, 'Name'), name));
-  const scene = h('input', { type: 'checkbox', id: 'ap-scene', checked: draft.scene !== false });
-  scene.addEventListener('change', () => { draft.scene = scene.checked; preview(); });
-  menu.append(h('div', { class: 'ap-group' }, 'Tonwert'));
-  for (const d of AUTO_PARAMS) {
-    if (d.k === 'saturation') menu.append(h('label', { class: 'ap-check', title: 'Nachtaufnahmen und dunkle Motive bleiben dunkel' }, scene, h('span', {}, 'Nacht- und Low-Key-Fotos erkennen')));
-    if (d.group) menu.append(h('div', { class: 'ap-group' }, d.group));
-    const r = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, 'data-k': d.k });
-    r.value = String(draft[d.k]);
-    const out = h('span', { class: 'ap-val' });
-    const show = () => { out.textContent = d.pct ? (draft[d.k] ? `${draft[d.k]} %` : 'aus') : d.fmt(+draft[d.k]); };
-    show();
-    const def = AUTO_DEF[d.k];
-    r.addEventListener('input', () => { draft[d.k] = d.step < 1 ? Math.round(+r.value * 100) / 100 : Math.round(+r.value); show(); preview(); });
-    r.addEventListener('dblclick', () => { draft[d.k] = def; r.value = String(def); show(); preview(); });
-    const noAi = d.ai && !aiAvailable(d.ai);
-    menu.append(h('label', { class: 'ap-slider' + (d.ai ? ' ap-ai' : ''), title: d.title + ' – Doppelklick: Standard' },
-      h('span', {}, d.label, d.ai ? h('b', { class: 'ap-ki', title: noAi ? 'KI-Modell nicht verfügbar: wird übersprungen' : 'Nutzt KI (braucht beim ersten Mal 1–2 Sekunden)' }, noAi ? 'KI ✕' : 'KI') : ''), r, out));
-  }
-  // KI-Entrauschen first (only in "Auto verbessern" for many photos it runs by itself; in the editor Auto offers it)
-  const sel = (id, opts, val, on) => {
-    const s = h('select', { id }, ...Object.entries(opts).map(([k, v]) => h('option', { value: k }, v)));
-    s.value = String(val);
-    s.addEventListener('change', () => { on(s.value); sync(); });
-    return s;
-  };
-  const nrMode = sel('ap-nr', NR_MODES, draft.nr || 'off', (v) => { draft.nr = v; });
-  const nrLevel = sel('ap-nr-level', NR_LEVELS, draft.nrLevel || 'clear', (v) => { draft.nrLevel = v; });
-  const nrIso = sel('ap-nr-iso', Object.fromEntries(NR_ISOS.map((i) => [i, `ab ISO ${i}`])), draft.nrIso || 3200, (v) => { draft.nrIso = +v; });
-  const nrAmt = h('input', { type: 'range', min: 0, max: 100, step: 5, id: 'ap-nr-strength', value: draft.nrStrength ?? 50 });
-  const nrOut = h('span', { class: 'ap-val' }, String(nrAmt.value));
-  nrAmt.addEventListener('input', () => { draft.nrStrength = +nrAmt.value; nrOut.textContent = nrAmt.value; });
-  const lvRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrLevel);
-  const isoRow = h('label', { class: 'ap-field' }, h('span', {}, 'Wann'), nrIso);
-  const amtRow = h('label', { class: 'ap-slider', title: 'Wie viel vom Ergebnis des Netzes verwendet wird' }, h('span', {}, 'Stärke'), nrAmt, nrOut);
-  const show = (el, on) => { el.style.display = on ? '' : 'none'; };
-  const sync = () => { show(lvRow, draft.nr === 'detect'); show(isoRow, draft.nr === 'iso'); show(amtRow, draft.nr === 'detect' || draft.nr === 'iso'); };
-  sync();
-  menu.append(h('div', { class: 'ap-group' }, 'KI-Entrauschen vorher'),
-    h('label', { class: 'ap-field', title: 'Erzeugt ein neues DNG „…-Enhanced-NR.dng“ über dem Original; die Automatik wird dann darauf angewendet. Im Editor bietet Auto das an, bei „Auto verbessern“ für mehrere Fotos geschieht es von selbst.' },
-      h('span', {}, 'Entrauschen'), nrMode), lvRow, isoRow, amtRow);
+  menu.append(h('div', { class: 'menu-title' }, p ? 'Auto-Profil bearbeiten' : 'Neues Auto-Profil'), ...els);
   menu.append(h('div', { class: 'ap-hint' }, live ? 'Vorschau am aktuellen Foto' : 'Öffne ein Foto, um die Wirkung zu sehen'));
   const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
-    const nm = name.value.trim();
-    if (!nm) { name.focus(); toast('Bitte einen Namen eingeben.', { ms: 1800 }); return; }
-    if (allAutoProfiles().some((q) => q.name.toLowerCase() === nm.toLowerCase() && q.id !== p?.id)) { name.focus(); toast(`Ein Profil „${nm}“ gibt es schon.`, { ms: 2000 }); return; }
+    const rec = putAutoProfile(draft, p, name);
+    if (!rec) return;
     clearTimeout(tm);
-    const rec = { ...draft, name: nm, id: p?.id || `u${Date.now().toString(36)}` };
-    delete rec.builtin; delete rec.edited;
-    if (p && S.autoPresets.presets.some((q) => q.id === p.id)) S.autoPresets.presets = S.autoPresets.presets.map((q) => (q.id === p.id ? rec : q));
-    else S.autoPresets.presets.push(rec); // new, or the first change of a built-in profile
     S.autoPresets.active = rec.id;
     menu.__cancel = null;
     closeAutoMenu(false);
     if (live && S.recipe && S.px) autoTone(rec, { force: true, before });
     updateAutoButtons();
     await storeAutoPresets();
-    toast(`Auto-Profil „${nm}“ gespeichert.`, { ms: 1800 });
+    toast(`Auto-Profil „${rec.name}“ gespeichert.`, { ms: 1800 });
   } }, 'Speichern');
   menu.append(h('div', { class: 'ap-buttons' },
     h('button', { onclick: () => { clearTimeout(tm); closeAutoMenu(true); } }, 'Abbrechen'), save));
@@ -6030,7 +6145,7 @@ const settings = (() => {
 })();
 // settings for every device (kept on the server): editing, effects, saving. The view, thumbnail
 // size, preview size and the prefetching stay per device (phone and computer differ there).
-const SHARED_SETTINGS = ['openIn', 'autoDefault', 'mSheet', 'source', 'aiFx', 'fxContour', 'fxPulse', 'fxFade', 'format', 'quality', 'stack', 'autosave'];
+const SHARED_SETTINGS = ['openIn', 'autoDefault', 'autoBatch', 'mSheet', 'source', 'aiFx', 'fxContour', 'fxPulse', 'fxFade', 'format', 'quality', 'stack', 'autosave'];
 const sharedOf = (o) => JSON.stringify(Object.fromEntries(SHARED_SETTINGS.filter((k) => k in o).map((k) => [k, o[k]])));
 let sharedSent = null;
 const SYNC_KEY = 'darkroom-shared-synced'; // what this device last had in common with the server
@@ -6163,9 +6278,15 @@ function openSettings() {
     h('option', { value: 'viewer' }, 'Ansicht – erst ansehen, dann „Bearbeiten“'),
     h('option', { value: 'editor' }, 'Editor – direkt bearbeiten'));
   oi.value = settings.openIn === 'editor' ? 'editor' : 'viewer';
-  const ad = h('select', { id: 'set-auto-default' }, h('option', { value: 'last' }, 'Zuletzt gewähltes behalten'),
-    ...allAutoProfiles().map((p) => h('option', { value: p.id }, p.name)));
-  ad.value = settings.autoDefault || 'smart';
+  const ad = h('select', { id: 'set-auto-default' }), ab = h('select', { id: 'set-auto-batch' });
+  const fillAuto = () => { // (again whenever the profiles change)
+    for (const [el, val, first] of [[ad, settings.autoDefault || 'smart', ['last', 'Zuletzt gewähltes behalten']], [ab, settings.autoBatch || '', ['', 'Wie im Editor gewählt']]]) {
+      el.replaceChildren(h('option', { value: first[0] }, first[1]), ...shownAutoProfiles(val).map((p) => h('option', { value: p.id }, p.name + (autoHidden(p.id) ? ' (ausgeblendet)' : ''))));
+      el.value = val;
+      if (el.selectedIndex < 0) el.value = el === ad ? 'smart' : '';
+    }
+  };
+  fillAuto();
   const ms = h('select', { id: 'set-msheet' },
     h('option', { value: 'light' }, 'Aufgeklappt (Licht)'),
     h('option', { value: 'closed' }, 'Zugeklappt – nur das Foto'),
@@ -6181,18 +6302,17 @@ function openSettings() {
   const fxC = h('input', { type: 'checkbox', id: 'set-fx-contour', checked: settings.fxContour !== false });
   const fxP = h('input', { type: 'checkbox', id: 'set-fx-pulse', checked: settings.fxPulse !== false });
   const fxF = h('input', { type: 'checkbox', id: 'set-fx-fade', checked: settings.fxFade !== false });
-  if (!ad.value) ad.value = 'smart';
   const apply = () => {
     const before = [settings.libView, settings.memories, settings.libAspect, settings.serverLoad];
     Object.assign(settings, { format: fmt.value, quality: +q.value, stack: st.checked, prefetch: pf.value, autosave: as.checked, preview: pv.value,
-      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, mSheet: ms.value,
+      libView: lv.value, libAspect: asp.checked, memories: mem.checked, serverLoad: sload.checked, source: src.value, openIn: oi.value, autoDefault: ad.value, autoBatch: ab.value, mSheet: ms.value,
       aiFx: afx.value, fxContour: fxC.checked, fxPulse: fxP.checked, fxFade: fxF.checked });
     ql.textContent = q.value; syncQ(); storeSettings();
     if (before[0] !== settings.libView || before[2] !== settings.libAspect) viewChanged(before[0]);
     if (before[1] !== settings.memories) renderMemories();
     if (before[3] !== settings.serverLoad) srvLoad.start();
   };
-  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ms, afx, fxC, fxP, fxF].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
+  [fmt, q, st, lo, pf, as, pv, lv, asp, mem, sload, src, oi, ad, ab, ms, afx, fxC, fxP, fxF].forEach((x) => x.addEventListener(x === q ? 'input' : 'change', apply));
   syncQ();
   // groups that fold away (which are open is kept on this device)
   const open = settings.setGroups || {};
@@ -6211,11 +6331,9 @@ function openSettings() {
         check(asp, 'Fotos im echten Seitenverhältnis', 'Kacheln in Zeilen, nichts wird abgeschnitten. Aus: gleich große, quadratische Kacheln.'),
         check(mem, 'Rückblick „Vor … Jahren“ anzeigen', 'Fotos, die an diesem Tag in früheren Jahren entstanden sind – oben in „Alle Fotos“, einklappbar.'),
         check(sload, 'Server-Auslastung oben anzeigen', 'Kleine CPU- und RAM-Anzeige von Darkroom in der oberen Leiste; Details beim Darüberfahren oder Antippen.')),
-      group('edit', 'Bearbeiten', 'Foto öffnen in, Auto-Profil, Regler, Vorschau, nächstes Foto',
+      group('edit', 'Bearbeiten', 'Foto öffnen in, Regler, Vorschau, nächstes Foto',
         h('div', { class: 'field' }, h('span', {}, 'Foto antippen öffnet'), oi),
         h('div', { class: 'hint' }, 'Beim Wählen eines Fotos in der Bibliothek oder einem Album: erst die Ansicht (Vollbild, dann „Bearbeiten“) oder sofort den Editor.'),
-        h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
-        h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
         h('div', { class: 'field' }, h('span', {}, 'Regler beim Öffnen (Handy)'), ms),
         h('div', { class: 'hint' }, 'Auf dem Handy: ob die Regler unten aufgeklappt sind, wenn du den Editor öffnest, oder erst nur das Foto zu sehen ist (Regler per Tippen auf eine Kategorie).'),
         h('h4', {}, 'Vorschau & Durchblättern'),
@@ -6225,6 +6343,12 @@ function openSettings() {
         h('div', { class: 'hint' }, 'Größe der Bearbeitungsvorschau. Kleiner lädt deutlich schneller (vor allem unterwegs), die 1:1-Ansicht und das Speichern nutzen immer die volle Auflösung.'),
         h('div', { class: 'field' }, h('span', {}, 'Nächstes Foto'), pf),
         h('div', { class: 'hint' }, 'Beim Wechseln zum nächsten Foto wird es schon im Voraus vorbereitet. „Komplett“ lädt auch die Vorschau herunter (je nach Größe ca. 3–12 MB pro Foto) und ist am schnellsten.')),
+      group('auto', 'Auto verbessern', 'Standardprofile, Profile bearbeiten, klonen, ausblenden',
+        h('div', { class: 'field' }, h('span', {}, 'Auto-Profil beim Öffnen'), ad),
+        h('div', { class: 'hint' }, 'Mit diesem Profil startet „Auto“ jedes Mal, wenn du den Editor öffnest. Ein anderes Profil, das du im Editor wählst, gilt bis du ihn verlässt.'),
+        h('div', { class: 'field' }, h('span', {}, 'Für mehrere Fotos'), ab),
+        h('div', { class: 'hint' }, 'Dieses Profil ist vorgewählt, wenn du in der Bibliothek Fotos auswählst und „Auto verbessern…“ startest. Du kannst dort jedes Mal ein anderes nehmen.'),
+        autoProfilesBox(fillAuto)),
       group('fx', 'Effekte', 'während die KI arbeitet, Konturen, Fokus, Überblenden',
         h('div', { class: 'field' }, h('span', {}, 'Während die KI arbeitet'), afx),
         h('div', { class: 'hint' }, 'Über dem Foto, solange Motiv, Himmel oder Tiefe erkannt werden und die Automatik arbeitet.'),
@@ -6250,7 +6374,7 @@ function openSettings() {
       group('backup', 'Sicherung', 'Entwürfe, Vorgaben, Einstellungen – automatisch, Export, Import',
         backupSettingsBox()),
       group('about', 'Über', `Version ${updates.version || '?'}`,
-        h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · „Bearbeiten“ (außer Vorschaugröße und nächstes Foto), „Effekte“, „Speichern“, „KI“ und „Server“ gelten für alle Geräte; Ansicht, Kachel- und Vorschaugröße für dieses Gerät.`),
+        h('div', { class: 'hint' }, `Darkroom-Version ${updates.version || '?'} · „Bearbeiten“ (außer Vorschaugröße und nächstes Foto), „Auto verbessern“, „Effekte“, „Speichern“, „KI“ und „Server“ gelten für alle Geräte; Ansicht, Kachel- und Vorschaugröße für dieses Gerät.`),
         h('div', { class: 'hint', id: 'about' }, 'Darkroom for Immich – freie Software unter der ',
           h('a', { href: 'https://www.gnu.org/licenses/agpl-3.0.html', target: '_blank', rel: 'noopener' }, 'GNU AGPL-3.0'), ' · ',
           h('a', { href: S.status?.source || 'https://github.com/schgucke87/darkroom-for-immich', target: '_blank', rel: 'noopener' }, 'Quellcode'),
@@ -6259,6 +6383,89 @@ function openSettings() {
   ], { size: 'wide' });
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/** settings: all auto profiles - edit, rename, clone, hide, delete / reset, create. changed(): the profiles are different now */
+function autoProfilesBox(changed) {
+  const box = h('div', { class: 'ap-box', id: 'ap-box' });
+  const store = async () => { await storeAutoPresets(); updateAutoButtons(); changed(); };
+  const unusedName = (nm) => {
+    const taken = new Set(allAutoProfiles().map((q) => q.name.toLowerCase()));
+    for (let i = 1; ; i++) {
+      const end = i === 1 ? ' (Kopie)' : ` (Kopie ${i})`, x = nm.slice(0, 40 - end.length) + end;
+      if (!taken.has(x.toLowerCase())) return x;
+    }
+  };
+  /** the list; renaming: id of the profile whose name is being typed */
+  function list(renaming = null) {
+    const rows = allAutoProfiles().map((p) => {
+      const off = autoHidden(p.id);
+      const act = (label, title, cls, fn) => h('button', { class: `small ${cls}`, title, 'aria-label': `${p.name}: ${label}`, onclick: fn }, label);
+      let head;
+      if (renaming === p.id) {
+        const inp = h('input', { type: 'text', maxlength: 40, value: p.name, class: 'ap-rename-in', 'aria-label': 'Neuer Name' });
+        const done = async () => { if (!putAutoProfile(p, p, inp)) return; list(); await store(); };
+        inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') done(); if (e.key === 'Escape') list(); });
+        return h('div', { class: 'ap-item', 'data-id': p.id }, h('div', { class: 'ap-name' }, inp),
+          h('div', { class: 'ap-tools' }, h('button', { class: 'small', onclick: () => list() }, 'Abbrechen'), h('button', { class: 'small primary ap-rename-ok', onclick: done }, 'Übernehmen')));
+      }
+      head = h('div', { class: 'ap-name' }, p.name, h('small', { title: autoSummary(p) }, [off ? 'ausgeblendet' : '', p.builtin ? (p.edited ? 'mitgeliefert, geändert' : 'mitgeliefert') : 'eigenes', autoSummary(p)].filter(Boolean).join(' · ')));
+      return h('div', { class: 'ap-item' + (off ? ' off' : ''), 'data-id': p.id }, head, h('div', { class: 'ap-tools' },
+        act('Bearbeiten', 'Alle Werte dieses Profils ändern', 'ap-t-edit', () => form(p)),
+        act('Umbenennen', 'Namen ändern', 'ap-t-rename', () => list(p.id)),
+        act('Klonen', 'Kopie als eigenes Profil anlegen', 'ap-t-clone', async () => {
+          const rec = putAutoProfile(p, null, { value: unusedName(p.name), focus() {} });
+          if (!rec) return;
+          list(rec.id); // (name it right away)
+          await store();
+        }),
+        act(off ? 'Einblenden' : 'Ausblenden', off ? 'Wieder zur Auswahl anbieten' : 'In den Auswahllisten nicht mehr anbieten', 'ap-t-hide', async () => {
+          if (!off && shownAutoProfiles().length < 2) { toast('Mindestens ein Profil bleibt sichtbar.', { ms: 2500 }); return; }
+          S.autoPresets.hidden = off ? S.autoPresets.hidden.filter((x) => x !== p.id) : [...(S.autoPresets.hidden || []), p.id];
+          list();
+          await store();
+        }),
+        p.builtin ? (p.edited ? act('Zurücksetzen', 'Auf die mitgelieferte Fassung zurücksetzen', 'ap-t-reset', async () => {
+          if (!confirm(`„${p.name}“ auf die mitgelieferte Fassung „${BUILTIN_AUTO.find((b) => b.id === p.id).name}“ zurücksetzen?`)) return;
+          await dropAutoProfile(p); list(); changed();
+        }) : null) : act('Löschen', 'Dieses eigene Profil löschen', 'ap-t-del', async () => {
+          if (!confirm(`Auto-Profil „${p.name}“ löschen?`)) return;
+          await dropAutoProfile(p); list(); changed();
+        })));
+    });
+    box.replaceChildren(h('h4', {}, 'Profile'),
+      h('div', { class: 'hint' }, 'Ausgeblendete Profile fehlen in den Auswahllisten, bleiben aber erhalten. Mit Vorschau am Foto bearbeitest du ein Profil im Editor über den Pfeil neben „Auto verbessern“.'),
+      h('div', { class: 'ap-list' }, ...rows), h('button', { class: 'small', id: 'ap-new', onclick: () => form(null) }, '＋ Neues Profil'));
+    const inp = box.querySelector('.ap-rename-in');
+    if (inp) { setTimeout(() => { inp.focus(); inp.select(); }); }
+  }
+  function form(p) {
+    closeAutoMenu(); // (the same fields there)
+    const draft = { ...AUTO_DEF, ...(p || {}) };
+    const { name, els } = autoProfileForm(draft, p ? p.name : '');
+    const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
+      const rec = putAutoProfile(draft, p, name);
+      if (!rec) return;
+      list();
+      await store();
+      toast(`Auto-Profil „${rec.name}“ gespeichert.`, { ms: 1800 });
+    } }, 'Speichern');
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') save.click(); });
+    box.replaceChildren(h('h4', {}, p ? `Profil „${p.name}“ bearbeiten` : 'Neues Profil'),
+      h('div', { class: 'ap-form' }, ...els, h('div', { class: 'ap-buttons' }, h('button', { onclick: () => list() }, 'Abbrechen'), save)));
+    box.scrollIntoView({ block: 'start' });
+    if (!p) name.focus();
+  }
+  list();
+  // (profiles changed on another device meanwhile)
+  const asked = JSON.stringify(S.autoPresets);
+  api('/api/auto-presets').then((d) => {
+    if (JSON.stringify(S.autoPresets) !== asked) return; // changed here meanwhile: this is newer
+    if (JSON.stringify([d.presets, d.hidden]) === JSON.stringify([S.autoPresets.presets, S.autoPresets.hidden || []]) || box.querySelector('.ap-form, .ap-rename-in')) return;
+    S.autoPresets.presets = d.presets; S.autoPresets.hidden = d.hidden;
+    list(); changed(); updateAutoButtons();
+  }).catch(() => {});
+  return box;
+}
 
 /** settings: push notifications on this device (app/notify.py): when all background tasks are
  *  done, or for each one; needs HTTPS and the browser's permission */

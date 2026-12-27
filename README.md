@@ -137,9 +137,12 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   (zusätzlich Hintergrund unscharf, Unschärfe 25), *Schwarz-Weiß* oder eigene Profile
   mit selbst gewähltem Namen. Auch die mitgelieferten Profile lassen sich mit ✎ bearbeiten und
   umbenennen; ↺ setzt sie auf die mitgelieferte Fassung zurück. Mit welchem Profil „Auto“ jedes
-  Mal startet, wenn du den Editor öffnest, steht unter Einstellungen → Bearbeiten → „Auto-Profil
+  Mal startet, wenn du den Editor öffnest, steht unter Einstellungen → Auto verbessern → „Auto-Profil
   beim Öffnen“ (Standard: *KI-Automatik*; „Zuletzt gewähltes behalten“ merkt sich die letzte Wahl).
-  Darunter, für das Handy: „Regler beim Öffnen“ – aufgeklappt (Licht), zugeklappt (nur das Foto)
+  Darunter „Für mehrere Fotos“: das Profil, das bei „Auto verbessern…“ für eine Auswahl vorgewählt ist.
+  Dort steht auch die **Profilverwaltung**: Profile bearbeiten, umbenennen, klonen, ausblenden (fehlen
+  dann in den Auswahllisten), neu anlegen und eigene löschen – auch über „Profile verwalten …“ im Profilmenü.
+  Unter Bearbeiten, für das Handy: „Regler beim Öffnen“ – aufgeklappt (Licht), zugeklappt (nur das Foto)
   oder wie zuletzt. Ein Profil legt fest:
   Helligkeit (Verschiebung der Zielhelligkeit in EV), Kontrast (wird zum gefundenen Wert addiert),
   Brillanz (0–100: Lichter/Tiefen als Grundwert),
@@ -163,9 +166,10 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   „deutlich“ ab 1,5, „stark“ ab 2,2. Alternativ zählt nur der ISO-Wert aus den EXIF-Daten.
   Bei **Auto verbessern** für mehrere Fotos geschieht das von selbst (auf dem Server, ein Foto nach
   dem anderen entrauscht; ist schon ein entrauschtes DNG im Stapel, wird es wiederverwendet). Im
-  **Editor** rechnet „Auto“ wie gewohnt sofort; würde das Profil das Foto entrauschen, bietet ein
-  Hinweis „Entrauschen + Auto“ an (läuft dann auf dem Server im Hintergrund) bzw. das schon
-  entrauschte DNG zu öffnen.
+  **Editor** rechnet „Auto“ wie gewohnt sofort; würde das Profil das Foto entrauschen, geht es auf der
+  entrauschten Fassung weiter: Gibt es sie schon, wechselt der Editor dorthin und wendet die Automatik an.
+  Sonst bietet ein Hinweis „Entrauschen + Auto“ an (läuft auf dem Server im Hintergrund), und die neue
+  Fassung öffnet sich, sobald sie fertig ist. Das Original bleibt, wie es vor der Automatik war.
   *Standard* ist an einem von Hand entwickelten Foto abgestimmt: **Brillanz** 50 (Lichter etwa −68,
   Tiefen +48 als Grundwert, Weiß- und Schwarzpunkt holen den vollen Umfang zurück – mehr Zeichnung und
   Leuchten), Dynamik mindestens +20, Sättigung +5, dazu die KI-Masken Himmel (klar: Dunst entfernen,
@@ -1437,7 +1441,7 @@ python tests/parity_check.py /tmp/parity                # Vergleich
 
 `tests/mock_immich.py` ist ein kleiner Immich-Ersatz (API v3.4; mit `MOCK_V4=1` wie v4.0) für End-to-End-Tests
 (`tests/e2e.mjs` am Desktop, `tests/mobile.mjs` mit Handy-Emulation und Touch-Gesten,
-`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/denoiseauto.mjs` für Auto-Profile mit KI-Entrauschen vorher (Profil-Editor, Angebot im Editor, Auto verbessern; Mock mit `DENOISE_MODEL` wie `tests/denoise.mjs`), `tests/noise_level.py` für die Rauschmessung, `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
+`tests/versions.mjs` für Versionen/Duplikate, `tests/batch.mjs` für Entwürfe/Hintergrund-Speichern/Übertragen, `tests/autoprofiles.mjs` für die Verwaltung der Auto-Profile, `tests/batchauto.mjs` für „Auto verbessern“ in der Auswahl (auf dem Server, Aufgabenliste, Schilder auf den Fotos), `tests/denoiseauto.mjs` für Auto-Profile mit KI-Entrauschen vorher (Profil-Editor, Angebot im Editor, Auto verbessern; Mock mit `DENOISE_MODEL` wie `tests/denoise.mjs`), `tests/noise_level.py` für die Rauschmessung, `tests/autoserver.mjs` vergleicht die Server-Automatik mit dem Auto-Knopf im Browser (Regler, Masken, Fokus, Szenen-Profil; mit echten KI-Modellen am aussagekräftigsten), das Warteschlangen-Fenster und das Speichern nacheinander, `tests/touch.mjs` für Touch-Gesten im Desktop-Layout, `tests/geotag.mjs` mit `tests/mock_dawarich.py` für Geotagging, `tests/library.mjs` für Filter und
 Alben, `tests/flags.mjs` für Bewertungen und Clipping, `tests/optics.mjs` für Objektiv/Transformieren,
 `tests/local.mjs` für Masken und Reparieren, `tests/manage.mjs` für Vergleichen, Stichwörter und
 Export, `tests/merge.mjs` für HDR/Panorama (Testmaterial aus `tests/make_merge_set.py`) und
