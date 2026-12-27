@@ -423,7 +423,8 @@ class Loaded:
         with self._dlock:
             if self._lb and self._lb[0] == key:
                 return self._lb[1]
-        lay = E.lens_blur_layer(self.source(recipe)[0], d, recipe)
+        img, maps = self.source(recipe)
+        lay = E.lens_blur_layer(img, d, recipe, maps)
         with self._dlock:
             self._lb = (key, lay)
         return lay
@@ -494,7 +495,7 @@ def gzip_parallel(data: bytes, level: int = 3, chunk: int = 2 << 20) -> bytes:
 
 def _depth_path(asset: dict) -> Path:
     key = asset.get("checksum") or asset["id"]
-    name = hashlib.sha1(f"{key}:depth:1".encode()).hexdigest()[:12]
+    name = hashlib.sha1(f"{key}:depth:2".encode()).hexdigest()[:12]
     return DATA / "depth" / f"{asset['id']}-{name}.png"
 
 

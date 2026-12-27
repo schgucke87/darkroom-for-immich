@@ -99,6 +99,18 @@ const t1 = await tile(recipe);
 const t0 = await tile({ ...recipe, lensBlur: { ...recipe.lensBlur, amount: 0 } });
 ok(diff(t0, t1) > 1, `server render blurs (${diff(t0, t1).toFixed(2)})`);
 ok(diff(t1, p2) < 4, `server render matches the preview (${diff(t1, p2).toFixed(2)} per channel)`);
+// the tone sliders over the blur: preview and server still agree
+await page.evaluate(() => { window.__lbKeep = structuredClone(window.__darkroom.recipe); });
+for (const [n, v] of [['Klarheit', 60], ['Lichter', -80], ['Tiefen', 80]]) {
+  await openPanel(n === 'Klarheit' ? 'Präsenz' : 'Licht');
+  await page.locator('#panels .slider', { hasText: n }).first().locator('input.val').fill(String(v));
+  await page.keyboard.press('Enter');
+}
+await page.waitForTimeout(500);
+const rs = await page.evaluate(() => window.__darkroom.recipe);
+ok(rs.clarity === 60 && rs.highlights === -80 && rs.shadows === 80, 'sliders set');
+const p3 = await pixels(), t3 = await tile(rs);
+ok(diff(t3, p3) < 4, `with clarity, highlights and shadows as well (${diff(t3, p3).toFixed(2)} per channel)`);
 // draft keeps it
 await page.waitForTimeout(1500);
 const dr = await page.evaluate(async (id) => (await (await fetch(`/api/asset/${id}`)).json()).draft, cr2.id);

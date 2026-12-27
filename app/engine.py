@@ -56,6 +56,7 @@ CLARITY_EPS = 0.8  # EV^2: guided filter of the Clarity base
 # long edge at amount 100)
 LB_EDGE = 1024
 LB_MAX = 0.025
+LB_EPS = 0.01  # share of usable samples below which a pixel keeps its own colour
 
 # HSL band centres (Oklab hue, degrees): red orange yellow green aqua blue purple magenta
 HSL_CENTERS = [20.0, 50.0, 100.0, 140.0, 190.0, 250.0, 290.0, 335.0]
@@ -668,13 +669,19 @@ def lens_blur_on(r: dict) -> bool:
     return (r.get("lensBlur") or {}).get("amount", 0) > 0
 
 
+def lb_radius(amount: float) -> float:
+    """largest blur radius as a share of the long edge: about linear at first, twice that at 100"""
+    a = float(amount) / 100.0
+    return LB_MAX * (a + a * a * a)
+
+
 def lb_coc(depth: np.ndarray, lb: dict, L: int) -> np.ndarray:
-    """blur radius in working pixels from the depth (0..1, 1 = near): grows
-    linearly with the disparity distance from the focal range"""
-    max_r = float(lb["amount"]) / 100.0 * LB_MAX * L
+    """signed blur radius in working pixels from the depth (0..1, 1 = near): grows linearly
+    with the disparity distance from the focal range; + behind the focus, - in front of it"""
+    max_r = lb_radius(lb["amount"]) * L
     half = float(lb["range"]) / 100.0 * 0.5
-    dd = np.abs(depth - np.float32(lb["focus"] / 100.0)) - np.float32(half)
-    return (max_r * np.clip(dd / 0.35, 0.0, 1.0)).astype(np.float32)
+    s = np.float32(lb["focus"] / 100.0) - depth
+    return (np.sign(s) * max_r * np.clip((np.abs(s) - np.float32(half)) / 0.35, 0.0, 1.0)).astype(np.float32)
 
 
 def lb_boost(Y: np.ndarray, boost: float) -> np.ndarray:
@@ -682,62 +689,137 @@ def lb_boost(Y: np.ndarray, boost: float) -> np.ndarray:
     return (1.0 + boost / 100.0 * 8.0 * smoothstep(1.0, 4.0, Y)).astype(np.float32)
 
 
-def _disk(r: float) -> np.ndarray:
-    n = int(math.ceil(r + 0.5))
-    y, x = np.mgrid[-n : n + 1, -n : n + 1].astype(np.float32)
-    return np.clip(r + 0.5 - np.hypot(x, y), 0.0, 1.0)
+def lb_profile(boost: float) -> tuple[float, float, float]:
+    """The blur disc fades towards its rim (a hard disc draws outlines around every edge);
+    with "Bokeh-Lichter" it gets a clearer rim, so that lights look like discs.
+    -> (where the fade starts, disc radius per blur radius, mean weight over the disc)"""
+    b = boost / 100.0
+    e0, rs = 0.25 + 0.6 * b, 1.35 - 0.3 * b
+    t = (np.arange(512) + 0.5) / 512
+    return e0, rs, float((2 * t * (1 - smoothstep(e0, 1.0, t))).mean())
 
 
-def lens_blur_layer(img: np.ndarray, depth: np.ndarray, recipe: dict) -> np.ndarray:
+def _lb_kernel(r: float, e0: float, rs: float) -> np.ndarray:
+    R = max(r * rs, 0.6)
+    n = int(math.ceil(R))
+    o = (np.arange(3) - 1) / 3.0  # 3x3 points per pixel
+    g = (np.arange(-n, n + 1)[:, None] + o[None]).ravel()
+    q = np.hypot(g[:, None], g[None]) / R
+    w = (1 - smoothstep(e0, 1.0, q)).reshape(2 * n + 1, 3, 2 * n + 1, 3).mean(axis=(1, 3))
+    return (w / w.sum()).astype(np.float32)
+
+
+def _lb_conv(a: np.ndarray, r: float, e0: float, rs: float) -> np.ndarray:
+    """a averaged over the disc of radius r (large ones on a smaller copy)"""
+    if a.ndim == 3 and a.shape[2] > 4:  # (cv2.resize takes four channels)
+        return np.dstack([_lb_conv(np.ascontiguousarray(a[..., :4]), r, e0, rs), _lb_conv(np.ascontiguousarray(a[..., 4:]), r, e0, rs)])
+    f = 4 if r >= 20 else 2 if r >= 8 else 1
+    if f == 1:
+        return cv2.filter2D(a, -1, _lb_kernel(r, e0, rs), borderType=cv2.BORDER_REPLICATE)
+    h, w = a.shape[:2]
+    s = cv2.resize(a, (max(1, round(w / f)), max(1, round(h / f))), interpolation=cv2.INTER_AREA)
+    s = cv2.filter2D(s, -1, _lb_kernel(r / f, e0, rs), borderType=cv2.BORDER_REPLICATE)
+    return cv2.resize(s, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def lens_blur_layer(img: np.ndarray, depth: np.ndarray, recipe: dict, maps: dict) -> np.ndarray:
     """Background (and foreground) blur from a depth map, like a wide open
-    lens.  Works at the depth map's size (long edge LB_EDGE): returns RGBA with
-    the blurred photo and how much of it to use (alpha); in focus alpha = 0 so
-    the full-resolution photo stays.
+    lens.  Works at the depth map's size (long edge LB_EDGE): returns the
+    blurred photo (RGB), how much of it to use (alpha; in focus 0, the full-resolution photo
+    stays) and the blurred bases of clarity and of highlights / shadows / dehaze (log2): with
+    the sharp ones these sliders would draw the photo's outlines over the blur.
 
-    For each pixel the photo is averaged over a disc of its own blur radius
-    (several radii, interpolated); samples that are sharper than about half that
-    radius do not count, so a subject in focus does not bleed into the blurred
-    background.  shader.js does the same as a gather with mip-mapped samples."""
+    Behind the focus each pixel is averaged over a disc of its own blur radius; sharper samples
+    do not count, nor the seam next to them (the subject's colour is mixed in there).
+    In front of the focus every pixel is spread over its disc, across what lies behind it: a
+    blurred foreground has a soft outline.  shader.js does the same with mip-mapped samples."""
     lb = recipe["lensBlur"]
     lh, lw = depth.shape[:2]
     wk = img if img.shape[:2] == (lh, lw) else cv2.resize(img, (lw, lh), interpolation=cv2.INTER_AREA)
-    wk = np.ascontiguousarray(wk, np.float32)
+    base = [np.exp2(m if m.shape == (lh, lw) else cv2.resize(m, (lw, lh), interpolation=cv2.INTER_LINEAR)) for m in (maps["c"], maps["b"])]
+    wk = np.dstack([wk, *base]).astype(np.float32)
+    C = wk.shape[2]
     d = depth.astype(np.float32) / 255.0 if depth.dtype == np.uint8 else depth.astype(np.float32)
     coc = lb_coc(d, lb, max(lw, lh))
-    wb = lb_boost(wk @ YC, float(lb.get("boost", 0)))
-    top = float(coc.max())
+    boost = float(lb.get("boost", 0))
+    e0, rs, _ = lb_profile(boost)
+    wb = lb_boost(wk[..., :3] @ YC, boost)
+    far, near = np.maximum(coc, 0), np.maximum(-coc, 0)
+
+    # behind the focus
+    ok = cv2.erode(coc, np.ones((5, 5), np.uint8), borderType=cv2.BORDER_REPLICATE)
+    wf = smoothstep(0.25, 1.5, ok) * wb
+    top = float(far.max())
     out = wk.copy()
     prev_r, prev = 0.0, wk
     r = 1.0
     while prev_r < top:
-        k = _disk(r)
-        w = (smoothstep(0.3 * r, 0.6 * r, coc) * wb).astype(np.float32)
-        num = cv2.filter2D(wk * w[..., None], -1, k, borderType=cv2.BORDER_REFLECT)
-        den = cv2.filter2D(w, -1, k, borderType=cv2.BORDER_REFLECT)
-        cur = np.where(den[..., None] > 1e-6, num / np.maximum(den, 1e-6)[..., None], wk)
-        sel = (coc > prev_r) & (coc <= r)
+        w = (smoothstep(0.2 * r, 0.8 * r, far) * wf).astype(np.float32)
+        n = _lb_conv(np.dstack([wk * w[..., None], w]), r, e0, rs)
+        cur = (n[..., :C] + wk * np.float32(LB_EPS)) / (n[..., C:] + np.float32(LB_EPS))
+        sel = (far > prev_r) & (far <= r)
         if r >= top:
-            sel = coc > prev_r
-        t = np.clip((coc - prev_r) / (r - prev_r), 0, 1)[..., None]
+            sel = far > prev_r
+        t = np.clip((far - prev_r) / (r - prev_r), 0, 1)[..., None]
         out = np.where(sel[..., None], prev + (cur - prev) * t, out)
         prev_r, prev = r, cur
-        r *= 1.5
-    a = smoothstep(0.25, 1.5, coc)
-    return np.concatenate([out, a[..., None]], axis=-1).astype(np.float32)
+        r *= 1.4
+    a = cv2.blur(smoothstep(0.25, 1.5, far), (3, 3), borderType=cv2.BORDER_REPLICATE)  # (no stairs along the subject)
+
+    # in front of it: spread, by radius
+    top = float(near.max())
+    if top > 0.25:
+        wn = smoothstep(0.25, 1.5, near)
+        rad = [1.0]
+        while rad[-1] < top:
+            rad.append(rad[-1] * 1.4)
+        lv = np.interp(near, rad, np.arange(len(rad))).astype(np.float32)
+        acc = np.zeros((lh, lw, C + 2), np.float32)
+        for i, r in enumerate(rad):
+            m = np.clip(1 - np.abs(lv - i), 0, 1) * wn
+            if m.any():
+                acc += _lb_conv(np.dstack([wk * (m * wb)[..., None], m * wb, m]), r, e0, rs)
+        nc = acc[..., :C] / np.maximum(acc[..., C:C + 1], 1e-6)
+        an = np.clip(acc[..., C + 1], 0, 1)
+        # what the soft rim lets through where the photo only shows the foreground: its surroundings
+        # (and for the seam around it, where its colour is mixed in)
+        Rn = cv2.dilate(near, np.ones((5, 5), np.uint8), borderType=cv2.BORDER_REPLICATE)
+        wd = smoothstep(0.25, 1.5, Rn)
+        fill, prev = nc, nc
+        prev_r, r = 0.0, 1.0
+        back = 1 - wd
+        while prev_r < top:
+            n = _lb_conv(np.dstack([wk * back[..., None], back]), r, e0, rs)
+            cur = (n[..., :C] + nc * np.float32(LB_EPS)) / (n[..., C:] + np.float32(LB_EPS))
+            sel = ((Rn > prev_r) & (Rn <= r))[..., None]
+            t = np.clip((Rn - prev_r) / (r - prev_r), 0, 1)[..., None]
+            fill = np.where(sel, prev + (cur - prev) * t, fill)
+            prev_r, prev = r, cur
+            r *= 1.4
+        base = out + (fill - out) * (wd * (far <= 0))[..., None]
+        ab = np.maximum(a, wd)
+        al = an + ab * (1 - an)
+        out = (nc * an[..., None] + base * (ab * (1 - an))[..., None]) / np.maximum(al, 1e-6)[..., None]
+        out = np.where(al[..., None] > 1e-4, out, wk)
+        a = al
+    return np.dstack([out[..., :3], a, np.log2(np.maximum(out[..., 3:], 2.0**-20))]).astype(np.float32)
 
 
-def apply_lens_blur(rgb, lt, layer, uv, gain):
+def apply_lens_blur(rgb, lt, lc, lb, layer, uv, gain):
     """mix the blur layer in (sampled at the lens-corrected position)"""
     lh, lw = layer.shape[:2]
     xs = (uv[0] * lw - 0.5).astype(np.float32)
     ys = (uv[1] * lh - 0.5).astype(np.float32)
-    s = cv2.remap(layer, xs, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    rm = lambda m: cv2.remap(np.ascontiguousarray(m), xs, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)  # noqa: E731
+    s, base = rm(layer[..., :4]), rm(layer[..., 4:6])
     b = s[..., :3] if gain is None else s[..., :3] * gain[..., None]
     a = s[..., 3]
     rgb = rgb + (b - rgb) * a[..., None]
     # the texture map follows the blurred photo (no fine detail is left there)
     lt = lt + (np.log2(np.maximum(b @ YC, 2.0**-20)) - lt) * a
-    return rgb.astype(np.float32), lt.astype(np.float32)
+    lc = lc + (base[..., 0] - lc) * a
+    lb = lb + (base[..., 1] - lb) * a
+    return tuple(x.astype(np.float32) for x in (rgb, lt, lc, lb))
 
 
 def sample(img, maps, uvs, gain):
@@ -1135,7 +1217,7 @@ def render(
     if r.get("spots"):
         rgb, lt, lc, lb = apply_spots(img, maps, r["spots"], cu, cv, lctx, rgb, lt, lc, lb, W, H)
     if lblur is not None and lens_blur_on(r):
-        rgb, lt = apply_lens_blur(rgb, lt, lblur, uvs[1], gain)
+        rgb, lt, lc, lb = apply_lens_blur(rgb, lt, lc, lb, lblur, uvs[1], gain)
     loc = local_totals(r, mode, cu, cv, rgb, W, H, uvs[1], ai)
     col = lambda x: x[..., None] if np.ndim(x) else x
     oscale = scale  # output px per source px

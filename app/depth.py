@@ -24,7 +24,7 @@ from . import engine as E
 log = logging.getLogger("darkroom.depth")
 
 MODEL = Path(os.environ.get("DEPTH_MODEL", "/app/models/depth_anything_v2_vits.onnx"))
-NET_EDGE = 518  # the network's training size (multiple of 14)
+NET_EDGE = 770  # long edge the network sees (multiple of 14; trained at 518, but outlines sit closer at this)
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 
@@ -69,6 +69,16 @@ def guided(I: np.ndarray, p: np.ndarray, r: int, eps: float) -> np.ndarray:
     return box(a) * I + box(b)
 
 
+def edges(d: np.ndarray, r: int) -> np.ndarray:
+    """a step from near to far stays a step: the values in between (the network's soft edges)
+    belong to neither and would stand as a half sharp seam around the subject"""
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    lo, hi = cv2.erode(d, k), cv2.dilate(d, k)
+    t = E.smoothstep(0.35, 0.65, (d - lo) / np.maximum(hi - lo, 1e-6))
+    m = E.smoothstep(0.12, 0.25, hi - lo)
+    return (d + (lo + (hi - lo) * t - d) * m).astype(np.float32)
+
+
 def lb_size(w: int, h: int) -> tuple[int, int]:
     """working size of the lens blur (and of the depth map) for a WxH source"""
     s = min(1.0, E.LB_EDGE / max(w, h))
@@ -95,7 +105,8 @@ def estimate(lin: np.ndarray) -> np.ndarray:
     g = cv2.resize(disp, (lw, lh), interpolation=cv2.INTER_AREA) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     r = max(2, round(max(lw, lh) / 160))
     d = guided(g.astype(np.float32), d.astype(np.float32), r, 1e-3)
-    d = cv2.medianBlur(np.clip(d * 255 + 0.5, 0, 255).astype(np.uint8), 3)
+    d = edges(d, max(2, round(max(lw, lh) / 250)))
+    d = cv2.medianBlur(np.clip(d * 255 + 0.5, 0, 255).astype(np.uint8), 5)
     log.info("depth %dx%d in %.1fs", lw, lh, time.time() - t0)
     return d
 
