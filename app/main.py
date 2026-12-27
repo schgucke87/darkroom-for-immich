@@ -3249,6 +3249,46 @@ async def drafts_list():
     return {"count": len(ids), "ids": ids}
 
 
+async def _same_photo(asset_id: str) -> str:
+    """The photo a saved version or a denoised DNG was made from (itself for any other)."""
+    for _ in range(4):
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+        m = meta.get("merged") or {}
+        src = meta.get("sourceId") or ((m.get("sources") or [None])[0] if m.get("kind") == "denoise" else None)
+        if not src or src == asset_id:
+            break
+        asset_id = src
+    return asset_id
+
+
+async def _marks(a: dict, *more: str | None) -> dict:
+    """What a new version of photo `a` takes over: favourite, rating, description, location, tags.
+    Immich puts these only on the picture on top of the stack - a saved version, not the original.
+    So the top counts too if it is the same photo (not another one of a burst), and so do `more`."""
+    top = (a.get("stack") or {}).get("primaryAssetId")
+    if top == a["id"] or (top and top not in more and await _same_photo(top) != await _same_photo(a["id"])):
+        top = None
+    seen = []
+    for i in dict.fromkeys(i for i in (top, *more) if i and i != a["id"]):
+        try:
+            seen.append(await immich.asset(i))
+        except ImmichError as e:
+            if e.status not in (400, 404):
+                raise
+    seen.append(a)
+    fx = [x.get("exifInfo") or {} for x in seen]
+    upd = {}
+    if any(x.get("isFavorite") for x in seen):
+        upd["isFavorite"] = True
+    if text := next((x["description"] for x in fx if (x.get("description") or "").strip()), None):
+        upd["description"] = text
+    if rating := next((x["rating"] for x in fx if x.get("rating")), None):
+        upd["rating"] = rating
+    if place := next((x for x in fx if x.get("latitude") is not None and x.get("longitude") is not None), None):
+        upd |= {"latitude": place["latitude"], "longitude": place["longitude"]}
+    return {"update": upd, "tags": list(dict.fromkeys(t["id"] for x in seen for t in x.get("tags") or []))}
+
+
 async def _original_of(asset_id: str) -> str:
     """A saved edit stands for its original (drafts and recipes live there)."""
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
@@ -4008,20 +4048,15 @@ async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe
             log.warning("%s failed: %s", name, e)
             warnings.append(f"{name}: {e}")
 
-    # albums, favourite, shared links from the original
-    await step("copy", immich.copy_asset(asset_id, new_id))
-    # tags, description and location set in Immich are not in the original file
+    # albums, shared links from the original
+    await step("copy", immich.copy_asset(asset_id, new_id, favorite=False))
+    # favourite, rating, tags, description and location set in Immich are not in the original file
     cur_a = await step("asset read", immich.asset(asset_id)) or a
-    if tids := [t["id"] for t in cur_a.get("tags") or []]:
-        await step("tags", immich.tags_assign(tids, [new_id]))
-    fx = cur_a.get("exifInfo") or {}
-    upd = {"description": fx["description"]} if fx.get("description") else {}
-    if fx.get("rating") is not None:
-        upd["rating"] = fx["rating"]
-    if fx.get("latitude") is not None and fx.get("longitude") is not None:
-        upd |= {"latitude": fx["latitude"], "longitude": fx["longitude"]}
-    if upd:
-        await step("metadata copy", immich.update_asset(new_id, upd))
+    marks = await step("marks", _marks(cur_a, old["editId"] if old else None)) or {}
+    if marks.get("tags"):
+        await step("tags", immich.tags_assign(marks["tags"], [new_id]))
+    if marks.get("update"):
+        await step("metadata copy", immich.update_asset(new_id, marks["update"]))
 
     # stack: newest stacked version on top, original, other stacked versions and
     # former stack mates below. Versions saved "unstacked" stay separate photos.
@@ -4488,7 +4523,9 @@ class Merges:
         new_id = up["id"]
         j.update(newId=new_id, name=name)
         try:
-            await immich.copy_asset(ref["id"], new_id)  # albums, shared links
+            await immich.copy_asset(ref["id"], new_id, favorite=False)  # albums, shared links
+            if any(a.get("isFavorite") for a in assets):
+                await immich.update_asset(new_id, {"isFavorite": True})
             tids = list(dict.fromkeys(t["id"] for a in assets for t in a.get("tags") or []))
             if tids:
                 await immich.tags_assign(tids, [new_id])
@@ -4584,14 +4621,12 @@ async def _denoise_photo_(a: dict, opts: dict, prog, begin) -> tuple[str, str]:
                              metadata=[{"key": META_KEY, "value": {"merged": {"kind": "denoise", "sources": [sid], "savedAt": now, "options": opts}}}])
     new_id = up["id"]
     try:
-        await immich.copy_asset(sid, new_id)
-        if tids := [t["id"] for t in a.get("tags") or []]:
-            await immich.tags_assign(tids, [new_id])
-        upd = {k: rx[k] for k in ("description", "rating") if rx.get(k) not in (None, "")}
-        if rx.get("latitude") is not None and rx.get("longitude") is not None:
-            upd |= {"latitude": rx["latitude"], "longitude": rx["longitude"]}
-        if upd:
-            await immich.update_asset(new_id, upd)
+        await immich.copy_asset(sid, new_id, favorite=False)
+        marks = await _marks(await immich.asset(sid))
+        if marks["tags"]:
+            await immich.tags_assign(marks["tags"], [new_id])
+        if marks["update"]:
+            await immich.update_asset(new_id, marks["update"])
         if opts.get("stack", True):
             # on top of the photo's stack, keeping what is already in it
             mates = []
