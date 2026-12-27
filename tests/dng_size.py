@@ -70,5 +70,17 @@ for mode, lim, lim3, lr in (("lossless", 0.001, 0.001, 0), ("compact", 0.6, 1.2,
     c = MG.read_dng(t)
     ok(make is not None and make.value == "TestCam" and c is not None and np.array_equal(c, b), f"{mode}: camera data added, pixels untouched")
     ok(np.percentile(np.abs(libraw(t) - ref), 99.9) <= lr, f"{mode}: … and still right in LibRaw")
+# tool "Entrauschte DNGs": packed anew, nothing decoded or developed again
+from app import dngsize as DS
+
+ok(DS.packing(plain[:DS.HEAD]) == ("none", True), "recognised: uncompressed")
+for a, m in (("none", "lossless"), ("none", "compact"), ("none", "small"), ("lossless", "compact"), ("compact", "small")):
+    src = MG.write_dng(img, look=look, mode=None if a == "none" else a)
+    new, far, w, h = MG.repack(src, m)
+    b, c = MG.read_dng(src), MG.read_dng(new)
+    ok(DS.packing(new[:DS.HEAD]) == (m, True) and len(new) < len(src) and (w, h) == (W, H) and MG.dng_look(new) == look, f"{a} -> {m}: smaller, camera look kept, recognised")
+    e = np.percentile(np.abs(tone(b) - tone(c)), 99.9)
+    ok((np.allclose(b, c, rtol=1e-6, atol=1e-7) if m == "lossless" else e < (12 if m == "small" else 0.6)) and far < {"lossless": 1e-3, "compact": 0.5, "small": 6}[m], f"{a} -> {m}: difference {e:.2f} of 255, mean {far:.3f}")
+ok(DS.packing(MG.write_dng(img[:50, :50], camera_model="Other Cam"))[1] is False and DS.packing(b"\xff\xd8\xff\xe0 no tiff")[0] is None, "other files are left alone")
 ok(size["small"] < size["compact"] < size["lossless"] < size[None], "sizes: " + str({k: round(v / 1e6, 1) for k, v in size.items()}))
 sys.exit(bool(bad))

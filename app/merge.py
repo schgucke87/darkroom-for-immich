@@ -111,13 +111,18 @@ def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_mod
               look: dict | None = None, mode: str | None = None) -> bytes:
     """`mode`: see DNG_MODES. `look`: the source photo's camera look (look.fit), kept in the
     ImageDescription so the new DNG develops like the photo it came from"""
-    import json
-    import tifffile
-
     lin = np.nan_to_num(lin, nan=0.0, posinf=0.0, neginf=0.0)
     mx = float(np.percentile(lin.max(axis=2), 99.999)) if lin.size else 1.0
     be = math.ceil(math.log2(max(mx, 1.0)) * 100) / 100  # never darker than the reference white
     data = (np.clip(lin / np.float32(2.0**be), 0, 1) * 65535.0 + 0.5).astype(np.uint16)
+    return _dng(data, be, software, camera_model, look, mode)
+
+
+def _dng(data: np.ndarray, be: float, software: str, camera_model: str, look: dict | None, mode: str | None) -> bytes:
+    """16 bit pixels + BaselineExposure -> the file"""
+    import json
+    import tifffile
+
     cm = np.linalg.inv(M2020_XYZ)
     srat = lambda v: (int(round(v * 1_000_000)), 1_000_000)
     cm_vals = [x for v in cm.reshape(-1) for x in srat(v)]
@@ -178,6 +183,37 @@ def read_dng(data: bytes) -> np.ndarray | None:
     if arr.ndim != 3 or arr.shape[2] != 3:
         return None
     return arr.astype(np.float32) * np.float32(2.0**be / white)
+
+
+def repack(data: bytes, mode: str) -> tuple[bytes, float, int, int]:
+    """One of our DNGs with its pixels packed as `mode`, everything about them kept (exposure, camera look).
+    Returns the file, how far it is from the old one as it is seen (mean, of 255), width and height.  Camera data: _exif_into_dng."""
+    import tifffile
+
+    if mode not in DNG_MODES:
+        raise ValueError(mode)
+    with tifffile.TiffFile(io.BytesIO(data)) as tf:
+        p = tf.pages[0]
+        model, be_t = p.tags.get(50708), p.tags.get(50730)
+        if not model or model.value not in CAMERA_MODELS:
+            raise ValueError("kein DNG von Darkroom")
+        be = be_t.value[0] / be_t.value[1] if be_t else 0.0
+        if p.is_tiled:
+            a = _untile(p, tf.filehandle)
+            a *= 65535
+            px = np.rint(a, out=a).astype(np.uint16)
+            del a
+        else:
+            px = p.asarray()
+    if px.dtype != np.uint16 or px.ndim != 3 or px.shape[2] != 3:
+        raise ValueError("unbekannter Aufbau")
+    out = _dng(px, be, "Darkroom for Immich", model.value, dng_look(data), mode)
+    back = read_dng(out)
+    if back is None or back.shape != px.shape:
+        raise ValueError("die neue Datei ließ sich nicht lesen")
+    old = px[::3, ::3].astype(np.float32) * np.float32(2.0**be / 65535)
+    seen = lambda v: np.clip(v, 0, 1) ** (1 / 2.2) * 255
+    return out, float(np.abs(seen(back[::3, ::3]) - seen(old)).mean()), px.shape[1], px.shape[0]
 
 
 def dng_look(data: bytes) -> dict | None:

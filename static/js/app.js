@@ -6841,7 +6841,8 @@ function dngSettingsBox() {
     sel.value = c.dng;
     box.replaceChildren(h('h4', {}, 'Entrauschte DNGs'),
       h('div', { class: 'field' }, h('span', {}, 'Dateigröße'), sel),
-      h('div', { class: 'hint' }, `${HINT[c.dng]} Bei 32 Megapixeln etwa: Kompakt 100 MB, Verlustfrei 140 MB, Klein 20 MB. Gilt für neu entrauschte Fotos.`));
+      h('div', { class: 'hint' }, `${HINT[c.dng]} Bei 32 Megapixeln etwa: Kompakt 100 MB, Verlustfrei 140 MB, Klein 20 MB. Gilt für neu entrauschte Fotos.`),
+      h('div', { class: 'hint' }, h('a', { href: '#/tools/dngsize', id: 'dng-tool', onclick: () => modal(null) }, 'Vorhandene DNGs umwandeln …')));
   };
   api('/api/server/settings').then(fill).catch(() => {});
   return box;

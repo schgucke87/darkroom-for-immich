@@ -39,6 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import engine as E
 from . import lens as LZ
+from . import dngsize as DS
 from . import merge as MG
 from . import denoise as DN
 from . import depth as DP
@@ -1331,6 +1332,13 @@ def _all_tasks() -> list[dict]:
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or (f"{st['done']} von {st['total']}" if st["running"] else f"{len(st.get('items') or [])} gefunden"))
     add("fake-fix", "fix", "Falsche RAWs: Korrigieren", _fakefix["running"], failed=bool(_fakefix.get("failed")), tool="fakeraw",
         progress=frac(_fakefix["done"], _fakefix["total"]), text=f"{_fakefix['done']} von {_fakefix['total']}")
+    st = dng_scan.state
+    add("dng-scan", "scan", "Entrauschte DNGs: Suche", st["running"], failed=bool(st.get("error")), tool="dngsize",
+        progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or (f"{st['done']} von {st['total']}" if st["running"] else f"{len(st.get('items') or [])} gefunden"))
+    st = _dngfix
+    add("dng-fix", "fix", "Entrauschte DNGs: Umwandeln", st["running"], failed=bool(st["failed"]), tool="dngsize", cancel="/api/dngsize/stop" if st["running"] and not st["stop"] else None,
+        progress=frac(st["done"], st["total"]), text=f"{st['done']} von {st['total']}" + (f" · {(st['before'] - st['after']) / 1e9:.1f} GB kleiner".replace(".", ",") if st["converted"] else "")
+        + (f" · {len(st['failed'])} nicht möglich" if st["failed"] else ""))
     st = importer.state
     add("imp-scan", "scan", "Import: Ordner prüfen", st["running"], failed=bool(st.get("error")), tool="import", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Dateien"))
@@ -1348,7 +1356,8 @@ def _all_tasks() -> list[dict]:
 _TASK_STARTS = {"/api/fakeraw/scan": "fake-scan", "/api/fakeraw/fix": "fake-fix", "/api/import/scan": "imp-scan",
                 "/api/import/apply": "imp-apply", "/api/import/refresh-presets": "presets",
                 "/api/rotation/scan": "rot-scan", "/api/rotation/fix": "rot-fix",
-                "/api/duplicates/scan": "dup-scan", "/api/duplicates/fix": "dup-fix", "/api/gaps/scan": "gap-scan"}
+                "/api/duplicates/scan": "dup-scan", "/api/duplicates/fix": "dup-fix", "/api/gaps/scan": "gap-scan",
+                "/api/dngsize/scan": "dng-scan", "/api/dngsize/convert": "dng-fix"}
 
 
 @app.middleware("http")
@@ -4917,6 +4926,31 @@ def _mark_file(data: bytes, ext: str, old_name: str) -> bytes:
         return out
 
 
+async def _take_place(a: dict, new_id: str, meta: dict) -> list[str]:
+    """the same photo as another file: _take_over, then its versions and draft; the old one goes to the trash"""
+    asset_id = a["id"]
+    warnings = await _take_over(a, new_id)
+    for v in (await _live_versions(meta)) if meta else []:
+        try:
+            vm = await immich.get_metadata(v["editId"], META_KEY) or {}
+            await immich.put_metadata(v["editId"], META_KEY, {**vm, "sourceId": new_id})
+        except Exception as e:
+            warnings.append(f"Version {v.get('n') or 1}: {e}")
+    await immich.trash([asset_id])
+    old = _draft_path(asset_id)
+    if old.exists():
+        old.replace(_draft_path(new_id))
+    if asset_id in _edited_cache["ids"]:
+        _edited_cache["ids"].discard(asset_id)
+        _edited_cache["ids"].add(new_id)
+    if meta:
+        cleanup.result = None  # pairs point at the old id
+    _orig_path(a).unlink(missing_ok=True)
+    KINDS.forget(asset_id)
+    _mem.pop(asset_id, None)
+    return warnings
+
+
 async def _fix_fake(asset_id: str) -> dict:
     """Upload the file under its real extension (same image data, nothing is
     recompressed); it takes the old asset's place, which goes to the trash."""
@@ -4951,25 +4985,7 @@ async def _fix_fake(asset_id: str) -> dict:
         new_id = up["id"]
         if up.get("status") == "duplicate" or new_id == asset_id:
             raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
-        warnings = await _take_over(a, new_id)
-        for v in (await _live_versions(meta)) if meta else []:
-            try:
-                vm = await immich.get_metadata(v["editId"], META_KEY) or {}
-                await immich.put_metadata(v["editId"], META_KEY, {**vm, "sourceId": new_id})
-            except Exception as e:
-                warnings.append(f"Version {v.get('n') or 1}: {e}")
-        await immich.trash([asset_id])
-        old = _draft_path(asset_id)
-        if old.exists():
-            old.replace(_draft_path(new_id))
-        if asset_id in _edited_cache["ids"]:
-            _edited_cache["ids"].discard(asset_id)
-            _edited_cache["ids"].add(new_id)
-        if meta:
-            cleanup.result = None  # pairs point at the old id
-        _orig_path(a).unlink(missing_ok=True)
-        KINDS.forget(asset_id)
-        _mem.pop(asset_id, None)
+        warnings = await _take_place(a, new_id, meta)
         log.info("fake RAW %s (%s) -> %s %s", asset_id, kind, new_id, filename)
         return {"id": asset_id, "newId": new_id, "filename": filename, "warnings": warnings}
 
@@ -5014,6 +5030,121 @@ async def fakeraw_fix(body: dict = Body(...)):
     _fakefix.update(running=True, done=0, total=len(ids), fixed=[], failed=[])
     asyncio.create_task(_fix_fakes(ids))
     return {"scan": fake_scan.state, "fix": _fakefix}
+
+
+# ------------------------------------------------------------------ tool "Entrauschte DNGs"
+dng_scan = DS.Scan(DATA)
+_dngfix: dict = {"running": False, "stop": False, "done": 0, "total": 0, "mode": None, "before": 0, "after": 0, "converted": 0, "failed": [], "warnings": []}
+DNG_FAR = {"lossless": 0.01, "compact": 0.5, "small": 6.0}  # mean difference (of 255) that is still all right
+
+
+async def _nr_dngs() -> list[dict]:
+    me, out, page = await _me_id(), [], 1
+    while page:
+        res = (await immich.search_metadata({"originalFileName": "-Enhanced-NR", "type": "IMAGE", "withExif": True, "page": page, "size": 1000})).get("assets") or {}
+        out += [a for a in res.get("items") or [] if (a.get("originalFileName") or "").lower().endswith(".dng") and not a.get("isTrashed")
+                and not (me and a.get("ownerId") not in (None, me))]
+        page = page + 1 if res.get("nextPage") else None
+    return out
+
+
+async def _nr_ours(asset_id: str) -> bool:
+    return ((await immich.get_metadata(asset_id, META_KEY) or {}).get("merged") or {}).get("kind") == "denoise"
+
+
+async def _repack_dng(asset_id: str, mode: str) -> dict:
+    """The same DNG packed smaller takes the old one's place (albums, stack, versions, draft …),
+    which goes to Immich's trash.  Nothing is changed before the new file has proven itself."""
+    async with _export_locks.setdefault(asset_id, asyncio.Lock()):
+        a = await immich.asset(asset_id)
+        name = a.get("originalFileName") or ""
+        if a.get("isTrashed"):
+            raise HTTPException(409, "liegt schon im Papierkorb")
+        if a.get("libraryId"):
+            raise HTTPException(400, "externe Bibliothek – die Datei liegt außerhalb von Immich")
+        meta = await immich.get_metadata(asset_id, META_KEY) or {}
+
+        def work(data):
+            new, far, w, h = MG.repack(data, mode)
+            if far > DNG_FAR[mode]:
+                raise ValueError(f"Die neue Datei weicht zu stark ab ({far:.1f}) – nichts geändert")
+            out = _exif_into_dng(data, name, new, w, h, True, [])
+            if out is new:
+                raise ValueError("Die Kameradaten ließen sich nicht übernehmen – nichts geändert")
+            if len(out) >= len(data):
+                raise ValueError("Die neue Datei wäre nicht kleiner – nichts geändert")
+            E._trim_heap()
+            return out, len(data)
+
+        async with MM.room(MM.pixels(a) * 50 / 2**20, "dng"):
+            out, before = await run_in_threadpool(work, await immich.download_original(asset_id))
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        up = await immich.upload(out, name, "image/x-adobe-dng", file_created_at=a.get("fileCreatedAt") or now,
+                                 file_modified_at=a.get("fileModifiedAt") or now,
+                                 metadata=[{"key": META_KEY, "value": {**meta, "repacked": {"from": asset_id, "mode": mode, "at": now}}}])
+        new_id = up["id"]
+        if up.get("status") == "duplicate" or new_id == asset_id:
+            raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
+        warnings = await _take_place(a, new_id, meta)
+        log.info("DNG %s -> %s %s: %.1f -> %.1f MB", asset_id, new_id, mode, before / 1e6, len(out) / 1e6)
+        return {"id": new_id, "size": len(out), "mode": mode, "before": before, "warnings": warnings}
+
+
+@app.get("/api/dngsize")
+async def dngsize_state():
+    return {"scan": dng_scan.state, "fix": _dngfix, "default": server_cfg()["dng"]}
+
+
+@app.post("/api/dngsize/scan")
+async def dngsize_scan():
+    if _dngfix["running"]:
+        raise HTTPException(409, "Es wird gerade umgewandelt")
+    dng_scan.start(_nr_dngs, immich.head_bytes, _nr_ours)
+    return await dngsize_state()
+
+
+@app.post("/api/dngsize/stop")
+async def dngsize_stop():
+    _dngfix["stop"] = True
+    return await dngsize_state()
+
+
+@app.post("/api/dngsize/convert")
+async def dngsize_convert(body: dict = Body(...)):
+    mode, ids = body.get("mode"), _ids_body(body)
+    if mode not in MG.DNG_MODES:
+        raise HTTPException(400, f"mode: {', '.join(MG.DNG_MODES)}")
+    if _dngfix["running"] or dng_scan.state["running"]:
+        raise HTTPException(409, "Läuft schon")
+    have = {it["id"]: it for it in dng_scan.state["items"]}
+    if any(i not in have for i in ids):
+        raise HTTPException(400, "Diese Dateien wurden nicht gefunden – bitte neu suchen")
+    if any(DS.RANK[have[i]["mode"]] >= DS.RANK[mode] for i in ids):
+        raise HTTPException(400, "Umwandeln geht nur in eine kleinere Stufe")
+    _dngfix.update(running=True, stop=False, done=0, total=len(ids), mode=mode, before=0, after=0, converted=0, failed=[], warnings=[])
+
+    async def run():
+        j = _dngfix
+        try:
+            for i in ids:
+                if j["stop"]:
+                    break
+                try:
+                    r = await _repack_dng(i, mode)
+                    j["before"] += r["before"]
+                    j["after"] += r["size"]
+                    j["converted"] += 1
+                    j["warnings"] += [f"{have[i]['name']}: {w}" for w in r["warnings"]]
+                    dng_scan.replaced(i, {k: r[k] for k in ("id", "size", "mode")})
+                except Exception as e:
+                    log.warning("DNG %s: %s", i, getattr(e, "detail", None) or repr(e))
+                    j["failed"].append({"id": i, "name": have[i]["name"], "error": str(getattr(e, "detail", None) or e)[:300]})
+                j["done"] += 1
+        finally:
+            j["running"] = False
+
+    asyncio.create_task(run())
+    return await dngsize_state()
 
 
 # ------------------------------------------------------------------ cleanup

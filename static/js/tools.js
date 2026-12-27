@@ -443,6 +443,116 @@ export function initTools(ctx) {
     },
   };
 
+  // ------------------------------------------------------------------ tool: denoised DNGs, packed smaller
+  const DNG_KIND = { none: 'Unkomprimiert', lossless: 'Verlustfrei', compact: 'Kompakt', small: 'Klein' };
+  const DNG_RANK = { none: 0, lossless: 1, compact: 2, small: 3 };
+  const DNG_PART = { lossless: 0.7, compact: 0.51, small: 0.1 }; // of 6 bytes per pixel, measured
+  const DNG_HINT = {
+    compact: 'Kein sichtbarer Unterschied, auch bei stark aufgehellten Schatten.',
+    lossless: 'Pixel für Pixel identisch.',
+    small: 'Leichter Verlust: feine Strukturen und stark aufgehellte Schatten werden etwas ungenauer. Zurück in eine größere Stufe geht es nicht.',
+  };
+  const dngTool = {
+    id: 'dngsize',
+    title: 'Entrauschte DNGs',
+    state: { data: null, selected: new Set(), mode: null, timer: null },
+
+    take(d) {
+      const st = this.state;
+      st.data = d;
+      st.mode ||= d.default;
+      const ok = new Set(this.items().map((it) => it.id));
+      st.selected = new Set([...st.selected].filter((id) => ok.has(id)));
+    },
+    async load(refresh) {
+      try { this.take(await api(refresh ? '/api/dngsize/scan' : '/api/dngsize', refresh ? { method: 'POST' } : undefined)); } catch (e) { toast('Entrauschte DNGs: ' + e.message, { error: true }); }
+      this.render();
+      this.poll();
+    },
+    poll() {
+      const st = this.state;
+      clearTimeout(st.timer);
+      if (!st.data || !(st.data.scan.running || st.data.fix.running)) return;
+      st.timer = setTimeout(async () => {
+        if (!this.el?.isConnected) return;
+        const was = st.data.fix.running;
+        try { this.take(await api('/api/dngsize')); } catch { /* next try */ }
+        if (was && !st.data.fix.running) this.fixDone();
+        this.render();
+        this.poll();
+      }, 700);
+    },
+    fixDone() {
+      const f = this.state.data.fix;
+      toast(`${f.converted} ${f.converted === 1 ? 'DNG' : 'DNGs'} umgewandelt, ${fmtBytes(f.before - f.after)} kleiner.` + (f.failed.length ? ` ${f.failed.length} nicht möglich: ${f.failed[0].error}` : '')
+        + (f.warnings.length ? ` Hinweis: ${f.warnings[0]}` : ''), { error: !!f.failed.length, ms: 9000 });
+    },
+    /** only those that get smaller */
+    items() { const { data, mode } = this.state; return (data?.scan.items || []).filter((it) => DNG_RANK[it.mode] < DNG_RANK[mode]); },
+    after(it) { return it.px ? Math.min(it.size || Infinity, it.px * 6 * DNG_PART[this.state.mode]) : it.size; },
+
+    render() {
+      const el = this.el, st = this.state;
+      if (!el) return;
+      const scan = st.data?.scan, fix = st.data?.fix, busy = !!(scan?.running || fix?.running), all = scan?.items || [];
+      const items = this.items(), can = items.filter((it) => !it.external), sel = can.filter((it) => st.selected.has(it.id));
+      const sum = (l, f) => l.reduce((a, it) => a + (f(it) || 0), 0);
+      const scanBtn = h('button', { id: 'dng-scan', disabled: busy }, scan?.running ? `Suche läuft… ${scan.done}/${scan.total || '?'}` : (scan?.scannedAt ? 'Neu suchen' : 'DNGs suchen'));
+      scanBtn.addEventListener('click', () => this.load(true));
+      const mode = h('select', { id: 'dng-mode', disabled: busy }, ...['lossless', 'compact', 'small'].map((k) => h('option', { value: k }, DNG_KIND[k])));
+      mode.value = st.mode || 'compact';
+      mode.addEventListener('change', () => { st.mode = mode.value; this.take(st.data); this.render(); });
+      const allCb = h('input', { type: 'checkbox', id: 'dng-all', title: 'Alle auswählen', disabled: busy, checked: can.length > 0 && sel.length === can.length });
+      allCb.indeterminate = sel.length > 0 && sel.length < can.length;
+      allCb.addEventListener('change', () => { can.forEach((it) => st.selected[allCb.checked ? 'add' : 'delete'](it.id)); this.render(); });
+      const go = h('button', { class: 'primary', id: 'dng-go', disabled: !sel.length || busy }, fix?.running ? `Wandle um… ${fix.done}/${fix.total}` : `${sel.length} umwandeln`);
+      go.addEventListener('click', () => this.confirm(sel));
+      const stop = fix?.running ? h('button', { id: 'dng-stop', disabled: fix.stop }, fix.stop ? 'Wird beendet…' : 'Anhalten') : '';
+      if (stop) stop.addEventListener('click', async () => { try { this.take(await api('/api/dngsize/stop', { method: 'POST' })); } catch (e) { toast(e.message, { error: true }); } this.render(); });
+      const kinds = ['none', 'lossless', 'compact', 'small'].map((k) => [k, all.filter((it) => it.mode === k)]).filter(([, l]) => l.length);
+      const list = h('div', { class: 'pair-list' });
+      if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
+      if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ' Prüfe Dateien…'));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, !scan?.scannedAt ? 'Noch nicht gesucht. Darkroom liest dazu nur den Anfang jeder Datei.' : all.length ? `Kein DNG würde als „${DNG_KIND[st.mode]}“ kleiner.` : 'Keine entrauschten DNGs gefunden.'));
+      else {
+        list.append(h('div', { class: 'geo-row fr-row head' }, h('span', {}, ''), h('span', {}, ''), h('span', {}, 'Datei'), h('span', {}, 'Größe'), h('span', {}, '')));
+        for (const it of items) list.append(this.row(it, busy));
+      }
+      const top = $('#tool-main').scrollTop;
+      el.replaceChildren(h('div', { class: 'tool-head' }, h('h2', {}, this.title),
+        h('p', { class: 'muted' }, 'Speichert DNGs aus dem KI-Entrauschen platzsparender. Es wird nicht neu entrauscht, nur anders gepackt. Ältere DNGs sind unkomprimiert und damit am größten.'),
+        h('p', { class: 'muted' }, 'Die neue Datei wird erst mit der alten verglichen und übernimmt dann ihren Platz: Alben, Favorit, Freigaben, Stichwörter, Bewertung, Beschreibung, Standort, Stapel, Entwurf und Versionen. Die alte wandert in den ',
+          h('b', {}, 'Immich-Papierkorb'), '. Platz wird erst frei, wenn dieser geleert ist, bis dahin wird sogar mehr belegt.')),
+      h('div', { class: 'tool-bar' }, scanBtn, h('label', { class: 'row gap' }, 'Umwandeln in', mode), can.length ? h('label', { class: 'row gap' }, allCb, `Alle ${can.length}`) : '', h('span', { class: 'grow' }),
+        sel.length ? h('span', { class: 'muted', id: 'dng-sum' }, `${fmtBytes(sum(sel, (it) => it.size))} → etwa ${fmtBytes(sum(sel, (it) => this.after(it)))}`) : '', stop, go),
+      h('p', { class: 'muted small-text', id: 'dng-kinds' }, DNG_HINT[st.mode] || '', kinds.length ? h('br') : '', kinds.map(([k, l]) => `${l.length} × ${DNG_KIND[k]} (${fmtBytes(sum(l, (it) => it.size))})`).join(' · ')), list);
+      $('#tool-main').scrollTop = top;
+    },
+
+    row(it, busy) {
+      const st = this.state, off = busy || it.external;
+      const cb = h('input', { type: 'checkbox', disabled: off, checked: st.selected.has(it.id) });
+      cb.addEventListener('change', () => { st.selected[cb.checked ? 'add' : 'delete'](it.id); this.render(); });
+      const row = h('div', { class: 'geo-row fr-row' + (cb.checked ? ' selected' : ''), 'data-id': it.id }, cb,
+        h('img', { src: `/api/thumb/${it.id}`, loading: 'lazy', alt: '' }),
+        h('div', {}, h('div', { class: 'name' }, it.name), h('div', { class: 'muted small-text' }, `${fmtDate(it.date)} · ${DNG_KIND[it.mode]}`),
+          it.external ? h('div', { class: 'warn small-text' }, 'Externe Bibliothek – nicht möglich') : null),
+        h('div', {}, h('b', {}, fmtBytes(it.size)), h('div', { class: 'muted small-text' }, `→ etwa ${fmtBytes(this.after(it))}`)),
+        h('a', { href: `#/edit/${it.id}`, class: 'open', title: 'In Darkroom öffnen' }, 'Öffnen'));
+      row.addEventListener('click', (ev) => { if (ev.target.closest('a, input') || off) return; cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); });
+      return row;
+    },
+
+    async confirm(sel) {
+      const st = this.state, n = sel.length;
+      if (!await confirmDlg(`${n} ${n === 1 ? 'DNG' : 'DNGs'} in „${DNG_KIND[st.mode]}“ umwandeln?`,
+        `${DNG_HINT[st.mode]} Die alten Dateien wandern in den Immich-Papierkorb und lassen sich dort wiederherstellen. Vorschaubilder und Gesichter berechnet Immich für die neuen Dateien neu.`, 'Umwandeln')) return;
+      try { this.take(await api('/api/dngsize/convert', { method: 'POST', json: { mode: st.mode, ids: sel.map((it) => it.id) } })); } catch (e) { toast(e.message, { error: true }); }
+      this.render();
+      this.poll();
+    },
+  };
+
   // ------------------------------------------------------------------ tool: camera originals from a backup folder into their stacks
   const IMPORT_TABS = [['sure', 'Sicher'], ['unsure', 'Unsicher'], ['none', 'Ohne Partner'], ['present', 'Schon in Immich']];
   // why a file landed in its group (filter "Grund")
@@ -1542,7 +1652,7 @@ export function initTools(ctx) {
     },
   };
 
-  const TOOLS = [cleanupTool, dupTool, gapTool, geoTool, fakeTool, importTool, stackAlbumTool, rotateTool];
+  const TOOLS = [cleanupTool, dupTool, gapTool, geoTool, fakeTool, dngTool, importTool, stackAlbumTool, rotateTool];
 
   // ------------------------------------------------------------------ view shell
   let current = null;
