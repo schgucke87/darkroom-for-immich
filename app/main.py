@@ -5230,13 +5230,14 @@ async def _repack_dng(asset_id: str, mode: str) -> dict:
         meta = await immich.get_metadata(asset_id, META_KEY) or {}
 
         def work(data):
+            had = DS.packing(data[:DS.HEAD])[0]
             new, far, w, h = MG.repack(data, mode)
             if far > DNG_FAR[mode]:
                 raise ValueError(f"Die neue Datei weicht zu stark ab ({far:.1f}) – nichts geändert")
             out = _exif_into_dng(data, name, new, w, h, True, [])
             if out is new:
                 raise ValueError("Die Kameradaten ließen sich nicht übernehmen – nichts geändert")
-            if len(out) >= len(data):
+            if len(out) >= len(data) and mode != had:
                 raise ValueError("Die neue Datei wäre nicht kleiner – nichts geändert")
             E._trim_heap()
             return out, len(data)
@@ -5284,7 +5285,9 @@ async def dngsize_convert(body: dict = Body(...)):
     have = {it["id"]: it for it in dng_scan.state["items"]}
     if any(i not in have for i in ids):
         raise HTTPException(400, "Diese Dateien wurden nicht gefunden – bitte neu suchen")
-    if any(DS.RANK[have[i]["mode"]] >= DS.RANK[mode] for i in ids):
+    # already as small or smaller: stays packed as it is and only gets its preview
+    into = {i: mode if DS.RANK[have[i]["mode"]] < DS.RANK[mode] else have[i]["mode"] for i in ids}
+    if any(into[i] == have[i]["mode"] and have[i]["preview"] for i in ids):
         raise HTTPException(400, "Umwandeln geht nur in eine kleinere Stufe")
     _dngfix.update(running=True, stop=False, done=0, total=len(ids), mode=mode, before=0, after=0, converted=0, failed=[], warnings=[])
 
@@ -5295,12 +5298,12 @@ async def dngsize_convert(body: dict = Body(...)):
                 if j["stop"]:
                     break
                 try:
-                    r = await _repack_dng(i, mode)
+                    r = await _repack_dng(i, into[i])
                     j["before"] += r["before"]
                     j["after"] += r["size"]
                     j["converted"] += 1
                     j["warnings"] += [f"{have[i]['name']}: {w}" for w in r["warnings"]]
-                    dng_scan.replaced(i, {k: r[k] for k in ("id", "size", "mode")})
+                    dng_scan.replaced(i, {**{k: r[k] for k in ("id", "size", "mode")}, "preview": True})
                 except Exception as e:
                     log.warning("DNG %s: %s", i, getattr(e, "detail", None) or repr(e))
                     j["failed"].append({"id": i, "name": have[i]["name"], "error": str(getattr(e, "detail", None) or e)[:300]})

@@ -484,12 +484,13 @@ export function initTools(ctx) {
     },
     fixDone() {
       const f = this.state.data.fix;
-      toast(`${f.converted} ${f.converted === 1 ? 'DNG' : 'DNGs'} umgewandelt, ${fmtBytes(f.before - f.after)} kleiner.` + (f.failed.length ? ` ${f.failed.length} nicht möglich: ${f.failed[0].error}` : '')
+      toast(`${f.converted} ${f.converted === 1 ? 'DNG' : 'DNGs'} umgewandelt${f.after < f.before ? `, ${fmtBytes(f.before - f.after)} kleiner` : ''}.` + (f.failed.length ? ` ${f.failed.length} nicht möglich: ${f.failed[0].error}` : '')
         + (f.warnings.length ? ` Hinweis: ${f.warnings[0]}` : ''), { error: !!f.failed.length, ms: 9000 });
     },
-    /** only those that get smaller */
-    items() { const { data, mode } = this.state; return (data?.scan.items || []).filter((it) => DNG_RANK[it.mode] < DNG_RANK[mode]); },
-    after(it) { return it.px ? Math.min(it.size || Infinity, it.px * 6 * DNG_PART[this.state.mode]) : it.size; },
+    /** those that get smaller or still lack the preview (they keep their packing) */
+    shrinks(it) { return DNG_RANK[it.mode] < DNG_RANK[this.state.mode]; },
+    items() { return (this.state.data?.scan.items || []).filter((it) => this.shrinks(it) || !it.preview); },
+    after(it) { if (!this.shrinks(it)) return it.size + (it.px || 0) * 0.25; return it.px ? Math.min(it.size || Infinity, it.px * 6 * DNG_PART[this.state.mode]) : it.size; },
 
     render() {
       const el = this.el, st = this.state;
@@ -513,7 +514,7 @@ export function initTools(ctx) {
       const list = h('div', { class: 'pair-list' });
       if (scan?.error) list.append(h('div', { class: 'empty' }, 'Fehler: ' + scan.error));
       if (scan?.running && !all.length) list.append(h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ' Prüfe Dateien…'));
-      else if (!items.length) list.append(h('div', { class: 'empty' }, !scan?.scannedAt ? 'Noch nicht gesucht. Darkroom liest dazu nur den Anfang jeder Datei.' : all.length ? `Kein DNG würde als „${DNG_KIND[st.mode]}“ kleiner.` : 'Keine entrauschten DNGs gefunden.'));
+      else if (!items.length) list.append(h('div', { class: 'empty' }, !scan?.scannedAt ? 'Noch nicht gesucht. Darkroom liest dazu nur den Anfang jeder Datei.' : all.length ? `Nichts zu tun: Alle DNGs haben eine Vorschau, und keines würde als „${DNG_KIND[st.mode]}“ kleiner.` : 'Keine entrauschten DNGs gefunden.'));
       else {
         list.append(h('div', { class: 'geo-row fr-row head' }, h('span', {}, ''), h('span', {}, ''), h('span', {}, 'Datei'), h('span', {}, 'Größe'), h('span', {}, '')));
         for (const it of items) list.append(this.row(it, busy));
@@ -521,11 +522,12 @@ export function initTools(ctx) {
       const top = $('#tool-main').scrollTop;
       el.replaceChildren(h('div', { class: 'tool-head' }, h('h2', {}, this.title),
         h('p', { class: 'muted' }, 'Speichert DNGs aus dem KI-Entrauschen platzsparender. Es wird nicht neu entrauscht, nur anders gepackt. Ältere DNGs sind unkomprimiert und damit am größten.'),
+        h('p', { class: 'muted' }, 'Älteren DNGs fehlt außerdem das Vorschaubild. Immich hellt sie deshalb selbst auf, Nachtaufnahmen erscheinen dann stark überbelichtet. Beim Umwandeln kommt die Vorschau dazu. Ist ein DNG schon klein genug, bleiben seine Bilddaten unverändert.'),
         h('p', { class: 'muted' }, 'Die neue Datei wird erst mit der alten verglichen und übernimmt dann ihren Platz: Alben, Favorit, Freigaben, Stichwörter, Bewertung, Beschreibung, Standort, Stapel, Entwurf und Versionen. Die alte wandert in den ',
           h('b', {}, 'Immich-Papierkorb'), '. Platz wird erst frei, wenn dieser geleert ist, bis dahin wird sogar mehr belegt.')),
       h('div', { class: 'tool-bar' }, scanBtn, h('label', { class: 'row gap' }, 'Umwandeln in', mode), can.length ? h('label', { class: 'row gap' }, allCb, `Alle ${can.length}`) : '', h('span', { class: 'grow' }),
         sel.length ? h('span', { class: 'muted', id: 'dng-sum' }, `${fmtBytes(sum(sel, (it) => it.size))} → etwa ${fmtBytes(sum(sel, (it) => this.after(it)))}`) : '', stop, go),
-      h('p', { class: 'muted small-text', id: 'dng-kinds' }, DNG_HINT[st.mode] || '', kinds.length ? h('br') : '', kinds.map(([k, l]) => `${l.length} × ${DNG_KIND[k]} (${fmtBytes(sum(l, (it) => it.size))})`).join(' · ')), list);
+      h('p', { class: 'muted small-text', id: 'dng-kinds' }, DNG_HINT[st.mode] || '', kinds.length ? h('br') : '', kinds.map(([k, l]) => `${l.length} × ${DNG_KIND[k]} (${fmtBytes(sum(l, (it) => it.size))})`).join(' · '), all.some((it) => !it.preview) ? ` · ${all.filter((it) => !it.preview).length} ohne Vorschau` : ''), list);
       $('#tool-main').scrollTop = top;
     },
 
@@ -535,7 +537,7 @@ export function initTools(ctx) {
       cb.addEventListener('change', () => { st.selected[cb.checked ? 'add' : 'delete'](it.id); this.render(); });
       const row = h('div', { class: 'geo-row fr-row' + (cb.checked ? ' selected' : ''), 'data-id': it.id }, cb,
         h('img', { src: `/api/thumb/${it.id}`, loading: 'lazy', alt: '' }),
-        h('div', {}, h('div', { class: 'name' }, it.name), h('div', { class: 'muted small-text' }, `${fmtDate(it.date)} · ${DNG_KIND[it.mode]}`),
+        h('div', {}, h('div', { class: 'name' }, it.name), h('div', { class: 'muted small-text' }, `${fmtDate(it.date)} · ${DNG_KIND[it.mode]}${it.preview ? '' : ' · ohne Vorschau'}`),
           it.external ? h('div', { class: 'warn small-text' }, 'Externe Bibliothek – nicht möglich') : null),
         h('div', {}, h('b', {}, fmtBytes(it.size)), h('div', { class: 'muted small-text' }, `→ etwa ${fmtBytes(this.after(it))}`)),
         h('a', { href: `#/edit/${it.id}`, class: 'open', title: 'In Darkroom öffnen' }, 'Öffnen'));

@@ -16,14 +16,20 @@ const mcall = async (p, method, json) => (await fetch(mock + p, { method, header
 
 // ---- three uncompressed DNGs as Darkroom wrote them, one of another program
 execFileSync(process.env.PYTHON || 'python3', ['-c', `
-import sys, subprocess, numpy as np
+import sys, struct, subprocess, numpy as np
 from app import merge as MG
 y, x = np.mgrid[0:700, 0:1050].astype(np.float32)
-for n in range(4):
+def old(d):  # without preview, as before (the SubIFDs entry becomes an unknown tag)
+    d = bytearray(d); at = struct.unpack_from("<I", d, 4)[0]
+    for k in range(struct.unpack_from("<H", d, at)[0]):
+        if struct.unpack_from("<H", d, at + 2 + 12 * k)[0] == 330: struct.pack_into("<H", d, at + 2 + 12 * k, 331)
+    return d
+for n in range(5):
     im = np.stack([x / 1050, y / 700, 1 - x / 1050], -1) ** 2.2 * .7 + .003 + np.random.default_rng(n).normal(0, .001, (700, 1050, 3)).astype(np.float32)
     p = f"{sys.argv[1]}/nr{n}.dng"
-    open(p, "wb").write(MG.write_dng(np.clip(im, 0, None), camera_model="Other" if n == 3 else MG.CAMERA_MODEL))
+    open(p, "wb").write(MG.write_dng(np.clip(im, 0, None), camera_model="Other" if n == 3 else MG.CAMERA_MODEL, mode="small" if n == 4 else None))
     subprocess.run(["exiftool", "-q", "-overwrite_original", "-Make=Canon", "-Model=TestCam", "-ISO=6400", p], check=True)
+    d = old(open(p, "rb").read()); open(p, "wb").write(d)
 `, out], { cwd: new URL('..', import.meta.url).pathname });
 const s0 = await state(), src = Object.values(s0.assets).find((a) => a.originalFileName === 'IMG_0001.CR2');
 const up = async (n, name) => {
@@ -95,6 +101,23 @@ ok((await call('/api/dngsize/convert', 'POST', { mode: 'compact', ids: [nu.id] }
 ok((await call('/api/dngsize/convert', 'POST', { mode: 'small', ids: [other] })).status === 400, 'a file that was not found is refused');
 const tasks = (await call('/api/tasks')).body.tasks.find((t) => t.key === 'dng-fix');
 ok(tasks?.state === 'done' && tasks.tool === 'dngsize', 'in the task list: ' + tasks?.text);
+
+// ---- small already, but without a preview (shown far too bright by Immich): gets one, its data stay
+const e = await up(4, 'E-Enhanced-NR.dng');
+await page.goto(base + '/#/tools/dngsize');
+await page.waitForSelector('#dng-scan:not([disabled])');
+await page.click('#dng-scan');
+await page.waitForSelector(`.fr-row[data-id="${e}"]`, { timeout: 20000 });
+await page.waitForSelector('#dng-scan:not([disabled])');
+ok(!(await rows()).includes(nu.id) && /ohne Vorschau/.test(await page.textContent(`.fr-row[data-id="${e}"]`)), 'a small one without preview is offered, converted ones are not');
+await page.click(`.fr-row[data-id="${e}"]`);
+await page.screenshot({ path: `${out}/dngsize-preview.png` });
+await page.click('#dng-go');
+await page.click('#confirm-go');
+await page.waitForFunction((i) => !document.querySelector(`.fr-row[data-id="${i}"]`) && !document.querySelector('#dng-stop'), e, { timeout: 60000 });
+const ne = Object.values((await state()).assets).find((x) => x.originalFileName === 'E-Enhanced-NR.dng' && !x.isTrashed);
+(await import('node:fs')).writeFileSync(file, Buffer.from(await (await fetch(`${mock}/api/assets/${ne.id}/original`, { headers: H })).arrayBuffer()));
+ok(ne.id !== e && execFileSync('exiftool', ['-b', '-PreviewImage', file]).length > 10000, 'its new file has a preview');
 
 // ---- phone
 const m = await browser.newPage({ viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) Mobile' });

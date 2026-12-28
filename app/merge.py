@@ -6,6 +6,8 @@ DNG layout (read back by read_dng, other raw software via LibRaw / any DNG reade
   LinearRaw (see DNG_MODES for how it is packed), RGB = linear Rec.2020, white balance already
   applied (AsShotNeutral 1,1,1), normalised to the brightest value; the
   BaselineExposure tag holds the EV to undo that.
+  A SubIFD holds the developed picture as a JPEG in full size: Immich shows that one
+  (without it LibRaw brightens the photo on its own, night shots far too much).
 """
 from __future__ import annotations
 
@@ -118,8 +120,28 @@ def write_dng(lin: np.ndarray, software: str = "Darkroom for Immich", camera_mod
     return _dng(data, be, software, camera_model, look, mode)
 
 
-def _dng(data: np.ndarray, be: float, software: str, camera_model: str, look: dict | None, mode: str | None) -> bytes:
-    """16 bit pixels + BaselineExposure -> the file"""
+def _preview(data: np.ndarray, be: float, look: dict | None, quality: int) -> tuple[bytes, int, int]:
+    """the photo as Darkroom shows it unedited: (JPEG, height, width)"""
+    import imagecodecs
+
+    h, w = data.shape[:2]
+    out, rec = np.empty((h, w, 3), np.uint8), E.default_recipe("raw")
+
+    def strip(y):
+        a = data[y:y + 256].astype(np.float32) * np.float32(2.0**be / 65535)
+        # (nothing in the default settings looks further than one pixel)
+        out[y:y + 256] = np.rint(E.render(a, E.blur_maps(a), "raw", rec, spatial=False, look=look) * 255)
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        list(ex.map(strip, range(0, h, 256)))
+    if max(h, w) > 16000:  # panorama: more than browsers show
+        s = 16000 / max(h, w)
+        out = cv2.resize(out, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+    return imagecodecs.jpeg8_encode(np.ascontiguousarray(out), level=quality, subsampling="420"), out.shape[0], out.shape[1]
+
+
+def _dng(data: np.ndarray, be: float, software: str, camera_model: str, look: dict | None, mode: str | None, tiles: list[bytes] | None = None) -> bytes:
+    """16 bit pixels + BaselineExposure -> the file (tiles: the pixels already packed as `mode`)"""
     import json
     import tifffile
 
@@ -137,6 +159,15 @@ def _dng(data: np.ndarray, be: float, software: str, camera_model: str, look: di
         (50730, 10, 1, srat(be), True),  # BaselineExposure
     ]
     buf = io.BytesIO()
+    jpg, ph, pw = _preview(data, be, look, 82 if mode == "small" else 90)
+
+    def write(px, **kw):
+        with tifffile.TiffWriter(buf) as t:
+            t.write(px, photometric=34892, planarconfig="contig", subfiletype=0, subifds=1, extratags=extratags, software=software, metadata=None,
+                    description=LOOK_TAG + json.dumps(look) if look else None, **kw)
+            t.write(iter([jpg]), shape=(ph, pw, 3), dtype=np.uint8, rowsperstrip=ph, photometric="ycbcr", subsampling=(2, 2), compression=7,
+                    subfiletype=1, metadata=None, software=False)
+
     if mode in DNG_MODES:
         h, w = data.shape[:2]
         if mode == "compact":
@@ -144,19 +175,15 @@ def _dng(data: np.ndarray, be: float, software: str, camera_model: str, look: di
         elif mode == "small":
             op = _square_opcodes(h, w)
             extratags.append((51009, 7, len(op), op, True))  # OpcodeList2
-        tifffile.imwrite(buf, iter(_tiles(data, mode)), shape=data.shape, dtype=np.uint8 if mode == "small" else np.uint16,
-                         tile=(DNG_TILE, DNG_TILE), photometric=34892, planarconfig="contig", compression=34892 if mode == "small" else 7,
-                         subfiletype=0, extratags=extratags, software=software, metadata=None,
-                         description=LOOK_TAG + json.dumps(look) if look else None)
+        write(iter(tiles or _tiles(data, mode)), shape=data.shape, dtype=np.uint8 if mode == "small" else np.uint16,
+              tile=(DNG_TILE, DNG_TILE), compression=34892 if mode == "small" else 7)
         if mode != "small":  # (tifffile writes 12 for any 16 bit data in JPEG tiles)
             with tifffile.TiffFile(io.BytesIO(buf.getvalue())) as tf:
                 at = tf.pages[0].tags[258].valueoffset
                 buf.seek(at)
                 buf.write(np.array([16] * 3, tf.byteorder + "u2").tobytes())
         return buf.getvalue()
-    tifffile.imwrite(buf, data, photometric=34892, planarconfig="contig", compression=None,
-                     subfiletype=0, extratags=extratags, software=software, metadata=None, rowsperstrip=64,
-                     description=LOOK_TAG + json.dumps(look) if look else None)
+    write(data, compression=None, rowsperstrip=64)
     return buf.getvalue()
 
 
@@ -187,6 +214,7 @@ def read_dng(data: bytes) -> np.ndarray | None:
 
 def repack(data: bytes, mode: str) -> tuple[bytes, float, int, int]:
     """One of our DNGs with its pixels packed as `mode`, everything about them kept (exposure, camera look).
+    Packed like that already: the very same data, only the preview is new.
     Returns the file, how far it is from the old one as it is seen (mean, of 255), width and height.  Camera data: _exif_into_dng."""
     import tifffile
 
@@ -198,7 +226,10 @@ def repack(data: bytes, mode: str) -> tuple[bytes, float, int, int]:
         if not model or model.value not in CAMERA_MODELS:
             raise ValueError("kein DNG von Darkroom")
         be = be_t.value[0] / be_t.value[1] if be_t else 0.0
+        tiles = None
         if p.is_tiled:
+            if mode == ("small" if p.bitspersample == 8 else "compact" if 50712 in p.tags else "lossless"):
+                tiles = [data[o:o + n] for o, n in zip(p.dataoffsets, p.databytecounts)]
             a = _untile(p, tf.filehandle)
             a *= 65535
             px = np.rint(a, out=a).astype(np.uint16)
@@ -207,7 +238,7 @@ def repack(data: bytes, mode: str) -> tuple[bytes, float, int, int]:
             px = p.asarray()
     if px.dtype != np.uint16 or px.ndim != 3 or px.shape[2] != 3:
         raise ValueError("unbekannter Aufbau")
-    out = _dng(px, be, "Darkroom for Immich", model.value, dng_look(data), mode)
+    out = _dng(px, be, "Darkroom for Immich", model.value, dng_look(data), mode, tiles)
     back = read_dng(out)
     if back is None or back.shape != px.shape:
         raise ValueError("die neue Datei ließ sich nicht lesen")

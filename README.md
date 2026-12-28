@@ -415,6 +415,9 @@ Ergebnis des Netzes verwendet wird.
 **Dateigröße** (Einstellungen → KI → „Entrauschte DNGs“, bei 32 Megapixeln): *Kompakt* (Standard, etwa 100 MB: 12 Bit mit
 Tonwertkurve, verlustfrei gepackt, ohne sichtbaren Unterschied), *Verlustfrei* (etwa 140 MB, 16 Bit, identisch) oder *Klein*
 (etwa 20 MB, JPEG-komprimiert, leichter Verlust). Gilt für neu entrauschte Fotos; HDR und Panorama bleiben unkomprimiert.
+Alle DNGs von Darkroom enthalten das Bild außerdem als JPEG in voller Größe (etwa 5 MB). Immich zeigt es an, wenn dort
+*Administration → Einstellungen → Bildeinstellungen → Eingebettete Vorschau bevorzugen* eingeschaltet ist; sonst entwickelt Immich das DNG selbst
+und hellt dunkle Fotos dabei stark auf.
 
 Helle Flächen (z. B. eine weiße Tischdecke in einem dunklen Raum) bekommen keine Farbflecken:
 Für das Netz wird ein dunkles Foto aufgehellt, helle Stellen landen dabei in einer weichen
@@ -969,6 +972,9 @@ die neue Datei neu.
 schrieb Darkroom sie bis Dezember 2026) oder einer größeren Stufe in *Verlustfrei*, *Kompakt* oder *Klein* (Größen siehe
 KI-Entrauschen). Es wird nicht neu entrauscht, nur anders gepackt. Umgekehrt geht es nicht, die Datei würde nur wachsen.
 DNGs anderer Programme, HDR und Panorama bleiben unberührt.
+
+Älteren DNGs fehlt das Vorschaubild, Immich zeigt vor allem Nachtaufnahmen deshalb stark überbelichtet. Beim Umwandeln kommt
+es dazu. DNGs „ohne Vorschau“, die schon klein genug sind, stehen auch in der Liste; ihre Bilddaten bleiben unverändert.
 
 Jede neue Datei wird erst mit der alten verglichen und übernimmt dann deren Platz: Alben, Favorit, Freigabe-Links, Stichwörter,
 Bewertung, Beschreibung, Standort, Stapel, Entwurf und gespeicherte Versionen. Die alte wandert in den Immich-Papierkorb;

@@ -3,6 +3,7 @@ picture in LibRaw (what Immich uses), camera data added by exiftool, older uncom
 Usage: python tests/dng_size.py"""
 import io
 import os
+import struct
 import sys
 import tempfile
 
@@ -70,17 +71,57 @@ for mode, lim, lim3, lr in (("lossless", 0.001, 0.001, 0), ("compact", 0.6, 1.2,
     c = MG.read_dng(t)
     ok(make is not None and make.value == "TestCam" and c is not None and np.array_equal(c, b), f"{mode}: camera data added, pixels untouched")
     ok(np.percentile(np.abs(libraw(t) - ref), 99.9) <= lr, f"{mode}: … and still right in LibRaw")
+
+
+def strip_preview(d):  # as Darkroom wrote them before: the SubIFDs entry becomes an unknown tag
+    e = "<" if d[:2] == b"II" else ">"
+    at = struct.unpack_from(e + "I", d, 4)[0]
+    d = bytearray(d)
+    for k in range(struct.unpack_from(e + "H", d, at)[0]):
+        if struct.unpack_from(e + "H", d, at + 2 + 12 * k)[0] == 330:
+            struct.pack_into(e + "H", d, at + 2 + 12 * k, 331)
+    return bytes(d)
+
+
 # tool "Entrauschte DNGs": packed anew, nothing decoded or developed again
 from app import dngsize as DS
 
-ok(DS.packing(plain[:DS.HEAD]) == ("none", True), "recognised: uncompressed")
+ok(DS.packing(plain[:DS.HEAD]) == ("none", True, True), "recognised: uncompressed")
 for a, m in (("none", "lossless"), ("none", "compact"), ("none", "small"), ("lossless", "compact"), ("compact", "small")):
     src = MG.write_dng(img, look=look, mode=None if a == "none" else a)
     new, far, w, h = MG.repack(src, m)
     b, c = MG.read_dng(src), MG.read_dng(new)
-    ok(DS.packing(new[:DS.HEAD]) == (m, True) and len(new) < len(src) and (w, h) == (W, H) and MG.dng_look(new) == look, f"{a} -> {m}: smaller, camera look kept, recognised")
+    ok(DS.packing(new[:DS.HEAD]) == (m, True, True) and len(new) < len(src) and (w, h) == (W, H) and MG.dng_look(new) == look, f"{a} -> {m}: smaller, camera look kept, recognised")
     e = np.percentile(np.abs(tone(b) - tone(c)), 99.9)
     ok((np.allclose(b, c, rtol=1e-6, atol=1e-7) if m == "lossless" else e < (12 if m == "small" else 0.6)) and far < {"lossless": 1e-3, "compact": 0.5, "small": 6}[m], f"{a} -> {m}: difference {e:.2f} of 255, mean {far:.3f}")
 ok(DS.packing(MG.write_dng(img[:50, :50], camera_model="Other Cam"))[1] is False and DS.packing(b"\xff\xd8\xff\xe0 no tiff")[0] is None, "other files are left alone")
+
+# ---- the preview: what Immich shows (exiftool -PreviewImage), in full size and not brightened
+import subprocess
+from app import engine as E
+
+
+def preview(d):
+    with tempfile.NamedTemporaryFile(suffix=".dng") as f:
+        f.write(d)
+        f.flush()
+        j = subprocess.run(["exiftool", "-b", "-PreviewImage", f.name], capture_output=True).stdout
+    import cv2
+    return cv2.imdecode(np.frombuffer(j, np.uint8), 1)[..., ::-1].astype(int) if j else None
+
+
+night = np.clip(np.full((1500, 2200, 3), (0.004, 0.003, 0.006), np.float32) + rng.normal(0, 0.0005, (1500, 2200, 3)), 0, None).astype(np.float32)
+night[1000:1400, 200:1800] = (0.9, 0.7, 0.3)
+want = E.render_parallel(night, E.blur_maps(night), "raw", E.default_recipe("raw"), look=look) * 255
+for mode in (None, *MG.DNG_MODES):
+    d = A._exif_into_dng(src.getvalue() if hasattr(src, "getvalue") else src, "a.dng", MG.write_dng(night, look=look, mode=mode), 2200, 1500, True, [])
+    v = preview(d)
+    ok(v is not None and v.shape == want.shape and np.abs(v - want).mean() < 2, f"{mode}: preview in full size, as Darkroom shows it ({'none' if v is None else round(float(np.abs(v - want).mean()), 2)})")
+    if mode:
+        old = strip_preview(d)
+        new, far, _, _ = MG.repack(old, mode)
+        with tifffile.TiffFile(io.BytesIO(old)) as p, tifffile.TiffFile(io.BytesIO(new)) as q:
+            same = [old[o:o + n] for o, n in zip(p.pages[0].dataoffsets, p.pages[0].databytecounts)] == [new[o:o + n] for o, n in zip(q.pages[0].dataoffsets, q.pages[0].databytecounts)]
+        ok(DS.packing(old[:DS.HEAD]) == (mode, True, False) and DS.packing(new[:DS.HEAD]) == (mode, True, True) and same and far < 0.02 and preview(new) is not None, f"{mode}: older file gets a preview, its data untouched")
 ok(size["small"] < size["compact"] < size["lossless"] < size[None], "sizes: " + str({k: round(v / 1e6, 1) for k, v in size.items()}))
 sys.exit(bool(bad))
