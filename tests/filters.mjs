@@ -97,6 +97,7 @@ await page.click('#btn-filter');
 await page.fill('#flt-isoMin', String(mid)); await page.press('#flt-isoMin', 'Tab');
 await page.waitForFunction((n) => document.querySelectorAll('#grid .cell').length === n, any((a) => e('iso')(a) >= mid).split(',').length, { timeout: 10000 });
 ok((await page.textContent('#filter-sum')).includes(`ab ISO ${mid}`), 'panel: ' + (await page.textContent('#filter-sum')));
+ok(await page.isEnabled('#filter-reset'), 'can be reset');
 await page.screenshot({ path: `${out}/filters.png` });
 await page.locator('#filter-panel label.check', { hasText: 'In keinem Album' }).locator('input').check();
 await page.waitForFunction(() => /in keinem Album/.test(document.querySelector('#filter-sum').textContent));

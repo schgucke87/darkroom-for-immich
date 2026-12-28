@@ -1409,6 +1409,7 @@ function updateFilterUi() {
   $('#filter-count').textContent = String(n);
   $('#filter-count').classList.toggle('hidden', !n);
   $('#btn-filter').classList.toggle('active', !!n);
+  if ($('#filter-reset')) $('#filter-reset').disabled = !n;
   albumPane.sync();
   const sum = $('#filter-sum');
   sum.innerHTML = '';
@@ -1478,7 +1479,7 @@ function renderFilterPanel() {
     if (rating.value === 'u') { f.unrated = true; delete f.rating; } else { f.rating = rating.value; delete f.unrated; }
     setFilters(f);
   });
-  const reset = h('button', { class: 'small', disabled: !activeFilters() }, 'Alle Filter zurücksetzen');
+  const reset = h('button', { class: 'small', id: 'filter-reset', disabled: !activeFilters() }, 'Alle Filter zurücksetzen');
   reset.addEventListener('click', () => { setFilters({}); renderFilterPanel(); });
   panel.append(
     sel('media', 'Medientyp', [['', 'Fotos und Videos'], ['photo', 'Nur Fotos'], ['video', 'Nur Videos']]),
@@ -2048,14 +2049,12 @@ const jobs = {
     renderTaskBadge();
     if (this.popOpen) this.renderPop();
     if (st.seq !== this.seq) {
-      const first = this.seq < 0;
+      const n = this.seq < 0 ? 0 : st.seq > this.seq ? st.seq - this.seq : st.saved.length; // finished since last time (all: server restarted)
       this.seq = st.seq;
       markDrafts(st.saved, false);
       st.saved.forEach((i) => { pre.delete(i); if (i === S.id && S.view !== 'develop') S.reload = i; });
       S.lib.stale = true;
-      const n = st.done >= (this.doneSeen || 0) ? st.done - (this.doneSeen || 0) : st.done; // finished since last time
-      this.doneSeen = st.done;
-      if (!first && n) refreshTiles(st.saved.slice(-n));
+      if (n) refreshTiles(st.saved.slice(-n));
     }
     if (!st.pending && total && this.announced !== st.seq) {
       this.announced = st.seq;

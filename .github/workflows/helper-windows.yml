@@ -4,7 +4,7 @@ name: windows helper
 # then attached to the release "windows-helfer"
 on:
   push:
-    branches: [main, helper-ci2]
+    branches: [main]
     paths: ['helper/**', 'app/helper.py', 'app/denoise.py', 'tests/helper.py', 'tests/helper_window.py', 'app/accel.py', '.github/workflows/helper-windows.yml']
   workflow_dispatch:
 

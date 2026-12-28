@@ -56,7 +56,11 @@ const v2 = orig.map((id) => st.meta[`${id}:darkroom`].editId);
 ok(await wait((ids) => ids.every((i) => document.querySelector(`#grid .cell[data-id="${i}"]`)), v2, 15000), 'the tiles stand for the current versions');
 
 // ---- viewer -> editor -> back, saved in the background: the picker shows the new version by itself
-await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('darkroom-settings') || '{}'); localStorage.setItem('darkroom-settings', JSON.stringify({ ...s, autosave: true })); });
+await page.click('#btn-settings');
+await page.evaluate(() => document.querySelectorAll('#modal details').forEach((d) => { d.open = true; }));
+await page.locator('#modal label.check', { hasText: 'Beim Weiterschalten automatisch speichern' }).locator('input').check();
+await page.waitForTimeout(1500); // (kept on the server too)
+await page.keyboard.press('Escape');
 await page.goto(base + '/'); await page.reload();
 await page.waitForSelector('.cell img');
 const nef = await page.$eval('.cell[title="DSC_0002.NEF"]', (c) => c.dataset.id);
@@ -67,7 +71,7 @@ let last;
 for (const k of [1, 2]) {
   await page.click('#btn-view-edit');
   await page.waitForFunction(() => window.__darkroom.px && window.__darkroom.recipe && document.querySelector('#stage-msg').classList.contains('hidden'), null, { timeout: 90000 });
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(k === 1 ? 500 : 4000); // (second time: the version's original loads first)
   if (k === 1) await page.locator('#presets li', { hasText: 'Schwarzweiß' }).click();
   else await page.evaluate(() => { const r = [...document.querySelectorAll('#panels .slider')].find((x) => /Belichtung/.test(x.textContent)).querySelector('input[type=range]'); r.value = '0.7'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
   await page.waitForTimeout(500);
@@ -77,7 +81,7 @@ for (const k of [1, 2]) {
   for (let i = 0; i < 120 && cur === last; i++) { await page.waitForTimeout(500); cur = (await state()).meta[`${nef}:darkroom`]?.editId; }
   const good = cur !== last && await wait((c) => { const s = window.__darkroom; return s.vid === c && location.hash === `#/view/${c}` && s.vInfo?.family?.versions?.some((v) => v.editId === c); }, cur, 15000);
   last = cur;
-  ok(good, `editor left (${k}): the viewer went on to the saved version, picker shown`);
+  ok(good, `editor left (${k}): the viewer went on to the saved version, picker shown ${good ? '' : JSON.stringify(await page.evaluate(() => ({ h: location.hash, v: window.__darkroom.vid, f: window.__darkroom.vInfo?.family })))} ${cur}`);
   ok(await page.$eval('#v-vers', (b, c) => !!b.querySelector(`.vv-item[data-id="${c}"].current`), cur), 'picker marks it');
 }
 await page.screenshot({ path: `${out}/tilesfollow_viewer.png` });
