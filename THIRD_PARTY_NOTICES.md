@@ -36,6 +36,11 @@ womit Darkroom zusammenarbeitet.
 | onnxruntime / onnxruntime-gpu | MIT | |
 | NVIDIA CUDA/cuDNN-Laufzeitbibliotheken (nur `:latest-cuda`) | NVIDIA-Lizenzbedingungen (Weitergabe der Laufzeitbibliotheken erlaubt) | |
 
+## Darkroom-Helfer für Windows (eigener Download)
+
+Die ZIP enthält Python (PSF-2.0) samt Tcl/Tk, OpenSSL u. a. aus [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
+(Lizenztexte im Ordner `python`). NumPy, onnxruntime-gpu und die NVIDIA-Laufzeitbibliotheken lädt der erste Start direkt von PyPI.
+
 ## Debian-Pakete (Basis-Image `python:3.13-slim`)
 
 | Paket | Lizenz |
