@@ -155,11 +155,8 @@ def _box(strokes_px: list, W: int, H: int) -> tuple[int, int, int, int]:
 
 def _lama(x: np.ndarray, m: np.ndarray) -> np.ndarray:
     """x: 512x512x3 display 0..1, m: 512x512 0/1 -> 512x512x3 uint8"""
-    md = _models["lama"]
-    ins = md.session().get_inputs()
-    feed = {ins[0].name: x.transpose(2, 0, 1)[None].astype(np.float32), ins[1].name: m[None, None].astype(np.float32)}
     with _run_lock:
-        o = md.run(None, feed)[0][0]
+        o = _models["lama"].infer("erase", x.transpose(2, 0, 1)[None].astype(np.float32), m[None, None].astype(np.float32))[0]
     o = np.asarray(o, np.float32).transpose(1, 2, 0)
     if o.max() <= 1.5:  # some exports give 0..1
         o = o * 255.0
@@ -314,13 +311,12 @@ def subject_map(lin: np.ndarray) -> np.ndarray:
     H, W = lin.shape[:2]
     disp = _display(E.resize_long(lin, 2048))
     md = _models["subject"]
-    s = md.session()
-    inp = s.get_inputs()[0]
-    n = int(inp.shape[-1]) if isinstance(inp.shape[-1], int) else 1024
+    size = md.input_shape()[-1]
+    n = size if isinstance(size, int) else 1024
     x = cv2.resize(disp, (n, n), interpolation=cv2.INTER_AREA)
     x = (x - 0.5).transpose(2, 0, 1)[None].astype(np.float32)
     with _run_lock:
-        o = md.run([s.get_outputs()[0].name], {inp.name: x})[0]
+        o = md.infer("subject", x)
     o = np.asarray(o, np.float32).reshape(o.shape[-2], o.shape[-1])
     o = (o - o.min()) / max(float(o.max() - o.min()), 1e-6)
     aw, ah = ai_size(W, H)

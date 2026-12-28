@@ -4,8 +4,8 @@ name: windows helper
 # then attached to the release "windows-helfer"
 on:
   push:
-    branches: [main]
-    paths: ['helper/**', 'app/helper.py', 'app/denoise.py', 'tests/helper.py', '.github/workflows/helper-windows.yml']
+    branches: [main, helper-ci2]
+    paths: ['helper/**', 'app/helper.py', 'app/denoise.py', 'tests/helper.py', 'tests/helper_window.py', 'app/accel.py', '.github/workflows/helper-windows.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
           echo "$PY_SHA  py.tar.gz" | sha256sum -c -
           mkdir Darkroom-Helfer
           tar -xzf py.tar.gz -C Darkroom-Helfer
-          cp helper/helper.py helper/requirements.txt helper/LIESMICH.txt "helper/Darkroom-Helfer starten.bat" LICENSE Darkroom-Helfer/
+          cp helper/helper.py helper/requirements.txt helper/LIESMICH.txt helper/helfer.ico "helper/Darkroom-Helfer starten.bat" LICENSE Darkroom-Helfer/
           7z a -tzip Darkroom-Helfer-Windows.zip Darkroom-Helfer > /dev/null
           ls -la Darkroom-Helfer-Windows.zip
       - name: Both sides on Windows
@@ -88,6 +88,7 @@ jobs:
           "$H/python/python.exe" -I "$H/helper.py" --cpu --key abcd-efgh-jkmn-pqrs --port 18796 --shot "$GITHUB_WORKSPACE\\window.png"
           ls -la window.png
           taskkill //F //IM pythonw.exe
+          python tests/helper_window.py "$H"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -100,5 +101,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view windows-helfer > /dev/null 2>&1 || gh release create windows-helfer --latest=false --title "Darkroom-Helfer für Windows" \
-            --notes "Leiht die NVIDIA-Grafikkarte eines Windows-PCs an Darkroom im Heimnetz (KI-Entrauschen). ZIP entpacken, „Darkroom-Helfer starten.bat“ öffnen, Adresse und Schlüssel in Darkroom unter Einstellungen → KI → Rechen-Helfer eintragen. Der erste Start lädt rund 2 GB. Die Datei wird bei Änderungen automatisch erneuert."
+            --notes "Leiht die NVIDIA-Grafikkarte eines Windows-PCs an Darkroom im Heimnetz (KI-Entrauschen, Tiefe, Entfernen, Motiv). ZIP entpacken, „Darkroom-Helfer starten.bat“ öffnen, Adresse und Schlüssel in Darkroom unter Einstellungen → KI → Rechen-Helfer eintragen. Der erste Start lädt rund 2 GB. Neue Version: Helfer beenden, ZIP über den alten Ordner entpacken, wieder starten (es wird nichts neu geladen)."
           gh release upload windows-helfer Darkroom-Helfer-Windows.zip --clobber

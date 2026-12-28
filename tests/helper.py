@@ -52,7 +52,8 @@ for u in ("a b", "ftp://x", "x:99999", "http://x/y", "user@x"):
     except ValueError:
         pass
 HP.put({"url": U, "key": hp.key, "on": True})
-ok(HP.public() == {"on": True, "url": U, "hasKey": True, "keyEnv": False} and hp.key not in json.dumps(HP.public()), "the key is never given out")
+pub = HP.public()
+ok([t["id"] for t in pub.pop("tasks") if t["on"]] == ["denoise", "depth", "erase", "subject"] and pub == {"on": True, "url": U, "hasKey": True, "keyEnv": False} and hp.key not in json.dumps(HP.public()), "the key is never given out")
 HP.put({"url": "http://127.0.0.1:18791"})
 ok(HP.cfg()["key"] == "", "another address: the key is not sent there")
 ok(HP.ready(0) is None and "Schlüssel" in HP.error(), "without key: not used")
@@ -112,6 +113,51 @@ ok(hp.tiles == before and HP.ready(0) is None, "paused: not asked at all")
 hp.paused = False
 r = DN.denoise(lin, 80)
 ok(hp.tiles > before and DN.info()["device"] == "helper", "goes on after the pause")
+
+# ---- the other networks: one run, inputs as they are, first output; several inputs (removal)
+def field(n, v):  # protobuf by hand (onnx is no dependency)
+    def vi(x):
+        o = b""
+        while x > 127:
+            o, x = o + bytes([x & 127 | 128]), x >> 7
+        return o + bytes([x])
+    v = v.encode() if isinstance(v, str) else v
+    return vi(n << 3) + vi(v) if isinstance(v, int) else vi(n << 3 | 2) + vi(len(v)) + v
+
+
+def value(name, dims):
+    return field(1, name) + field(2, field(1, field(1, 1) + field(2, b"".join(field(1, field(1, d)) for d in dims))))
+
+
+# out1 = image * mask, out2 = image + mask
+net = b"".join(field(1, field(1, "image") + field(1, "mask") + field(2, o) + field(4, op)) for o, op in (("out1", "Mul"), ("out2", "Add")))
+net += field(2, "g") + field(11, value("image", (1, 3, 8, 8))) + field(11, value("mask", (1, 1, 8, 8))) + field(12, value("out1", (1, 3, 8, 8))) + field(12, value("out2", (1, 3, 8, 8)))
+two = data / "two.onnx"
+two.write_bytes(field(1, 8) + field(7, net) + field(8, field(1, "") + field(2, 13)))
+a, b = rng.normal(0, 50, (1, 3, 8, 8)).astype(np.float32), (rng.random((1, 1, 8, 8)) > 0.5).astype(np.float32)
+md = AC.Model("retouch", lambda: two)
+n = hp.tiles
+y = md.infer("erase", a, b)
+ok(np.array_equal(y, a * b) and hp.tiles == n + 1 and AC.status()["retouch"]["device"] == "helper" and md._s is None, "two inputs: computed there, exact numbers, nothing loaded here")
+ok(md.input_shape() == [1, 3, 8, 8] and md._s is None, "input size known without loading it")
+HP.put({"tasks": ["denoise", "nonsense"]})
+ok(HP.cfg()["tasks"] == ["denoise"] and HP.ready_for("denoise", 0) and not HP.ready_for("erase"), "only the chosen tasks")
+ok(np.array_equal(md.infer("erase", a, b), a * b) and hp.tiles == n + 1 and AC.status()["retouch"]["device"] in ("cpu", "gpu"), "not chosen: computed here")
+HP.put({"tasks": ["erase", "subject"]})
+r = DN.denoise(lin, 80)
+ok(hp.tiles == n + 1 and DN.info()["device"] != "helper", "denoise not chosen: computed here")
+HP.put({"tasks": list(HP.TASKS)})
+hp.paused = True
+ok(np.array_equal(md.infer("erase", a, b), a * b) and hp.tiles == n + 1, "paused: computed here")
+hp.paused = False
+HP.ready(0)
+W.VERSION = 1
+HP.ready(0)
+ok(HP.call("erase", two, [a, b]) is None and HP.call("subject", DN.MODEL, [np.zeros((1, 3, 256, 256), np.float32)]) is not None, "older helper: gets only what it knows")
+W.VERSION = 2
+HP.ready(0)
+for t in ({"inputs": []}, {"inputs": [{"shape": [2], "dtype": "float32"}]}, {"inputs": [{"shape": [-1, -1], "dtype": "float32"}]}, {"inputs": 3}, [1]):
+    ok(httpx.post(f"{U}/run/{'0' * 64}", content=b"abcd", headers={**H, "X-Tensor": json.dumps(t)}).status_code == 400, f"refused: {t}")
 t = HP.test(DN.MODEL)
 ok(t["seconds"] is not None and t["name"], f"speed test: {t}")
 hp.unload()

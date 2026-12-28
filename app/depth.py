@@ -46,8 +46,7 @@ def run(x: np.ndarray) -> np.ndarray:
     inf = info()
     if not inf["available"]:
         raise RuntimeError(inf["reason"])
-    s = _model.session()
-    return _model.run(None, {s.get_inputs()[0].name: x})[0]
+    return _model.infer("depth", x)
 
 
 def _display(lin: np.ndarray) -> np.ndarray:

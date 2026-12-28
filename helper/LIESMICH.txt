@@ -12,7 +12,13 @@ Leiht die NVIDIA-Grafikkarte dieses PCs an "Darkroom for Immich" im Heimnetz.
    Einstellungen > KI > Rechen-Helfer > Testen und speichern.
 
 Pausieren gibt die Grafikkarte frei, z. B. zum Spielen. Darkroom rechnet solange auf dem Server.
-Entfernen: "Mit Windows starten" abschalten, Fenster schließen, diesen Ordner und
+Das Fenster zu schließen beendet den Helfer nicht: Er läuft als Symbol neben der Uhr weiter (eventuell unter
+dem Pfeil ^). Ein Klick darauf öffnet das Fenster. Beenden: Knopf im Fenster oder Rechtsklick auf das Symbol.
+
+Neue Version: Helfer beenden, die neue ZIP über den alten Ordner entpacken (Dateien ersetzen), wieder starten.
+Die großen Bibliotheken werden dabei nicht neu geladen, der Schlüssel bleibt.
+
+Entfernen: "Mit Windows starten" abschalten, Helfer beenden, diesen Ordner und
 %LOCALAPPDATA%\DarkroomHelfer löschen.
 
 Der Helfer speichert keine Fotos und braucht keinen Zugang zu Immich. Er ist nur für das Heimnetz

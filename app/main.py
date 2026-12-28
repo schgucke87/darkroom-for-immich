@@ -851,7 +851,7 @@ async def immich_queues():
 
 # Immich's search does not report stacks, so the library would show every
 # stack member. One GET /stacks gives all of them; cached briefly.
-_stacks_cache: dict = {"t": 0.0, "map": {}, "nr": set()}
+_stacks_cache: dict = {"t": 0.0, "map": {}, "nr": set(), "members": {}}
 NR_NAME = re.compile(r"-Enhanced-NR\.dng$", re.I)  # what KI-Entrauschen names its DNG
 
 
@@ -860,15 +860,23 @@ def stack_has_nr(primary: str | None) -> bool:
     return bool(primary) and primary in _stacks_cache["nr"]
 
 
+def stack_members(i: str) -> list[str]:
+    """the photos of this one's stack, the one on top first (as of the last stack_map); itself: not stacked"""
+    top = _stacks_cache["map"].get(i, (i, 0))[0]
+    return [top] + [x for x in _stacks_cache["members"].get(top, []) if x != top]
+
+
 async def stack_map(force: bool = False) -> dict[str, tuple[str, int]]:
     """asset id -> (primary asset id, number of assets) for every stacked asset."""
     if force or time.time() - _stacks_cache["t"] > 60:
         m: dict[str, tuple[str, int]] = {}
         nr: set[str] = set()
+        members: dict[str, list[str]] = {}
         try:
             for st in await immich.stacks():
                 live = [x for x in st.get("assets", []) if not x.get("isTrashed")]
                 ids = [x["id"] for x in live]
+                members[st["primaryAssetId"]] = ids
                 for i in ids:
                     m[i] = (st["primaryAssetId"], len(ids))
                 if any(NR_NAME.search(x.get("originalFileName") or "") for x in live):
@@ -876,7 +884,7 @@ async def stack_map(force: bool = False) -> dict[str, tuple[str, int]]:
         except ImmichError as e:
             log.warning("could not read stacks: %s", e)
             return _stacks_cache["map"]
-        _stacks_cache.update(t=time.time(), map=m, nr=nr)
+        _stacks_cache.update(t=time.time(), map=m, nr=nr, members=members)
     return _stacks_cache["map"]
 
 
@@ -966,14 +974,20 @@ def _not_shown(a: dict) -> bool:
     return a.get("visibility") in ("hidden", "locked") or a.get("isVisible") is False
 
 
-def _filters(f: dict) -> tuple[dict, list]:
-    """Library filters -> Immich search fields + checks done here (Immich has
-    no field for them)."""
-    native, post = {}, []
+def _filters(f: dict, edited: set | frozenset = frozenset()) -> tuple[dict, list, list]:
+    """Library filters -> Immich search fields + checks done here (Immich has no field for them).
+    A stack is shown when any of its photos passes the first list ("RAW" finds the RAW below a
+    saved JPEG); what a photo must NOT have or be is in the second one, for the photo on top:
+    otherwise nearly every stack would match through some photo further down.
+    edited: see _edited_ids."""
+    native, post, top = {}, [], []
+
+    def exif(a, k):
+        return (a.get("exifInfo") or {}).get(k)
     gps = f.get("gps")
     if gps == "no":
         native["city"] = None  # narrows the search; exact check below
-        post.append(lambda a: not _has_gps(a))
+        top.append(lambda a: not _has_gps(a))
     elif gps == "yes":
         post.append(_has_gps)
     if f.get("media") == "photo":
@@ -992,48 +1006,49 @@ def _filters(f: dict) -> tuple[dict, list]:
             native.pop("rating")
             post.append(lambda a, n=n: ((a.get("exifInfo") or {}).get("rating") or 0) >= n)
     elif f.get("unrated"):
-        post.append(lambda a: (a.get("exifInfo") or {}).get("rating") in (None, 0))
+        top.append(lambda a: exif(a, "rating") in (None, 0))
     flag = f.get("flag")
     if flag == "pick":
         native["isFavorite"] = True
     elif flag == "rejected":
         post.append(lambda a: (a.get("exifInfo") or {}).get("rating") == -1)
     elif flag == "notrejected":
-        post.append(lambda a: (a.get("exifInfo") or {}).get("rating") != -1)
+        top.append(lambda a: exif(a, "rating") != -1)
     for k in ("make", "model", "lensModel", "country", "city"):
         if f.get(k):
             native[k] = f[k]
-    if f.get("from"):
-        native["takenAfter"] = f["from"] + "T00:00:00.000Z" if len(f["from"]) == 10 else f["from"]
-    if f.get("to"):
-        native["takenBefore"] = f["to"] + "T23:59:59.999Z" if len(f["to"]) == 10 else f["to"]
-    if f.get("day"):
-        # one calendar day in the photo's local time (like Immich's timeline):
-        # wide UTC window, exact check on localDateTime
-        d0 = datetime.fromisoformat(f["day"][:10])
-        native["takenAfter"] = (d0 - timedelta(hours=14)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        native["takenBefore"] = (d0 + timedelta(hours=38)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        post.append(lambda a, d=f["day"][:10]: _local_day(a) == d)
+    # calendar days in the photo's local time (like Immich's timeline): wide UTC window for
+    # Immich's search, exact check on localDateTime
+    lo, hi = (str(f.get("day") or f.get(k) or "")[:10] for k in ("from", "to"))
+    try:
+        if lo:
+            native["takenAfter"] = (datetime.fromisoformat(lo) - timedelta(hours=14)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            post.append(lambda a, d=lo: _local_day(a) >= d)
+        if hi:
+            native["takenBefore"] = (datetime.fromisoformat(hi) + timedelta(hours=38)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            post.append(lambda a, d=hi: _local_day(a) <= d)
+    except (ValueError, OverflowError):
+        raise HTTPException(400, "Datum ungültig")
     if f.get("tag"):
         native["tagIds"] = [f["tag"]]
     if f.get("notInAlbum"):
         native["isNotInAlbum"] = True
-    # file size in MB (Immich has no field for it)
-    try:
-        lo = float(f["sizeMin"]) * 1e6 if f.get("sizeMin") not in (None, "") else None
-        hi = float(f["sizeMax"]) * 1e6 if f.get("sizeMax") not in (None, "") else None
-    except (TypeError, ValueError):
-        lo = hi = None
-    if lo is not None or hi is not None:
-        def size_ok(a, lo=lo, hi=hi):
-            s = (a.get("exifInfo") or {}).get("fileSizeInByte")
-            return s is not None and (lo is None or s >= lo) and (hi is None or s <= hi)
-        post.append(size_ok)
+    # file size in MB, ISO (Immich has no fields for them)
+    for name, field, unit in (("size", "fileSizeInByte", 1e6), ("iso", "iso", 1)):
+        try:
+            lo, hi = (float(f[name + k]) * unit if f.get(name + k) not in (None, "") else None for k in ("Min", "Max"))
+        except (TypeError, ValueError):
+            continue
+        if lo is not None or hi is not None:
+            def between(a, field=field, lo=lo, hi=hi):
+                v = exif(a, field)
+                return v is not None and (lo is None or v >= lo) and (hi is None or v <= hi)
+            post.append(between)
     if f.get("edited") == "yes":
-        post.append(lambda a: a["id"] in _edited_cache["ids"])
+        post.append(lambda a: a["id"] in edited)
     elif f.get("edited") == "no":
-        post.append(lambda a: a["id"] not in _edited_cache["ids"])
-    return native, post
+        post.append(lambda a: a["id"] not in edited)
+    return native, post, top
 
 
 def _local_day(a: dict) -> str:
@@ -1045,23 +1060,121 @@ def _has_gps(a: dict) -> bool:
     return e.get("latitude") is not None and e.get("longitude") is not None
 
 
-_edited_cache = {"t": 0.0, "ids": set()}
+_edited_cache = {"t": 0.0, "ids": set(), "src": {}, "new": {}}  # src: file "…_edit…" -> its original ("" = not one of ours)
+_edited_lock = asyncio.Lock()
+
+
+def _edited_add(*ids: str):
+    """saved just now: known without looking again (also when a look round is under way)"""
+    _edited_cache["ids"].update(ids)
+    _edited_cache["new"].update(dict.fromkeys(ids, time.time()))
 
 
 async def _edited_ids() -> set:
-    """Photos edited with Darkroom (originals and their versions)."""
-    if time.time() - _edited_cache["t"] > 120:
-        ids = set()
+    """Photos edited with Darkroom: originals, their versions, photos with a draft - and everything
+    in the same stack with one of them."""
+    c = _edited_cache
+    async with _edited_lock:
+        if time.time() - c["t"] > 120:
+            t0, ids, page = time.time(), set(), 1
+            sem = asyncio.Semaphore(16)
+
+            async def source(i):
+                async with sem:
+                    c["src"][i] = (await immich.get_metadata(i, META_KEY) or {}).get("sourceId") or ""
+
+            try:
+                while page:
+                    res = (await immich.search_metadata({"originalFileName": "_edit", "page": page, "size": 1000}))["assets"]
+                    found = [a["id"] for a in res["items"] if not a.get("isTrashed")]
+                    await asyncio.gather(*(source(i) for i in found if i not in c["src"]))  # (never changes: asked once)
+                    for i in found:
+                        if c["src"][i]:
+                            ids |= {i, c["src"][i]}
+                    page = int(res["nextPage"]) if res.get("nextPage") and res["items"] else 0
+            except Exception as e:  # noqa: BLE001
+                log.warning("edited scan failed: %s", e)
+                if not c["t"]:  # nothing known: better say so than show every photo as not edited
+                    raise HTTPException(502, f"Bearbeitete Fotos ließen sich nicht ermitteln: {e}") from e
+                ids = c["ids"]
+            c["new"] = {i: t for i, t in c["new"].items() if t >= t0 - 5}
+            c.update(t=time.time(), ids=ids | set(c["new"]))
+    out = c["ids"] | {f.stem for f in (DATA / "drafts").glob("*.json")}
+    await stack_map()
+    for i in list(out):
+        out.update(stack_members(i))
+    return out
+
+
+_replaced: dict[str, str] = {}  # version replaced by a newer one (in the trash now) -> the new one
+
+
+def _marker():
+    """gives a photo as the library shows it: badges for its stack, drafts, start settings"""
+    smap = _stacks_cache["map"]
+    drafts = {f.stem for f in (DATA / "drafts").glob("*.json")}
+    draft_stacks = {smap[d][0] for d in drafts if d in smap}
+    preset_shown = dict(presets.ids) | {smap[p][0]: v for p, v in presets.ids.items() if p in smap}
+
+    def tile(a: dict, detail: bool) -> dict:
+        it = _slim(a)
+        if detail:
+            it |= _detail(a)
+        primary, count = smap.get(a["id"], (None, 0))
+        if primary:
+            it["stack"] = count
+            if stack_has_nr(primary):
+                it["nr"] = True
+        if a["id"] in drafts or a["id"] in draft_stacks:
+            it["draft"] = True  # unsaved changes waiting in Darkroom
+        if a["id"] in preset_shown:
+            it["preset"] = preset_shown[a["id"]]  # start settings from an XMP (in the stack)
+        return it
+    return tile
+
+
+@app.post("/api/tiles")
+async def tiles(body: dict = Body(...)):
+    """What the library shows for these photos now (after they were saved, denoised, …): for each
+    stack the photo on top with its badges, and every id a tile of it may still have on the page."""
+    ids = [i for i in dict.fromkeys(body.get("ids") or []) if isinstance(i, str)][:500]
+    await stack_map(force=True)
+    tile = _marker()
+    older: dict[str, list[str]] = {}
+    for old in _replaced:
+        new, n = old, 0
+        while new in _replaced and n < 50:
+            new, n = _replaced[new], n + 1
+        older.setdefault(new, []).append(old)
+    groups: dict[str, list[str]] = {}
+    for i in ids:
+        n = 0
+        while i in _replaced and n < 50:
+            i, n = _replaced[i], n + 1
+        m = stack_members(i)
+        groups.setdefault(m[0], [*m, *(o for x in m for o in older.get(x, []))])
+    sem = asyncio.Semaphore(8)
+
+    async def one(top, members):
+        async with sem:
+            try:
+                a = await immich.asset(top)
+            except ImmichError:
+                return None  # (not to be read just now: the tile stays)
+        gone = a.get("isTrashed") or _not_shown(a)
+        return {"members": members, "item": None if gone else tile(a, True)}
+
+    return {"tiles": [x for x in await asyncio.gather(*(one(t, m) for t, m in groups.items())) if x]}
+
+
+async def _in_album(ids: list[str]) -> bool:
+    for i in ids:  # (the one on top first: albums hold that one, see _move_albums)
         try:
-            data = cleanup.result if cleanup.result and time.time() - cleanup.result.get("scannedAt", 0) < 600 else await cleanup.scan()
-            for it in data.get("items", []):
-                ids.add(it["original"]["id"])
-                ids.add(it["edit"]["id"])
-                ids.update(it.get("editIds") or [])
-        except Exception as e:
-            log.warning("edited scan failed: %s", e)
-        _edited_cache.update(t=time.time(), ids=ids)
-    return _edited_cache["ids"]
+            if await immich.albums(i):
+                return True
+        except ImmichError as e:
+            log.warning("albums of %s: %s", i, e)
+    return False
 
 
 @app.post("/api/search")
@@ -1072,11 +1185,10 @@ async def search(body: dict = Body(...)):
     q = (body.get("query") or "").strip()
     order = "asc" if body.get("order") == "asc" else "desc"
     detail = bool(body.get("detail"))
+    f = body.get("filters") or {}
+    native, post, top_checks = _filters(f, await _edited_ids() if f.get("edited") else frozenset())
     if body.get("drafts"):
-        return await _draft_items()
-    native, post = _filters(body.get("filters") or {})
-    if (body.get("filters") or {}).get("edited"):
-        await _edited_ids()
+        return await _draft_items(native, post + top_checks, q)
     before = str(body.get("before") or "")
     if re.fullmatch(r"\d{4}-\d{2}", before) and order == "desc":
         # the timeline scrubber: photos from this month (local time) on, older ones after it.
@@ -1093,27 +1205,31 @@ async def search(body: dict = Body(...)):
     if body.get("favorites"):
         base["isFavorite"] = True
     smap = await stack_map(force=page == 1)
-    drafts = {f.stem for f in (DATA / "drafts").glob("*.json")}
-    draft_stacks = {smap[d][0] for d in drafts if d in smap}
-    preset_shown = dict(presets.ids) | {smap[p][0]: v for p, v in presets.ids.items() if p in smap}
+    tile = _marker()
     items, next_page = [], page
     # with a filter or search a stack counts when any of its photos matches (a RAW below a saved
     # version, a favourite in the stack …): shown is the stack, i.e. its top photo, once
-    filtered = bool(post or native or q or body.get("favorites"))
+    filtered = bool(post or top_checks or native or q or body.get("favorites"))
     shown: set[str] = set()  # (across pages the app leaves out what it has already)
     tops: dict[str, dict | None] = {}
+    in_album: dict[str, bool] = {}
+    alone = bool(f.get("notInAlbum"))  # Immich looks at single photos: a stack is in an album when any of its photos is
+    sem = asyncio.Semaphore(8)
 
-    async def top_of(pid: str) -> dict | None:
-        if pid not in tops:
+    async def read_top(pid: str):
+        async with sem:
             try:
                 t = await immich.asset(pid)
                 tops[pid] = None if t.get("isTrashed") else t
             except ImmichError:
                 tops[pid] = None
-        return tops[pid]
+
+    async def read_albums(pid: str):
+        async with sem:
+            in_album[pid] = await _in_album(stack_members(pid))
 
     # filters checked here can thin out a page: read on until it is reasonably full
-    for _ in range(12 if post else 1):
+    for _ in range(12 if post or top_checks or alone else 1):
         res = None
         b = {**base, "page": next_page}
         if q:
@@ -1127,36 +1243,29 @@ async def search(body: dict = Body(...)):
             res = await immich.search_metadata({**b, "order": order})
         assets = res["assets"]
         _sniff_later(assets["items"])
+        found = []  # (matching photo, the photo on top of its stack or None)
         for a in assets["items"]:
             if _not_shown(a):
                 continue
-            primary, count = smap.get(a["id"], (None, 0))
-            if primary and primary != a["id"]:
-                if not filtered:
-                    continue  # shown as part of its stack (like the Immich timeline)
-                if primary in shown or any(not ok(a) for ok in post):
-                    continue
-                top = await top_of(primary)  # this photo matches: its stack is shown
-                if not top or _not_shown(top):
-                    continue
-                a = top
-            elif any(not ok(a) for ok in post):
-                continue
-            if a["id"] in shown:
+            primary = smap.get(a["id"], (None, 0))[0]
+            if primary and primary != a["id"] and not filtered:
+                continue  # shown as part of its stack (like the Immich timeline)
+            if (primary or a["id"]) not in shown and all(ok(a) for ok in post):
+                found.append((a, primary))
+        if alone:
+            await asyncio.gather(*(read_albums(p) for p in {p for _, p in found if p and p not in in_album}))
+            found = [(a, p) for a, p in found if not p or not in_album[p]]
+        for a, p in found:
+            if p == a["id"]:
+                tops[p] = a
+        await asyncio.gather(*(read_top(p) for p in {p for _, p in found if p and p not in tops}))
+        for a, p in found:
+            if p:  # this photo matches: its stack is shown
+                a = tops[p]
+            if not a or a["id"] in shown or _not_shown(a) or not all(ok(a) for ok in top_checks):
                 continue
             shown.add(a["id"])
-            it = _slim(a)
-            if detail:
-                it |= _detail(a)
-            if primary:
-                it["stack"] = count
-                if stack_has_nr(primary):
-                    it["nr"] = True
-            if a["id"] in drafts or a["id"] in draft_stacks:
-                it["draft"] = True  # unsaved changes waiting in Darkroom
-            if a["id"] in preset_shown:
-                it["preset"] = preset_shown[a["id"]]  # start settings from an XMP (in the stack)
-            items.append(it)
+            items.append(tile(a, detail))
         nxt = assets.get("nextPage")
         next_page = int(nxt) if nxt else None
         if not next_page or len(items) >= size // 2:
@@ -1312,7 +1421,7 @@ def _all_tasks() -> list[dict]:
             progress=(part or done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
             assets=list(j["cur"]) if run else None, waiting=waiting if run else None, eta=_auto_left(j) if j["state"] == "running" else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
-            drafts=list(j["done"]) if not j["save"] else None, saving=j["save"], open=list(j["denoised"]) or None)
+            drafts=list(j["done"]) if not j["save"] else None, touched=list(j["done"]), saving=j["save"], open=list(j["denoised"]) or None)
     st = rot_scan.state
     add("rot-scan", "scan", "Falsch gedreht: Suche", st["running"], failed=bool(st.get("error")), tool="rotation", phase=st.get("phase"),
         progress=frac(st.get("done", 0), st.get("total", 0)), text=st.get("error") or ((st.get("phase") or "") + (f" · {st['done']} von {st['total']}" if st.get("total") else "") if st["running"] else f"{len(st.get('items') or [])} Vorschläge"))
@@ -1495,7 +1604,7 @@ async def memories(date: str = ""):
         except ValueError:  # 29 February
             return None
         day = d.strftime("%Y-%m-%d")
-        native, post = _filters({"day": day})
+        native, post, _ = _filters({"day": day})
         try:
             res = await immich.search_metadata({"size": 200, "page": 1, "withExif": True, "order": "desc", **native})
         except ImmichError:
@@ -3117,7 +3226,7 @@ async def ai_settings_put(body: dict = Body(...)):
 async def helper_settings():
     """a computer in the network that lends its graphics card (app/helper.py)"""
     i = await run_in_threadpool(HP.ready, 3)
-    return {**HP.public(), "ready": i and {"name": i.get("name"), "gpu": i.get("gpu")}, "error": HP.error() if HP.cfg()["on"] else ""}
+    return {**HP.public(), "ready": i and {"name": i.get("name"), "gpu": i.get("gpu"), "old": int(i.get("version") or 1) < HP.VERSION}, "error": HP.error() if HP.cfg()["on"] else ""}
 
 
 @app.put("/api/helper")
@@ -3268,8 +3377,25 @@ def _draft_ids() -> list[str]:
     return [f.stem for f in files]
 
 
-async def _draft_items() -> dict:
-    """Library collection "Entwürfe": every photo with unsaved changes."""
+async def _draft_items(native: dict, checks: list, q: str = "") -> dict:
+    """Library collection "Entwürfe": every photo with unsaved changes (that passes the filters:
+    native is what Immich's search would check, see _filters)."""
+    n = dict(native)
+    alone, tag = n.pop("isNotInAlbum", False), (n.pop("tagIds", None) or [None])[0]
+    lo, hi = n.pop("takenAfter", None), n.pop("takenBefore", None)  # (the exact days are among the checks)
+    if tag:
+        tag = next((t.get("value") or t.get("name") for t in await immich.tags() if t["id"] == tag), "\0")
+    if alone:
+        await stack_map()
+
+    def matches(a):
+        for k, v in n.items():
+            if (a.get(k) if k in ("type", "isFavorite") else (a.get("exifInfo") or {}).get(k)) != v:
+                return False
+        if tag and not any((v := t.get("value") or t.get("name") or "") == tag or v.startswith(tag + "/") for t in a.get("tags") or []):
+            return False
+        return q.lower() in (a.get("originalFileName") or "").lower() and all(ok(a) for ok in checks)
+
     sem = asyncio.Semaphore(8)
 
     async def one(i):
@@ -3278,7 +3404,7 @@ async def _draft_items() -> dict:
                 a = await immich.asset(i)
             except ImmichError:
                 return None
-            if a.get("isTrashed"):
+            if a.get("isTrashed") or not matches(a) or (alone and await _in_album(stack_members(i))):
                 return None
             it = _slim(a) | _detail(a)  # few: with the list view's columns
             it["draft"] = True
@@ -4145,7 +4271,9 @@ async def _save_version(asset_id: str, a: dict, out, ext: str, mime: str, recipe
         "metadata",
         immich.put_metadata(asset_id, META_KEY, {**prev, "recipe": recipe, "editId": new_id, "savedAt": now, "versions": versions}),
     )
-    _edited_cache["ids"].update({asset_id, new_id})  # "bearbeitet" filter, without a new scan
+    _edited_add(asset_id, new_id)  # "bearbeitet" filter, without a new scan
+    if prev_edit:
+        _replaced[prev_edit] = new_id
     return {"ok": True, "editId": new_id, "version": n, "versions": [{**v, "name": _vname(v)} for v in versions], "warnings": warnings}
 
 
@@ -4694,7 +4822,7 @@ class Merges:
 @contextlib.asynccontextmanager
 async def _nr_hold():
     """Immich's queues wait while this machine denoises - not while a helper does"""
-    if await run_in_threadpool(HP.ready):
+    if await run_in_threadpool(HP.ready_for, "denoise"):
         yield
     else:
         async with pauser.hold("denoise"):
@@ -4917,7 +5045,7 @@ async def video_job(jid: str):
 
 @app.get("/api/denoise")
 async def denoise_info():
-    i = await run_in_threadpool(HP.ready)
+    i = await run_in_threadpool(HP.ready_for, "denoise")
     return {**DN.info(), **({"helper": i.get("name")} if i else {})}
 
 
@@ -4979,7 +5107,7 @@ async def _take_place(a: dict, new_id: str, meta: dict) -> list[str]:
         old.replace(_draft_path(new_id))
     if asset_id in _edited_cache["ids"]:
         _edited_cache["ids"].discard(asset_id)
-        _edited_cache["ids"].add(new_id)
+        _edited_add(new_id)
     if meta:
         cleanup.result = None  # pairs point at the old id
     _orig_path(a).unlink(missing_ok=True)

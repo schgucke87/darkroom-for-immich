@@ -42,6 +42,19 @@ await page.locator('#helper-settings').scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/helper.png` });
 const h = await get('/api/helper');
 ok(h.on && h.ready?.name && !JSON.stringify(h).includes(KEY), 'server: ready, key not given out');
+// what it does: chosen here
+ok(await page.$$eval('[data-helper-task]', (x) => x.filter((i) => i.checked && !i.disabled).map((i) => i.dataset.helperTask).join()) === 'denoise,depth,erase,subject', 'tasks: all at first');
+await page.uncheck('[data-helper-task=depth]');
+await page.waitForTimeout(400);
+ok((await get('/api/helper')).tasks.filter((t) => !t.on).map((t) => t.id).join() === 'depth', 'depth switched off');
+const photo = (await (await fetch(base + '/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ size: 9, filters: { kind: 'raw' } }) })).json()).items.map((x) => x.id);
+const depth = async (id) => { const r = await fetch(`${base}/api/depth/${id}`); return [r.status, (await get('/api/ai/settings')).tasks.find((t) => t.id === 'depth').status.device]; };
+let d = await depth(photo[0]);
+ok(d[0] === 200 && d[1] === 'cpu', 'depth: on the server ' + JSON.stringify(d));
+await page.check('[data-helper-task=depth]');
+await page.waitForTimeout(400);
+d = await depth(photo[1]);
+ok(d[0] === 200 && d[1] === 'helper', 'depth: on the helper ' + JSON.stringify(d));
 await page.keyboard.press('Escape');
 
 const denoise = async (name) => {

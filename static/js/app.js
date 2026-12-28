@@ -556,6 +556,12 @@ function selectCollection(opts, li) {
   li.classList.add('active');
   // the album being shown, as a chip (on the phone the album list is in the Alben tab)
   S.lib.albumId = opts.albumId || null;
+  if (S.lib.albumId && S.lib.filters.notInAlbum) { // "in no album" makes no sense inside one
+    delete S.lib.filters.notInAlbum;
+    sessionStorage.setItem('darkroom-filters', JSON.stringify(S.lib.filters));
+    updateFilterUi();
+  }
+  if (!$('#filter-panel').classList.contains('hidden')) renderFilterPanel();
   renderAlbumChip();
   S.lib.fav = !!opts.fav;
   S.lib.drafts = !!opts.drafts;
@@ -1393,6 +1399,7 @@ function filterSummary() {
   if (f.from || f.to) out.push(`${f.from ? new Date(f.from).toLocaleDateString('de-DE') : '…'} – ${f.to ? new Date(f.to).toLocaleDateString('de-DE') : '…'}`);
   if (f.day) out.push(`am ${dayDate(f.day).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`);
   if (f.sizeMin || f.sizeMax) out.push(f.sizeMin && f.sizeMax ? `${f.sizeMin}–${f.sizeMax} MB` : f.sizeMin ? `ab ${f.sizeMin} MB` : `bis ${f.sizeMax} MB`);
+  if (f.isoMin || f.isoMax) out.push(f.isoMin && f.isoMax ? `ISO ${f.isoMin}–${f.isoMax}` : f.isoMin ? `ab ISO ${f.isoMin}` : `bis ISO ${f.isoMax}`);
   if (f.notInAlbum) out.push('in keinem Album');
   if (f.tag) out.push('# ' + (tagName(f.tag) || 'Stichwort'));
   return out;
@@ -1457,8 +1464,8 @@ function renderFilterPanel() {
     i.addEventListener('change', () => { f[key] = i.value; setFilters(f); });
     return h('label', {}, h('span', {}, label), i);
   };
-  const mb = (key, label) => {
-    const i = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'MB', value: f[key] ?? '', class: 'fp-mb', id: 'flt-' + key });
+  const num = (key, label, unit) => {
+    const i = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: unit, value: f[key] ?? '', class: 'fp-mb', id: 'flt-' + key });
     i.addEventListener('change', () => { const v = parseFloat(i.value.replace(',', '.')); f[key] = v >= 0 ? String(v) : ''; setFilters(f); });
     return h('label', {}, h('span', {}, label), i);
   };
@@ -1487,9 +1494,11 @@ function renderFilterPanel() {
     tagSel(),
     date('from', 'Aufgenommen ab'),
     date('to', 'Aufgenommen bis'),
-    mb('sizeMin', 'Dateigröße ab (MB)'),
-    mb('sizeMax', 'Dateigröße bis (MB)'),
-    h('label', { class: 'check' }, na, h('span', {}, 'In keinem Album')),
+    num('isoMin', 'ISO ab', 'z. B. 3200'),
+    num('isoMax', 'ISO bis', 'z. B. 800'),
+    num('sizeMin', 'Dateigröße ab (MB)', 'MB'),
+    num('sizeMax', 'Dateigröße bis (MB)', 'MB'),
+    S.lib.albumId ? '' : h('label', { class: 'check' }, na, h('span', {}, 'In keinem Album')),
     h('div', { class: 'fp-actions' }, reset));
 }
 $('#sel-rate').addEventListener('click', () => rateMenu([...S.sel]));
@@ -1656,6 +1665,66 @@ async function refreshDraftCount() {
     $('#coll-drafts-count').textContent = d.count ? String(d.count) : '';
     $('#collections li[data-coll="drafts"]').classList.toggle('none', !d.count);
   } catch { /* ignore */ }
+}
+/** Photos changed in the background (saved, denoised, Auto): their tiles, and the version picker of
+ *  the photo being viewed, show it at once - without loading the library anew. A tile stands for its
+ *  stack, so the server says which photo is on top now and which ids a tile of it may still have. */
+const tileQueue = { ids: new Set(), timer: null, busy: false };
+function refreshTiles(ids) {
+  for (const i of ids) if (i) tileQueue.ids.add(i);
+  if (tileQueue.ids.size && !tileQueue.timer) tileQueue.timer = setTimeout(flushTiles, 250);
+}
+async function flushTiles() {
+  if (tileQueue.busy) { tileQueue.timer = setTimeout(flushTiles, 400); return; }
+  tileQueue.timer = null;
+  tileQueue.busy = true;
+  const ids = [...tileQueue.ids];
+  tileQueue.ids.clear();
+  try {
+    for (let k = 0; k < ids.length; k += 200) {
+      const res = await api('/api/tiles', { method: 'POST', json: { ids: ids.slice(k, k + 200) } });
+      for (const t of res.tiles) { applyTile(t); viewerFollows(t); }
+    }
+    syncSavingCells();
+    updateSelBar();
+  } catch { S.lib.stale = true; } finally { tileQueue.busy = false; }
+}
+function applyTile({ members, item }) {
+  const L = S.lib, set = new Set(members), olds = L.items.filter((a) => set.has(a.id));
+  if (!olds.length) return;
+  if (!item) { takeOutOfGrid(olds.map((a) => a.id)); return; }
+  const keep = olds.find((a) => a.id === item.id) || olds[0], was = keep.id;
+  if (olds.length > 1) takeOutOfGrid(olds.filter((a) => a !== keep).map((a) => a.id));
+  for (const k of Object.keys(keep)) delete keep[k];
+  Object.assign(keep, item); // (the same object: its place in the list stays)
+  if (was !== item.id) {
+    if (S.sel.delete(was)) S.sel.add(item.id);
+    if (S.lastPick === was) S.lastPick = item.id;
+    if (S.vAnchor === was) S.vAnchor = item.id;
+    const look = savingLook.get(was); // the edited picture stays until the save is through
+    if (look && !savingLook.has(item.id) && lookSaving(was)) savingLook.set(item.id, { ...look });
+  }
+  if (!lookSaving(item.id)) dropLook(item.id);
+  const c = $(`#grid .cell[data-id="${was}"]`);
+  if (!c) return;
+  const g = $('#grid').classList;
+  c.replaceWith(c.classList.contains('row') ? listRow(keep) : g.contains('timeline') || g.contains('justified') ? tlCell(keep) : cell(keep));
+}
+/** the photo being viewed was changed: the picker shows the new version; left the editor with
+ *  changes to it: on to that version, once it is saved */
+function viewerFollows({ members, item }) {
+  const vid = S.vid;
+  if (S.view !== 'viewer' || !vid || !members.includes(vid) || lookSaving(vid)) return;
+  if (savingLook.has(vid) || vImg.src.startsWith('blob:')) {
+    dropLook(vid);
+    if (item && item.id !== vid) { S.vAnchor = item.id; replaceHash(`#/view/${item.id}`); return; }
+    vImg.src = peekSrc(vid);
+  }
+  api(`/api/exif/${vid}`).then((r) => {
+    if (S.vid !== vid) return;
+    S.vInfo = r; S.vAsset = { ...(S.vAsset || {}), ...r.asset };
+    renderViewerBar(); renderViewerInfo();
+  }).catch(() => {});
 }
 function markDrafts(ids, on) {
   const set = new Set(ids);
@@ -1979,10 +2048,14 @@ const jobs = {
     renderTaskBadge();
     if (this.popOpen) this.renderPop();
     if (st.seq !== this.seq) {
+      const first = this.seq < 0;
       this.seq = st.seq;
       markDrafts(st.saved, false);
       st.saved.forEach((i) => { pre.delete(i); if (i === S.id && S.view !== 'develop') S.reload = i; });
       S.lib.stale = true;
+      const n = st.done >= (this.doneSeen || 0) ? st.done - (this.doneSeen || 0) : st.done; // finished since last time
+      this.doneSeen = st.done;
+      if (!first && n) refreshTiles(st.saved.slice(-n));
     }
     if (!st.pending && total && this.announced !== st.seq) {
       this.announced = st.seq;
@@ -2056,7 +2129,7 @@ const tasks = {
       const was = this.seen.get(t.key);
       if (was === 'running' && t.state !== 'running' && !$('#modal:not(.hidden)')) {
         notice(t.state === 'failed' ? `${t.label}: fehlgeschlagen – ${t.text}` : `${t.label}: fertig${t.text ? ' – ' + t.text : ''}`, { error: t.state === 'failed', ms: 6000 });
-        if (t.open?.length) S.lib.stale = true;
+        if (t.open?.length) { S.lib.stale = true; refreshTiles(t.open); } // (e.g. denoised: on top of its stack now)
         albumsChanged();
       }
       this.seen.set(t.key, t.state);
@@ -2064,6 +2137,9 @@ const tasks = {
         const n = (t.drafts || []).length;
         if (n && n !== this.autoSeen.get(t.key)) { markDrafts(t.drafts, true); refreshDraftCount(); }
         this.autoSeen.set(t.key, n);
+        const did = t.touched || [], k = `${t.key}:t`, had = this.autoSeen.get(k) ?? (was ? 0 : did.length);
+        if (did.length > had) refreshTiles(did.slice(had));
+        this.autoSeen.set(k, did.length);
         if (t.saving && (t.state === 'running' || was === 'running') && !jobs.state?.pending) jobs.refresh(); // its saves come into the queue
       }
     }
@@ -6849,11 +6925,19 @@ function helperSettingsBox() {
         box.querySelector('#helper-state').textContent = `Verbunden: ${r.name} (${r.gpu})` + (r.seconds != null ? ` – entrauscht ein 24-Megapixel-Foto in etwa ${r.seconds < 10 ? r.seconds.toLocaleString('de-DE') : Math.round(r.seconds)} Sekunden` : '') + '. Gespeichert.';
       } catch (e) { say.textContent = 'Fehler: ' + e.message; } finally { go.disabled = false; }
     } }, 'Testen und speichern');
+    const jobs = c.tasks.map((t) => {
+      const i = h('input', { type: 'checkbox', 'data-helper-task': t.id, checked: t.on, disabled: !c.on, onchange: async () => {
+        const tasks = [...box.querySelectorAll('[data-helper-task]')].filter((x) => x.checked).map((x) => x.dataset.helperTask);
+        try { await api('/api/helper', { method: 'PUT', json: { tasks } }); } catch (e) { i.checked = !i.checked; toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); }
+      } });
+      return h('label', { class: 'check' }, i, h('span', {}, t.label, t.id === 'erase' && c.ready?.old ? h('span', { class: 'muted', id: 'helper-old' }, ' – braucht die neue Version des Helfers (unten herunterladen)') : null));
+    });
     box.replaceChildren(h('h4', {}, 'Rechen-Helfer (anderer PC)'),
-      h('label', { class: 'check' }, on, h('span', {}, 'KI-Entrauschen auf einem PC im Heimnetz rechnen', h('br'),
+      h('label', { class: 'check' }, on, h('span', {}, 'KI auf einem PC im Heimnetz rechnen', h('br'),
         h('span', { class: 'muted' }, 'Leiht sich die NVIDIA-Grafikkarte eines Windows-PCs. Ist er aus oder pausiert, rechnet der Server.'))),
       h('div', { class: 'field' }, h('span', {}, 'Adresse'), url), h('div', { class: 'field' }, h('span', {}, 'Schlüssel'), key),
       h('div', { class: 'field' }, h('span', {}, ''), go), say,
+      h('div', { class: 'hint' }, 'Das übernimmt der Helfer:'), h('div', { id: 'helper-tasks' }, ...jobs),
       h('div', { class: 'hint' }, h('a', { href: 'https://github.com/schgucke87/darkroom-for-immich/releases/tag/windows-helfer', target: '_blank', rel: 'noopener' }, 'Helfer für Windows herunterladen'), ' – entpacken, starten, Adresse und Schlüssel hier eintragen.'));
   };
   api('/api/helper').then(fill).catch(() => {});
@@ -7124,6 +7208,7 @@ async function doSave({ mode, stack }) {
   } finally {
     savingNow.delete(id);
     syncSavingCells();
+    refreshTiles([id]);
     S.saving = false;
     btns.forEach((b) => { b.disabled = false; });
     $('#btn-save').classList.remove('busy');

@@ -25,6 +25,8 @@ import time
 import weakref
 from pathlib import Path
 
+from . import helper as HP
+
 log = logging.getLogger("darkroom.accel")
 
 TASKS = {
@@ -294,6 +296,7 @@ class Model:
         self.mem_env, self.mem_default = mem_env, mem_default
         self._s = None
         self._gen = -1
+        self._shape = (None, [])
         self._lock = threading.RLock()
         self._busy = 0
         self.last_used = time.monotonic()
@@ -446,6 +449,31 @@ class Model:
             except Exception as e:
                 s = self.to_cpu(e)
                 return self._run(s, outputs, feed, False, shrink), s
+
+    def input_shape(self) -> list:
+        """shape of the first input, without taking the network onto the graphics card"""
+        k = (str(self.path), self.path.stat().st_mtime_ns)
+        if self._shape[0] != k:
+            s = self._s
+            if s is None:
+                ort = _ort()
+                so = ort.SessionOptions()
+                so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+                so.log_severity_level = 3
+                s = ort.InferenceSession(str(self.path), sess_options=so, providers=["CPUExecutionProvider"])
+            self._shape = (k, list(s.get_inputs()[0].shape))
+        return self._shape[1]
+
+    def infer(self, job: str, *xs):
+        """the network's first output for these inputs: on the helper in the network if the
+        settings give it this job (helper.TASKS) and it is there, else here"""
+        if _ort() is not None and self.path.exists() and (y := HP.call(job, self.path, list(xs))) is not None:
+            report(self.task, "helper")
+            return y
+        s = self.session()
+        if status()[self.task].get("device") == "helper":
+            report(self.task, "gpu" if on_gpu(s) else "cpu")
+        return self.run([s.get_outputs()[0].name], {i.name: x for i, x in zip(s.get_inputs(), xs)})[0]
 
     def run(self, outputs, feed: dict):
         """sess.run; a graphics card error mid-run continues on the CPU (if allowed)"""

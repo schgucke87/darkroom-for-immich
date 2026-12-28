@@ -1,5 +1,5 @@
 """The other side of helper/helper.py: a computer in the home network with a better graphics card runs
-the network of the KI-Entrauschen.  Darkroom keeps everything else (colours, tiles, the result); when the
+the neural networks the settings give it (TASKS).  Darkroom keeps everything else (colours, tiles, the result); when the
 helper is off, paused or fails half way, the rest is computed here as before.
 
 Settings in DATA/helper.json (own file: its key is not part of backups and never sent to the browser);
@@ -24,6 +24,8 @@ log = logging.getLogger("darkroom.helper")
 
 PORT = 8790
 CHUNK = 8  # tiles per request
+VERSION = 2  # of helper/helper.py: networks with several inputs ("Entfernen") need 2
+TASKS = {"denoise": "KI-Entrauschen", "depth": "Tiefe (Objektivunschärfe, Himmel)", "erase": "Entfernen", "subject": "Motiv erkennen"}
 FLIGHT = 3  # requests on their way at the same time: the card does not wait for the network
 _path: Path | None = None
 _cfg: dict | None = None
@@ -56,10 +58,11 @@ def clean_url(u: str) -> str:
 def cfg() -> dict:
     global _cfg
     if _cfg is None:
-        c = {"on": False, "url": "", "key": ""}
+        c = {"on": False, "url": "", "key": "", "tasks": list(TASKS)}
         try:
             j = json.loads(_path.read_text()) if _path and _path.exists() else {}
-            c = {"on": j.get("on") is True, "url": clean_url(j.get("url") or ""), "key": str(j.get("key") or "")}
+            c = {"on": j.get("on") is True, "url": clean_url(j.get("url") or ""), "key": str(j.get("key") or ""),
+                 "tasks": [t for t in TASKS if t in j["tasks"]] if isinstance(j.get("tasks"), list) else list(TASKS)}
         except Exception as e:
             log.warning("helper settings unreadable: %s", e)
         _cfg = c
@@ -81,6 +84,8 @@ def put(body: dict):
         c["key"] = k
     if "on" in body:
         c["on"] = body["on"] is True
+    if isinstance(body.get("tasks"), list):
+        c["tasks"] = [t for t in TASKS if t in body["tasks"]]
     tmp = _path.with_suffix(".tmp")
     tmp.touch(0o600)
     tmp.write_text(json.dumps(c))
@@ -91,7 +96,8 @@ def put(body: dict):
 
 def public() -> dict:
     c = cfg()
-    return {"on": c["on"], "url": c["url"], "hasKey": bool(c["key"]), "keyEnv": bool(os.environ.get("HELPER_KEY", "").strip())}
+    return {"on": c["on"], "url": c["url"], "hasKey": bool(c["key"]), "keyEnv": bool(os.environ.get("HELPER_KEY", "").strip()),
+            "tasks": [{"id": t, "label": n, "on": t in c["tasks"]} for t, n in TASKS.items()]}
 
 
 def _client(c: dict) -> httpx.Client:
@@ -160,6 +166,11 @@ def ready(max_age: float = 5.0) -> dict | None:
         return _state["info"]
 
 
+def ready_for(task: str, max_age: float = 5.0) -> dict | None:
+    """like ready(), None also when this task is not given to the helper"""
+    return ready(max_age) if task in cfg()["tasks"] else None
+
+
 def error() -> str:
     return _state["error"]
 
@@ -209,6 +220,23 @@ class Remote:
             raise HelperError("unerwartete Antwort")
         return y.reshape(x.shape).astype(np.float32) / np.float32(65535)
 
+    def call(self, xs: list[np.ndarray]) -> np.ndarray:
+        """one run of a network, its inputs as they are (float32) -> its first output"""
+        info = [{"shape": list(x.shape), "dtype": "float32"} for x in xs]
+        head = {"X-Tensor": json.dumps(info[0] | {"batch": 1} if len(xs) == 1 else {"inputs": info}), "Content-Type": "application/octet-stream"}
+        body = b"".join(np.ascontiguousarray(x, "<f4").tobytes() for x in xs)
+        for again in (True, False):
+            try:
+                if not self._has:
+                    self._upload()
+                r = _check(self._cl.post(f"/run/{self.sha}", content=body, headers=head))
+                break
+            except FileNotFoundError:
+                self._has = False
+                if not again:
+                    raise
+        return np.frombuffer(r.content, "<f4").reshape(json.loads(r.headers["X-Tensor"])["shape"]).copy()
+
     def each(self, chunks: list, make):
         """yields (chunk, run(make(chunk))) in order, a few of them under way at a time"""
         with ThreadPoolExecutor(FLIGHT) as ex:
@@ -235,8 +263,27 @@ class Remote:
         self._cl.close()
 
 
+def call(task: str, path: Path, xs: list[np.ndarray]) -> np.ndarray | None:
+    """a single run (depth, removal, subject) on the helper; None: to be computed here"""
+    i = ready_for(task, 5 if _state["ok"] else 30)  # (someone waits for the result: a PC that is off is not asked each time)
+    if not i or (len(xs) > 1 and int(i.get("version") or 1) < 2):
+        return None
+    try:
+        r = Remote(path, i)
+    except OSError as e:
+        log.warning("helper: %s", e)
+        return None
+    try:
+        return r.call(xs)
+    except (HelperError, httpx.HTTPError, OSError, ValueError, KeyError) as e:
+        r.failed(e)
+        return None
+    finally:
+        r.close()
+
+
 def start(path: Path) -> Remote | None:
-    i = ready(0)
+    i = ready_for("denoise", 0)
     if not i:
         return None
     try:
