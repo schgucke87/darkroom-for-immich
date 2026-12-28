@@ -160,6 +160,63 @@ for t in ({"inputs": []}, {"inputs": [{"shape": [2], "dtype": "float32"}]}, {"in
     ok(httpx.post(f"{U}/run/{'0' * 64}", content=b"abcd", headers={**H, "X-Tensor": json.dumps(t)}).status_code == 400, f"refused: {t}")
 t = HP.test(DN.MODEL)
 ok(t["seconds"] is not None and t["name"], f"speed test: {t}")
+# ---- the computing process: its end frees everything
+p1 = hp._proc
+ok(p1 and p1.poll() is None and "onnxruntime" not in dir(W), "computes in a process of its own")
+x = np.random.default_rng(3).random((7, 3, 256, 256), np.float32)
+y = hp.run(sha, x, 4)
+ok(np.allclose(y, np.concatenate([hp.run(sha, x[i:i + 1], 1) for i in range(7)]), atol=1e-4) and hp._proc is p1, "uneven number of tiles: same result, same process")
+p1.kill()
+ok(np.allclose(hp.run(sha, x, 4), y, atol=1e-4) and hp._proc is not p1, "crashed: started again, nothing lost")
+p1, grow, W.GROWTH = hp._proc, W.GROWTH, -(1 << 40)
+hp.run(sha, x[:1], 1)
+ok(hp._proc is None and p1.poll() is not None, "took too much memory: ended after the work")
+W.GROWTH = grow
+hp.run(sha, x[:1], 1)
+p1, hp.paused = hp._proc, True
+for _ in range(80):
+    if hp._proc is None:
+        break
+    time.sleep(0.1)
+ok(hp._proc is None and p1.poll() is not None, "paused: memory free")
+hp.paused = False
+hp.run(sha, x[:1], 1)
+idle, W.IDLE, p1 = W.IDLE, 0, hp._proc
+for _ in range(80):
+    if hp._proc is None:
+        break
+    time.sleep(0.1)
+ok(hp._proc is None and p1.poll() is not None, "nothing to do: memory free")
+W.IDLE = idle
+
+
+class Card:  # a graphics card without room
+    def __init__(self, room):
+        self.room, self.n = room, []
+
+    def get_inputs(self):
+        return [type("I", (), {"name": "x"})]
+
+    get_outputs = get_inputs
+
+    def get_providers(self):
+        return []
+
+    def run(self, _, feed, *a):
+        self.n.append(len(feed["x"]))
+        if len(feed["x"]) > self.room:
+            raise RuntimeError("Failed to allocate memory for requested buffer")
+        return [feed["x"]]
+
+
+nets, card = W.Networks(False, True), Card(1)
+nets.session = lambda path: nets.loaded.setdefault(path, [card, time.monotonic()])[0]
+nets.loaded["other"] = [Card(9), time.monotonic()]
+r = nets.run("a", [x], 4, True)
+ok(np.array_equal(r, x) and list(nets.loaded) == ["a"] and card.n == [4, 4] + [1] * 7, f"card full: the other network leaves, then one tile at a time {card.n}")
+nets.run("a", [x[:4]], 4, True)
+ok(card.n[9:] == [1] * 4, "remembered")
+ok(W.own_memory() > 1 << 20, "own memory known")
 hp.unload()
 hp.model_path(sha).unlink()
 r = DN.denoise(lin, 80)

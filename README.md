@@ -462,7 +462,10 @@ beenden und die ZIP über den alten Ordner entpacken, die NVIDIA-Bibliotheken we
 
 Ist der PC aus, der Helfer pausiert (Knopf im Fenster, z. B. zum Spielen) oder bricht er mitten im Foto ab, rechnet der
 Server den Rest wie bisher. Solange der Helfer rechnet, bleibt die Karte im Server frei, und Immichs Aufgaben werden
-fürs Entrauschen nicht angehalten. Nach 5 Minuten ohne Arbeit gibt der Helfer den Grafikspeicher frei. Den PC weckt
+fürs Entrauschen nicht angehalten. Gerechnet wird in einem eigenen Prozess: Nach jedem Foto geht der Arbeitsspeicher der
+Karte zurück, ein Netz belegt höchstens 60 % des Grafikspeichers, und bei einer Pause oder nach 2 Minuten ohne Arbeit endet
+der Prozess, RAM und Grafikspeicher sind dann ganz frei. Wächst sein RAM um mehr als 1,5 GB, startet er neu (Verbrauch je
+Foto: `%LOCALAPPDATA%\DarkroomHelfer\helfer.log`). Den PC weckt
 Darkroom nicht auf.
 
 Der Helfer rechnet nur: Er bekommt das KI-Modell (einmal, per Prüfsumme geprüft) und verkleinerte Bilder oder Bildkacheln und schickt

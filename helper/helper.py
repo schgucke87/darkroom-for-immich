@@ -29,6 +29,8 @@ import queue
 import re
 import secrets
 import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -37,7 +39,9 @@ from pathlib import Path
 
 VERSION = 2
 PORT = 8790
-IDLE = 300  # seconds after which an unused network leaves the graphics card
+IDLE = 120  # seconds without work after which the computing process ends (all its memory is free again)
+GROWTH = 1500 << 20  # more main memory than after its first work: the computing process starts afresh
+SHARE = 0.6  # of the graphics card's memory, at most, for one network
 MAX_MODEL = 1 << 30
 MAX_RUN = 1 << 28
 CUDA = "CUDAExecutionProvider"
@@ -75,6 +79,182 @@ def gpu_name() -> str | None:
         return buf.value.decode(errors="replace")
     except (OSError, AttributeError):
         return None
+
+
+def gpu_memory() -> tuple[int, int] | None:
+    """(used, total) bytes of the graphics card, by all programs"""
+    class Mem(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+    try:
+        nv = ctypes.WinDLL("nvml.dll") if WINDOWS else ctypes.CDLL("libnvidia-ml.so.1")
+        dev, m = ctypes.c_void_p(), Mem()
+        if nv.nvmlInit_v2():
+            return None
+        try:
+            if nv.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(dev)) or nv.nvmlDeviceGetMemoryInfo(dev, ctypes.byref(m)):
+                return None
+            return m.used, m.total
+        finally:
+            nv.nvmlShutdown()
+    except (OSError, AttributeError):
+        return None
+
+
+def own_memory() -> int:
+    """main memory of this process in bytes (0: unknown)"""
+    if not WINDOWS:
+        try:
+            return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            return 0
+
+    class Mem(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS
+        _fields_ = [("cb", ctypes.c_ulong), ("faults", ctypes.c_ulong), ("peak", ctypes.c_size_t), ("now", ctypes.c_size_t), *[(f"x{i}", ctypes.c_size_t) for i in range(6)]]
+
+    m, k = Mem(), ctypes.WinDLL("kernel32")
+    m.cb = ctypes.sizeof(m)
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.K32GetProcessMemoryInfo.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)
+    return m.now if k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(m), m.cb) else 0
+
+
+# ---------------------------------------------------------------- the computing process
+# The networks run in a process of their own: only its end gives back everything that CUDA and
+# onnxruntime took (main memory and the card's).  It talks through stdin / stdout: a length,
+# JSON, then the raw float32 numbers of "shapes".
+def _send_msg(f, head: dict, xs=()):
+    import numpy as np
+
+    j = json.dumps(head | {"shapes": [list(x.shape) for x in xs]}).encode()
+    f.write(struct.pack("<I", len(j)) + j)
+    for x in xs:
+        f.write(np.ascontiguousarray(x, "<f4").tobytes())
+    f.flush()
+
+
+def _read_msg(f) -> tuple[dict, list]:
+    import numpy as np
+
+    def take(n):
+        b = f.read(n)
+        if len(b) != n:
+            raise EOFError("Der Rechenprozess wurde beendet")
+        return b
+
+    head = json.loads(take(struct.unpack("<I", take(4))[0]))
+    return head, [np.frombuffer(take(4 * math.prod(s)), "<f4").reshape(s) for s in head["shapes"]]
+
+
+class Networks:
+    """(in the computing process) the loaded networks"""
+
+    def __init__(self, gpu: bool, cpu: bool):
+        self.gpu, self.cpu = gpu, cpu
+        self.loaded: dict[str, list] = {}  # path: [session, last used]
+        self.single: set[str] = set()  # networks for which the card has room for one tile at a time only
+        self.shrinks = True
+
+    def session(self, path: str):
+        now = time.monotonic()
+        for k in [k for k, v in self.loaded.items() if k != path and now - v[1] > IDLE]:
+            del self.loaded[k]
+        if path in self.loaded:
+            self.loaded[path][1] = now
+            return self.loaded[path][0]
+        import onnxruntime as ort
+
+        if self.gpu and hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()  # CUDA / cuDNN from the nvidia-* packages
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        prov = []
+        if self.gpu:
+            so.enable_cpu_mem_arena = False
+            m = gpu_memory()
+            cap = int(m[1] * SHARE) if m else 4 << 30
+            prov = [(CUDA, {"gpu_mem_limit": cap, "arena_extend_strategy": "kSameAsRequested", "cudnn_conv_algo_search": "HEURISTIC"})]
+        s = ort.InferenceSession(path, sess_options=so, providers=[*prov, "CPUExecutionProvider"])
+        if CUDA not in s.get_providers() and not self.cpu:
+            raise Refused(503, "nogpu", "Die Grafikkarte ließ sich nicht starten (NVIDIA-Treiber aktualisieren)")
+        self.loaded[path] = [s, now]
+        return s
+
+    def _once(self, s, feed: dict, shrink: bool):
+        """shrink: the working memory goes back to the card afterwards, only the weights stay"""
+        import onnxruntime as ort
+
+        first = [s.get_outputs()[0].name]
+        if shrink and self.shrinks and CUDA in s.get_providers():
+            ro = ort.RunOptions()
+            ro.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+            try:
+                return s.run(first, feed, ro)[0]
+            except Exception as e:
+                if "arena shrink" not in str(e):
+                    raise
+                self.shrinks = False
+        return s.run(first, feed)[0]
+
+    def _all(self, path: str, xs: list, batch: int, shrink: bool):
+        import numpy as np
+
+        s = self.session(path)
+        names = [i.name for i in s.get_inputs()]
+        if not batch:  # one run with these inputs
+            if len(xs) != len(names):
+                raise Refused(400, "tensor", "Das Modell erwartet andere Eingaben")
+            return self._once(s, dict(zip(names, xs)), shrink)
+        x, n = xs[0], 1 if path in self.single else batch
+        full = len(x) // n * n  # (the rest one by one: every other size would take new memory on the card)
+        parts = [x[i:i + n] for i in range(0, full, n)] + [x[i:i + 1] for i in range(full, len(x))]
+        return np.concatenate([self._once(s, {names[0]: p}, shrink and i == len(parts) - 1) for i, p in enumerate(parts)])
+
+    def run(self, path: str, xs: list, batch: int, shrink: bool):
+        import gc
+
+        for again in (True, True, False):
+            try:
+                return self._all(path, xs, batch, shrink)
+            except Exception as e:
+                t = str(e).lower()
+                full = "memory" in t or "allocate" in t
+                if not again or isinstance(e, Refused) or not (full or batch > 1 and "dimension" in t):
+                    raise
+                if not full or not any(k != path for k in self.loaded):  # (else: the others make room)
+                    self.single.add(path)  # the card is full (a game?) or the network takes one at a time
+            if full:
+                self.loaded.clear()
+                gc.collect()
+
+
+def compute(gpu: bool, cpu: bool):
+    """the computing process: answers until its input ends (= the helper is gone)"""
+    if WINDOWS:
+        import msvcrt
+
+        msvcrt.setmode(0, os.O_BINARY)
+        msvcrt.setmode(1, os.O_BINARY)
+    inp, out = os.fdopen(0, "rb", closefd=False), os.fdopen(os.dup(1), "wb")
+    if WINDOWS:
+        msvcrt.setmode(out.fileno(), os.O_BINARY)
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # what libraries print must not get in between
+    nets = Networks(gpu, cpu)
+    while True:
+        try:
+            q, xs = _read_msg(inp)
+        except EOFError:
+            os._exit(0)
+        try:
+            y = [nets.run(q["path"], xs, q["batch"], q["shrink"])]
+            a = {}
+        except Refused as e:
+            y, a = [], {"refused": [e.status, e.code, str(e)]}
+        except Exception as e:
+            y, a = [], {"error": str(e)[:1000]}
+        del xs
+        _send_msg(out, a | {"ram": own_memory(), "loaded": len(nets.loaded)}, y)
+        del y
 
 
 def addresses() -> list[str]:
@@ -115,7 +295,9 @@ class Helper:
         self.last = 0.0  # last work
         self.seen = 0.0  # last contact with Darkroom
         self.error = ""
-        self._sessions: dict[str, object] = {}
+        self._proc: subprocess.Popen | None = None  # the computing process
+        self._base = 0  # its main memory after the first work
+        self._want: dict[str, int] = {}  # network: requests for it
         self._lock = threading.Lock()  # one computation at a time
         self._count = threading.Lock()
         threading.Thread(target=self._reaper, daemon=True).start()
@@ -132,15 +314,44 @@ class Helper:
     def _reaper(self):
         while True:
             time.sleep(5)
-            if self._sessions and (time.monotonic() - self.last > IDLE or (self.paused and not self.running)):
-                self.unload()
+            if self._proc and not self.running and (self.paused or time.monotonic() - self.last > IDLE):
+                with self._lock:
+                    if not self.running:
+                        self._stop("paused" if self.paused else "nothing to do")
+
+    def _stop(self, why: str):
+        """end the computing process (with _lock)"""
+        p, self._proc, self._base = self._proc, None, 0
+        if p:
+            p.kill()
+            p.wait()
+            for f in (p.stdin, p.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            log.info("computing process ended: %s", why)
 
     def unload(self):
         with self._lock:
-            self._sessions.clear()
-        import gc
+            self._stop("unload")
 
-        gc.collect()
+    def _ask(self, head: dict, xs: list) -> tuple[dict, list]:
+        """one request to the computing process, started when there is none"""
+        for again in (True, False):
+            if not self._proc:
+                exe = Path(sys.executable)
+                cmd = [str(exe), "-I", str(Path(__file__).resolve()), "--compute", *["--gpu"] * bool(self.gpu), *["--cpu"] * self.cpu]
+                self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
+                log.info("computing process started")
+            try:
+                _send_msg(self._proc.stdin, head, xs)
+                return _read_msg(self._proc.stdout)
+            except (OSError, EOFError, ValueError) as e:
+                self._stop(f"failed ({e})")
+                if not again:
+                    raise RuntimeError("Der Rechenprozess ist abgestürzt") from e
 
     def model_path(self, sha: str) -> Path:
         return self.data / "models" / f"{sha}.onnx"
@@ -151,61 +362,31 @@ class Helper:
         if not self.gpu and not self.cpu:
             raise Refused(503, "nogpu", "Keine NVIDIA-Grafikkarte gefunden (Treiber installiert?)")
 
-    def _session(self, sha: str):
-        if s := self._sessions.get(sha):
-            return s
-        p = self.model_path(sha)
-        if not p.exists():
-            raise Refused(404, "nomodel", "Das Modell fehlt noch")
-        import onnxruntime as ort
-
-        if self.gpu and hasattr(ort, "preload_dlls"):
-            ort.preload_dlls()  # CUDA / cuDNN from the nvidia-* packages
-        so = ort.SessionOptions()
-        so.log_severity_level = 3
-        t0 = time.monotonic()
-        prov = [(CUDA, {"arena_extend_strategy": "kSameAsRequested", "cudnn_conv_algo_search": "HEURISTIC"})] if self.gpu else []
-        s = ort.InferenceSession(str(p), sess_options=so, providers=[*prov, "CPUExecutionProvider"])
-        if CUDA not in s.get_providers() and not self.cpu:
-            raise Refused(503, "nogpu", "Die Grafikkarte ließ sich nicht starten (NVIDIA-Treiber aktualisieren)")
-        log.info("network %s loaded in %.1fs (%s)", sha[:8], time.monotonic() - t0, s.get_providers()[0])
-        self._sessions[sha] = s
-        return s
-
     def run(self, sha: str, x, batch: int):
         """x (N, …) through the network, `batch` at a time; x a list: the network's inputs, one run"""
-        import numpy as np
-
+        many = isinstance(x, list)
         with self._count:
             self.running += 1
+            self._want[sha] = self._want.get(sha, 0) + 1
         try:
             if WINDOWS:
                 ctypes.windll.kernel32.SetThreadExecutionState(1)  # work in progress: not the moment to go to sleep
             with self._lock:
                 self.usable()
-                s = self._session(sha)
-                names = [i.name for i in s.get_inputs()]
-                name, first = names[0], [s.get_outputs()[0].name]
-                if isinstance(x, list):
-                    if len(x) != len(names):
-                        raise Refused(400, "tensor", "Das Modell erwartet andere Eingaben")
-                    y = s.run(first, dict(zip(names, x)))[0]
-                    self.tiles += 1
-                    self.error = ""
-                    return y
-                while True:
-                    try:
-                        out = [s.run(first, {name: x[i:i + batch]})[0] for i in range(0, len(x), batch)]
-                        break
-                    except Exception as e:
-                        t = str(e).lower()
-                        if batch > 1 and ("memory" in t or "allocate" in t or "dimension" in t):
-                            batch = 1  # the card is full (a game?) or the network takes one at a time
-                            continue
-                        raise
-            self.tiles += len(x)
-            self.error = ""
-            return np.concatenate(out)
+                p = self.model_path(sha)
+                if not p.exists():
+                    raise Refused(404, "nomodel", "Das Modell fehlt noch")
+                last = self._want[sha] == 1  # no more for this network under way: its working memory goes back
+                a, y = self._ask({"path": str(p), "batch": 0 if many else batch, "shrink": last}, x if many else [x])
+                if last:
+                    self._check_memory(a["ram"], a["loaded"])
+                if "refused" in a:
+                    raise Refused(*a["refused"])
+                if "error" in a:
+                    raise RuntimeError(a["error"])
+                self.tiles += 1 if many else len(x)
+                self.error = ""
+                return y[0]
         except Refused as e:
             self.error = "" if e.code in ("paused", "nomodel", "tensor") else str(e)
             raise
@@ -216,6 +397,16 @@ class Helper:
             self.last = time.monotonic()
             with self._count:
                 self.running -= 1
+                self._want[sha] -= 1
+                if not self._want[sha]:
+                    del self._want[sha]
+
+    def _check_memory(self, ram: int, loaded: int):
+        g = gpu_memory()
+        log.info("memory: %d MB, graphics card %s, %d network(s)", ram >> 20, f"{g[0] >> 20} of {g[1] >> 20} MB" if g else "?", loaded)
+        self._base = self._base or ram
+        if ram > self._base + GROWTH:
+            self._stop("took too much memory, starts afresh")
 
     def status(self) -> dict:
         return {"app": "darkroom-helper", "version": VERSION, "name": socket.gethostname(), "gpu": self.gpu or ("CPU" if self.cpu else None),
@@ -690,6 +881,8 @@ def window(hp: Helper, minimized: bool = False, shot: str | None = None):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--compute", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--gpu", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--console", action="store_true")
     ap.add_argument("--min", action="store_true")
     ap.add_argument("--cpu", action="store_true")
@@ -698,6 +891,8 @@ def main():
     ap.add_argument("--data", type=Path)
     ap.add_argument("--shot")
     a = ap.parse_args()
+    if a.compute:
+        return compute(a.gpu, a.cpu)
     d = a.data or data_dir()
     d.mkdir(parents=True, exist_ok=True)
     if a.console:
