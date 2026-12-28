@@ -42,6 +42,7 @@ from . import lens as LZ
 from . import dngsize as DS
 from . import merge as MG
 from . import denoise as DN
+from . import helper as HP
 from . import depth as DP
 from . import retouch as RT
 from . import accel as AC
@@ -107,6 +108,7 @@ SOURCE_URL = os.environ.get("SOURCE_URL") or "https://github.com/schgucke87/dark
 (DATA / "aimask").mkdir(parents=True, exist_ok=True)
 KINDS = FR.init(DATA)  # what RAW-named files really hold (fake RAWs)
 AC.configure(DATA)
+HP.configure(DATA)
 SC.configure(DATA)
 # backups: BACKUP_DIR, else a folder mounted at /backups (e.g. another disk/share), else DATA/backups
 _bdir = os.environ.get("BACKUP_DIR") or ("/backups" if os.path.ismount("/backups") else None)
@@ -3111,6 +3113,30 @@ async def ai_settings_put(body: dict = Body(...)):
     return AC.public()
 
 
+@app.get("/api/helper")
+async def helper_settings():
+    """a computer in the network that lends its graphics card (app/helper.py)"""
+    i = await run_in_threadpool(HP.ready, 3)
+    return {**HP.public(), "ready": i and {"name": i.get("name"), "gpu": i.get("gpu")}, "error": HP.error() if HP.cfg()["on"] else ""}
+
+
+@app.put("/api/helper")
+async def helper_settings_put(body: dict = Body(...)):
+    try:
+        await run_in_threadpool(HP.put, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return await helper_settings()
+
+
+@app.post("/api/helper/test")
+async def helper_test(body: dict = Body(...)):
+    try:
+        return {"ok": True, **await run_in_threadpool(HP.test, DN.MODEL, body.get("url"), str(body.get("key") or ""))}
+    except (HP.HelperError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+
+
 @app.post("/api/ai/release")
 async def ai_release():
     """drop the AI models from the graphics card now (running ones stay)"""
@@ -3840,7 +3866,7 @@ class AutoJobs:
                         j["made"].append(aid)
 
                 await run_in_threadpool(AC.release_all)
-                async with pauser.hold("denoise"):
+                async with _nr_hold():
                     keep = DN.stay()  # on the card also while a DNG is written and sent
                     await run_in_threadpool(keep.__enter__)
                     try:
@@ -4527,7 +4553,7 @@ class Merges:
             j["state"] = "running"
             j["t0"] = time.monotonic()
             try:
-                async with pauser.hold("denoise" if j["kind"] == "denoise" else "all"):
+                async with (_nr_hold() if j["kind"] == "denoise" else pauser.hold("all")):
                     await (self._denoise(j, ids, opts) if j["kind"] == "denoise" else self._run(j, ids, opts))
                 j.update(state="done", progress=1.0, step="Fertig")
                 if j["kind"] != "denoise":
@@ -4665,6 +4691,16 @@ class Merges:
             self.persist()
 
 
+@contextlib.asynccontextmanager
+async def _nr_hold():
+    """Immich's queues wait while this machine denoises - not while a helper does"""
+    if await run_in_threadpool(HP.ready):
+        yield
+    else:
+        async with pauser.hold("denoise"):
+            yield
+
+
 async def _denoise_photo(a: dict, opts: dict, prog) -> tuple[str, str]:
     """_denoise_photo_ with its time taken (for the time left)"""
     def noted(f, t=""):
@@ -4685,7 +4721,7 @@ async def _denoise_photo_(a: dict, opts: dict, prog, begin) -> tuple[str, str]:
     it; the photo's develop settings go along as the new file's draft. Returns (new id, name)."""
     sid = a["id"]
     prog(0, "wird geladen…")
-    async with pauser.hold("denoise"), MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
+    async with _nr_hold(), MM.room(MM.pixels(a) * 65 / 2**20, "denoise"):
         begin()
         data = await original_bytes(a)
         dec = await run_in_threadpool(E.decode_bytes, data, a.get("originalFileName", ""))
@@ -4881,7 +4917,8 @@ async def video_job(jid: str):
 
 @app.get("/api/denoise")
 async def denoise_info():
-    return DN.info()
+    i = await run_in_threadpool(HP.ready)
+    return {**DN.info(), **({"helper": i.get("name")} if i else {})}
 
 
 @app.post("/api/denoise")
@@ -5991,6 +6028,7 @@ async def _restore(data: bytes, drafts: str):
         raise HTTPException(400, str(e))
     _server_cfg = None
     AC.configure(DATA)
+    HP.configure(DATA)
     _evict_mem()
     _edited_cache["t"] = 0.0  # the drafts changed: list them again
     client = None

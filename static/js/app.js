@@ -6463,6 +6463,7 @@ function openSettings() {
       group('ai', 'KI', 'KI-Automatik (Immich-KI), Grafikkarte, Größe entrauschter DNGs',
         mlSettingsBox(),
         aiSettingsBox(),
+        helperSettingsBox(),
         dngSettingsBox()),
       group('notify', 'Benachrichtigungen', 'wenn Hintergrundaufgaben fertig sind – auch bei geschlossener App',
         notifySettingsBox()),
@@ -6826,6 +6827,39 @@ function stepsSettingsBox() {
   return box;
 }
 
+/** settings: another computer that lends its graphics card */
+function helperSettingsBox() {
+  const box = h('div', { id: 'helper-settings' });
+  const fill = (c) => {
+    const say = h('div', { class: 'hint', id: 'helper-state' }, !c.on ? 'Aus: Darkroom rechnet auf dem Server.'
+      : c.ready ? `Bereit: ${c.ready.name} (${c.ready.gpu})` : `Gerade nicht nutzbar: ${c.error}. Darkroom rechnet solange auf dem Server.`);
+    const url = h('input', { type: 'text', id: 'helper-url', placeholder: '192.168.1.50:8790', value: c.url, spellcheck: false, autocomplete: 'off' });
+    const key = h('input', { type: 'password', id: 'helper-key', autocomplete: 'new-password', disabled: c.keyEnv,
+      placeholder: c.keyEnv ? 'über HELPER_KEY gesetzt' : c.hasKey ? 'gespeichert' : 'aus dem Fenster des Helfers' });
+    const on = h('input', { type: 'checkbox', id: 'helper-on', checked: c.on, onchange: async () => {
+      try { fill(await api('/api/helper', { method: 'PUT', json: { on: on.checked } })); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, { error: true }); fill(c); }
+    } });
+    const go = h('button', { class: 'small', id: 'helper-test', onclick: async () => {
+      go.disabled = true;
+      say.textContent = 'Verbinde und messe … (beim ersten Mal wird das KI-Modell übertragen)';
+      try {
+        const r = await api('/api/helper/test', { method: 'POST', json: { url: url.value, key: key.value } });
+        if (!r.ok) { say.textContent = `Klappt noch nicht: ${r.error}`; return; }
+        fill(await api('/api/helper', { method: 'PUT', json: { url: url.value, key: key.value, on: true } }));
+        box.querySelector('#helper-state').textContent = `Verbunden: ${r.name} (${r.gpu})` + (r.seconds != null ? ` – entrauscht ein 24-Megapixel-Foto in etwa ${r.seconds < 10 ? r.seconds.toLocaleString('de-DE') : Math.round(r.seconds)} Sekunden` : '') + '. Gespeichert.';
+      } catch (e) { say.textContent = 'Fehler: ' + e.message; } finally { go.disabled = false; }
+    } }, 'Testen und speichern');
+    box.replaceChildren(h('h4', {}, 'Rechen-Helfer (anderer PC)'),
+      h('label', { class: 'check' }, on, h('span', {}, 'KI-Entrauschen auf einem PC im Heimnetz rechnen', h('br'),
+        h('span', { class: 'muted' }, 'Leiht sich die NVIDIA-Grafikkarte eines Windows-PCs. Ist er aus oder pausiert, rechnet der Server.'))),
+      h('div', { class: 'field' }, h('span', {}, 'Adresse'), url), h('div', { class: 'field' }, h('span', {}, 'Schlüssel'), key),
+      h('div', { class: 'field' }, h('span', {}, ''), go), say,
+      h('div', { class: 'hint' }, h('a', { href: 'https://github.com/schgucke87/darkroom-for-immich/releases/tag/windows-helfer', target: '_blank', rel: 'noopener' }, 'Helfer für Windows herunterladen'), ' – entpacken, starten, Adresse und Schlüssel hier eintragen.'));
+  };
+  api('/api/helper').then(fill).catch(() => {});
+  return box;
+}
+
 /** settings: how the DNGs of the KI-Entrauschen are packed */
 function dngSettingsBox() {
   const box = h('div', { id: 'dng-settings' });
@@ -6953,7 +6987,7 @@ function aiSettingsBox() {
       dev.value = t.device;
       const fb = h('input', { type: 'checkbox', 'data-task': t.id, checked: t.fallback });
       const st = t.status || {};
-      const used = st.device ? `Zuletzt: ${st.device === 'gpu' ? 'Grafikkarte' : 'Prozessor'}${st.fellBack ? ' (Grafikkarte fehlgeschlagen)' : ''}` : '';
+      const used = st.device ? `Zuletzt: ${st.device === 'helper' ? 'Helfer im Netzwerk' : st.device === 'gpu' ? 'Grafikkarte' : 'Prozessor'}${st.fellBack ? ' (Grafikkarte fehlgeschlagen)' : ''}` : '';
       const save = async () => {
         try {
           const r = await api('/api/ai/settings', { method: 'PUT', json: { tasks: { [t.id]: { device: dev.value, fallback: fb.checked } } } });

@@ -21,6 +21,7 @@ import numpy as np
 
 from . import accel as AC
 from . import engine as E
+from . import helper as HP
 
 log = logging.getLogger("darkroom.denoise")
 
@@ -85,6 +86,14 @@ def stay():
     return _model.busy()
 
 
+def _local():
+    """the session on this machine (its device goes into the status again after a helper was used)"""
+    s = session()
+    if AC.status()["denoise"].get("device") == "helper":
+        AC.report("denoise", "gpu" if AC.on_gpu(s) else "cpu")
+    return s
+
+
 def _on_gpu(sess) -> bool:
     return AC.on_gpu(sess)
 
@@ -147,10 +156,11 @@ def _window(n: int, pad: int) -> np.ndarray:
 
 
 def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = None, mask: np.ndarray | None = None,
-              min_share: float = 0.0) -> np.ndarray:
+              min_share: float = 0.0, remote: HP.Remote | None = None) -> np.ndarray:
     """x: HxWx3 in 0..1 -> network output, same size (tiles TILE with PAD overlap).
     mask (HxW): only tiles whose middle has more than min_share of it go through the
-    network, the others stay as they are."""
+    network, the others stay as they are.
+    remote: a helper that computes; sess (None: loaded when needed) takes over when it fails."""
     H, W = x.shape[:2]
     step = TILE - 2 * PAD
     nx, ny = max(1, math.ceil((W + 0) / step)), max(1, math.ceil((H + 0) / step))
@@ -161,9 +171,6 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     out = np.zeros((PH, PW, 3), np.float32)
     wsum = np.zeros((PH, PW), np.float32)
     win = np.outer(_window(TILE, PAD), _window(TILE, PAD))
-    name_in = sess.get_inputs()[0].name
-    if batch is None:
-        batch = 1 if _on_gpu(sess) else 4
     coords = [(j * step, i * step) for j in range(ny) for i in range(nx)]
     if mask is not None:
         mp = np.pad(mask, ((PAD, PH - H - PAD), (PAD, PW - W - PAD)), mode="constant")
@@ -172,15 +179,34 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
             out[y:y + TILE, x0:x0 + TILE] += src[y:y + TILE, x0:x0 + TILE] * win[..., None]
             wsum[y:y + TILE, x0:x0 + TILE] += win
         coords = [c for c in coords if c not in skip]
-    for b0 in range(0, len(coords), batch):
-        cs = coords[b0:b0 + batch]
-        inp = np.stack([src[y:y + TILE, x0:x0 + TILE].transpose(2, 0, 1) for y, x0 in cs]).astype(np.float32)
-        # working memory is given back after the last tile only (not per tile)
-        r, sess = _model.run_on(sess, None, {name_in: inp}, shrink=b0 + batch >= len(coords))
-        res = r[0]
+
+    def tiles(cs):
+        return np.stack([src[y:y + TILE, x0:x0 + TILE].transpose(2, 0, 1) for y, x0 in cs]).astype(np.float32)
+
+    def put(cs, res):
         for (y, x0), r in zip(cs, res):
             out[y:y + TILE, x0:x0 + TILE] += r.transpose(1, 2, 0) * win[..., None]
             wsum[y:y + TILE, x0:x0 + TILE] += win
+
+    first = 0  # tiles done by the helper
+    if remote and remote.ok:
+        try:
+            for cs, res in remote.each([coords[k:k + HP.CHUNK] for k in range(0, len(coords), HP.CHUNK)], tiles):
+                put(cs, res)
+                first += len(cs)
+                progress(first / len(coords))
+        except HP.HelperError as e:
+            remote.failed(e)
+    if first < len(coords):
+        sess = sess or _local()
+        name_in = sess.get_inputs()[0].name
+        batch = batch or (1 if _on_gpu(sess) else 4)
+    for b0 in range(first, len(coords), batch or 1):
+        cs = coords[b0:b0 + batch]
+        inp = tiles(cs)
+        # working memory is given back after the last tile only (not per tile)
+        r, sess = _model.run_on(sess, None, {name_in: inp}, shrink=b0 + batch >= len(coords))
+        put(cs, r[0])
         progress(min(1.0, (b0 + len(cs)) / len(coords)))
     del src
     np.maximum(wsum, 1e-6, out=wsum)
@@ -245,7 +271,23 @@ def shares(strength: float, noise: float) -> tuple[float, float]:
 
 def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": None) -> np.ndarray:
     """lin: linear Rec.2020 (engine units).  strength 0..100: 100 = network output, 50 = a fine grain of the brightness is kept (see shares)."""
-    sess = session()
+    if not info()["available"]:
+        raise RuntimeError(info()["reason"])
+    rem = HP.start(MODEL)
+    sess = None if rem else _local()
+    if rem:
+        AC.report("denoise", "helper")
+    try:
+        return _denoise(lin, strength, progress, sess, rem)
+    finally:
+        if rem:
+            rem.close()
+
+
+def _denoise(lin, strength, progress, sess, rem) -> np.ndarray:
+    def at(f, t):
+        progress(f, t.replace("Entrauschen", f"Entrauschen auf {rem.name}") if rem and rem.ok else t)
+
     t0 = time.time()
     gain = lift_for(lin)
     m = np.maximum(lin, 0).max(axis=2) * np.float32(gain / E.RAW_BASELINE)  # lifted, brightest channel
@@ -256,11 +298,11 @@ def denoise(lin: np.ndarray, strength: float = 50.0, progress=lambda f, t="": No
     two = g2 < gain * 0.95
     share = 0.75 if two else 1.0
     # (strips and no second copies: 32 MP would take 2 GB on top of the photo otherwise)
-    den = run_tiles(_rows(lambda v: to_net(v, gain), lin), sess, lambda f: progress(f * share, "Entrauschen…"))
+    den = run_tiles(_rows(lambda v: to_net(v, gain), lin), sess, lambda f: at(f * share, "Entrauschen…"), remote=rem)
     _rows(lambda v: from_net(v, gain), den, den)
     m2 = m
     if two:
-        y = run_tiles(_rows(lambda v: to_net(v, g2), lin), sess, lambda f: progress(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE)
+        y = run_tiles(_rows(lambda v: to_net(v, g2), lin), sess, lambda f: at(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE, remote=rem)
         for r in range(0, len(den), 256):
             s = slice(r, r + 256)
             den[s] += (from_net(y[s], g2) - den[s]) * _smooth(m[s], HI0, HI1)[..., None]

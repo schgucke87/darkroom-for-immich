@@ -1,0 +1,21 @@
+Darkroom-Helfer
+===============
+
+Leiht die NVIDIA-Grafikkarte dieses PCs an "Darkroom for Immich" im Heimnetz.
+
+1. Diesen Ordner an einen festen Platz entpacken (z. B. Dokumente\Darkroom-Helfer), nicht aus der ZIP starten.
+2. "Darkroom-Helfer starten.bat" doppelklicken. Warnt Windows ("Der Computer wurde durch Windows geschützt"):
+   Weitere Informationen > Trotzdem ausführen.
+   Beim ersten Start werden rund 2 GB Rechenbibliotheken geladen (Platzbedarf etwa 5 GB).
+3. Fragt die Windows-Firewall: "Private Netzwerke" erlauben, "Öffentliche Netzwerke" nicht.
+4. Adresse und Schlüssel aus dem Fenster in Darkroom eintragen:
+   Einstellungen > KI > Rechen-Helfer > Testen und speichern.
+
+Pausieren gibt die Grafikkarte frei, z. B. zum Spielen. Darkroom rechnet solange auf dem Server.
+Entfernen: "Mit Windows starten" abschalten, Fenster schließen, diesen Ordner und
+%LOCALAPPDATA%\DarkroomHelfer löschen.
+
+Der Helfer speichert keine Fotos und braucht keinen Zugang zu Immich. Er ist nur für das Heimnetz
+gedacht: den Anschluss 8790 nicht im Router freigeben.
+
+Freie Software (AGPL-3.0): https://github.com/schgucke87/darkroom-for-immich

@@ -490,7 +490,7 @@ export async function denoiseDialog(ids, { current = false } = {}) {
   amt.addEventListener('input', () => { al.textContent = amt.value; });
   const st = h('input', { type: 'checkbox', checked: true });
   const prog = h('div', { class: 'progress hidden' }, h('div', { class: 'bar' }));
-  const dev = inf.device === 'gpu' ? 'Grafikkarte (CUDA)' : 'Prozessor (CPU – kann pro Foto einige Minuten dauern)';
+  const dev = inf.helper ? `Helfer „${inf.helper}“ im Netzwerk` : inf.device === 'gpu' ? 'Grafikkarte (CUDA)' : 'Prozessor (CPU – kann pro Foto einige Minuten dauern)';
   const status = h('div', { class: 'hint' }, inf.available
     ? `Erzeugt pro Foto ein neues DNG „…-Enhanced-NR.dng“ in Immich, das wie ein RAW weiterbearbeitet wird (Einstellungen werden übernommen). Rechnet auf: ${dev}.`
     : `Nicht verfügbar: ${inf.reason}`);

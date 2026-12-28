@@ -1176,7 +1176,8 @@ body.mobile .ap-box .ap-name { flex-basis: 100%; }
 body.mobile .ap-box .ap-tools button { padding: 8px 5px; font-size: 11px; letter-spacing: -.1px; }
 body.mobile .ap-box .ap-item { padding: 8px 6px; }
 body.mobile .ap-box .ap-item .ap-name { padding-left: 30px; }
-body.mobile .modal-box.wide .settings .field > select { flex: 1 1 0; min-width: 0; }
+body.mobile .modal-box.wide .settings .field > select, body.mobile #helper-settings .field > input { flex: 1 1 0; min-width: 0; }
+#helper-settings label.check .muted { font-size: 12px; }
 .ah-btn.on { background: var(--sel); box-shadow: inset 0 0 0 1px var(--accent); }
 .ah-btn.busy { animation: ahbusy 1.1s ease-in-out infinite; }
 @keyframes ahbusy { 50% { filter: brightness(1.25); box-shadow: 0 0 0 3px rgba(78,166,255,.35); } }

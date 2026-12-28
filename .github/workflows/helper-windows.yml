@@ -1,0 +1,104 @@
+name: windows helper
+
+# helper/ as a ready-to-run folder for Windows (with its own Python), tried out on Windows,
+# then attached to the release "windows-helfer"
+on:
+  push:
+    branches: [main, helper-ci]
+    paths: ['helper/**', 'app/helper.py', 'app/denoise.py', 'tests/helper.py', '.github/workflows/helper-windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PY_TAG: '20261215'
+  PY_FILE: cpython-3.13.18+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
+  PY_SHA: 8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build the folder
+        run: |
+          curl -fsSL --retry 3 -o py.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_TAG/$PY_FILE"
+          echo "$PY_SHA  py.tar.gz" | sha256sum -c -
+          mkdir Darkroom-Helfer
+          tar -xzf py.tar.gz -C Darkroom-Helfer
+          cp helper/helper.py helper/requirements.txt helper/LIESMICH.txt "helper/Darkroom-Helfer starten.bat" LICENSE Darkroom-Helfer/
+          7z a -tzip Darkroom-Helfer-Windows.zip Darkroom-Helfer > /dev/null
+          ls -la Darkroom-Helfer-Windows.zip
+      - name: Both sides on Windows
+        run: |
+          python -m pip install -q -r requirements.txt onnxruntime==1.26.0 onnx==1.19.1
+          python - <<'PY'
+          import numpy as np, onnx
+          from onnx import helper as h, numpy_helper as n, TensorProto as T
+          k = np.zeros((3, 3, 3, 3), np.float32)
+          for c in range(3): k[c, c] = 1 / 9
+          g = h.make_graph([h.make_node("Conv", ["input", "k"], ["output"], pads=[1, 1, 1, 1])], "g",
+                           [h.make_tensor_value_info("input", T.FLOAT, ["n", 3, 256, 256])], [h.make_tensor_value_info("output", T.FLOAT, ["n", 3, 256, 256])], [n.from_array(k, "k")])
+          m = h.make_model(g, opset_imports=[h.make_opsetid("", 17)]); m.ir_version = 9
+          onnx.save(m, "blur.onnx")
+          PY
+          DENOISE_MODEL="$PWD/blur.onnx" PYTHONUTF8=1 python tests/helper.py
+      - name: The folder as a user starts it (set-up, window, autostart, computing)
+        run: |
+          mkdir "/c/Mein Ordner"
+          7z x Darkroom-Helfer-Windows.zip -o"C:\Mein Ordner" > /dev/null
+          cd "/c/Mein Ordner/Darkroom-Helfer"
+          cmd //c "Darkroom-Helfer starten.bat" --cpu --key test-key-test --port 18795
+          for i in $(seq 60); do curl -s -H "Authorization: Bearer test-key-test" http://127.0.0.1:18795/status && break; sleep 1; done
+          cat "$LOCALAPPDATA/DarkroomHelfer/helfer.log"
+          cd "$GITHUB_WORKSPACE"
+          DATA_DIR="$RUNNER_TEMP" DENOISE_MODEL="$PWD/blur.onnx" PYTHONUTF8=1 python - <<'PY'
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          import numpy as np
+          from app import denoise as DN, helper as HP
+          HP.configure(Path(tempfile.mkdtemp()))
+          HP.put({"url": "127.0.0.1:18795", "key": "test-key-test"})
+          x = np.random.default_rng(0).random((500, 700, 3), np.float32) * .4
+          ref = DN.denoise(x, 80)
+          HP.put({"on": True})
+          out = DN.denoise(x, 80)
+          print(HP.test(DN.MODEL), DN.info()["device"], np.abs(out - ref).max())
+          assert DN.info()["device"] == "helper" and np.abs(out - ref).max() < 2e-3
+          PY
+          cat "$LOCALAPPDATA/DarkroomHelfer/helfer.log"
+          H="/c/Mein Ordner/Darkroom-Helfer"
+          "$H/python/python.exe" -I -c "
+          import onnxruntime as o; o.preload_dlls(); p = o.get_available_providers(); print(p); assert 'CUDAExecutionProvider' in p
+          import ctypes, glob, site
+          for n in ('cudnn64_9', 'cublas64_12', 'cublasLt64_12', 'cufft64_11', 'cudart64_12'): ctypes.WinDLL(next(x for s in site.getsitepackages() for x in glob.glob(s + '/nvidia/**/' + n + '.dll', recursive=True))); print(n, 'ok')"
+          "$H/python/python.exe" -I -c "
+          import runpy; m = runpy.run_path(r'C:\Mein Ordner\Darkroom-Helfer\helper.py')
+          a = m['autostart']; assert not a() and a(True) and a() and not a(False) and not a(); print('autostart ok')"
+          "$H/python/python.exe" -I -m pip install -q pillow
+          "$H/python/python.exe" -I "$H/helper.py" --cpu --key abcd-efgh-jkmn-pqrs --port 18796 --shot "$GITHUB_WORKSPACE\\window.png"
+          ls -la window.png
+          taskkill //F //IM pythonw.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: window.png
+          if-no-files-found: ignore
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-helfer > /dev/null 2>&1 || gh release create windows-helfer --latest=false --title "Darkroom-Helfer für Windows" \
+            --notes "Leiht die NVIDIA-Grafikkarte eines Windows-PCs an Darkroom im Heimnetz (KI-Entrauschen). ZIP entpacken, „Darkroom-Helfer starten.bat“ öffnen, Adresse und Schlüssel in Darkroom unter Einstellungen → KI → Rechen-Helfer eintragen. Der erste Start lädt rund 2 GB. Die Datei wird bei Änderungen automatisch erneuert."
+          gh release upload windows-helfer Darkroom-Helfer-Windows.zip --clobber
