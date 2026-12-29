@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import denoise as DN  # noqa: E402
+from app import engine as E  # noqa: E402
 
 bad = 0
 
@@ -62,9 +63,14 @@ if M.is_file() and M.stat().st_size > 1e6:
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     clean = np.stack([0.12 + 0.05 * np.sin(xx / 90), 0.10 + 0.04 * np.cos(yy / 110), 0.16 + 0.05 * np.sin((xx + yy) / 130)], -1)
     import cv2
-    noise = rng.normal(0, 1, clean.shape).astype(np.float32)
-    noise = cv2.GaussianBlur(noise, (0, 0), 0.7)  # as after demosaicing
-    x = np.clip(clean + noise / noise.std() * 0.09, 0, 1).astype(np.float32)
+    # as a night photo at ISO 25600, lifted 16 times: noise of the sensor's mosaic, cut off at black
+    amp = rng.normal(0, 1, (h, w)) * 170 + 27
+    cfa = np.clip(amp * 4 + 8000, 0, 65535).astype(np.uint16)
+    rgb = (cv2.cvtColor(cfa, cv2.COLOR_BayerRG2RGB_EA).astype(np.float32) - 8000) / 4 / 14336
+    rgb = rgb * np.array([1.2, 1.0, 2.26], np.float32) + clean.astype(np.float32) * 0.004
+    x = DN.to_net(rgb * E.RAW_BASELINE, 16.0)
+    hp = x - cv2.GaussianBlur(x, (0, 0), 3)
+    print("noise put in:", hp.std((0, 1)).round(3), "cut off at black:", (x <= 0).mean((0, 1)).round(2))
     new = left(DN, x)
     print("noise left, new tiles:", {k: round(float(v), 5) for k, v in new.items()})
     if len(sys.argv) > 1:
