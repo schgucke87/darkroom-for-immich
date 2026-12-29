@@ -1386,7 +1386,7 @@ def _all_tasks() -> list[dict]:
             text = j.get("error") or (f"{n} Fotos" if n > 1 else j.get("name") or "")
         opn = [x for x in (j.get("newIds") or ([j["newId"]] if j.get("newId") else [])) if x]
         add(f"merge-{j['id']}", kind or "merge", label, run, job=True, failed=j["state"] == "failed",
-            progress=j.get("progress"), text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None, eta=_merge_left(j) if j["state"] == "running" else None)
+            progress=j.get("progress"), photos=n, text=text, open=opn, queued=j["state"] == "queued", assets=j.get("ids") if run else None, eta=_merge_left(j) if j["state"] == "running" else None)
     for j in list(downloads.jobs.values()):
         run = j["state"] in ("queued", "running")
         add(f"dl-{j['id']}", "export", "Drucken" if j.get("print") else "Exportieren", run, job=True, failed=j["state"] in ("failed", "cancelled"),
@@ -1413,12 +1413,13 @@ def _all_tasks() -> list[dict]:
                     + (f" · {bad} nicht möglich ({', '.join(f['name'] for f in j['failed'][:3])}{' …' if bad > 3 else ''})" if bad else "")
                     + (" · abgebrochen" if j["stop"] else ""))
         waiting = [x for x in j["ids"] if x not in j["processed"] and x not in j["cur"]] if run and not j["stop"] else []
-        part = 0.0
+        now = sum(j["part"].values()) if run else 0.0  # photos being denoised count in part
+        part = done + bad + now
         if run and s:  # within the block: about how long the steps take
             start, span = {1: (0, .05), 2: (.05, .7), 3: (.75, .15), 4: (.9, .1)}[s["n"]]
-            part = s["before"] + s["size"] * (start + span * s["done"] / max(1, s["total"]))
+            part = s["before"] + s["size"] * (start + span * (s["done"] + now) / max(1, s["total"]))
         add(f"auto-{j['id']}", "auto", "Auto verbessern", run, job=True, failed=not done and bad > 0,
-            progress=(part or done + bad) / n if n else None, text=text, queued=j["state"] == "queued",
+            progress=part / n if n else None, photos=n, text=text, queued=j["state"] == "queued",
             assets=list(j["cur"]) if run else None, waiting=waiting if run else None, eta=_auto_left(j) if j["state"] == "running" else None,
             cancel=f"/api/auto/batch/{j['id']}/cancel" if run and not j["stop"] else None,
             drafts=list(j["done"]) if not j["save"] else None, touched=list(j["done"]), saving=j["save"], open=list(j["denoised"]) or None)
@@ -3650,6 +3651,9 @@ def _save_opts(body: dict) -> dict:
     }
 
 
+NR_NET = 0.85  # of the work on one photo's denoising: the network; then the DNG is written and sent
+
+
 async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict, note=None, pre: dict | None = None, upto: str | None = None) -> dict | None:
     """The automatic for one photo, as the editor does it when "Auto" is pressed (app.js
     autoTone): opens what the editor would open (draft, saved version, XMP start settings),
@@ -3722,7 +3726,7 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
                     note("wartet aufs Entrauschen …")
                 async with merges.lock:  # one denoise / merge at a time (memory, graphics card)
                     new_id, _ = await _denoise_photo(a, {"strength": max(0.0, min(100.0, AU.num(p.get("nrStrength")) or 50.0)), "stack": True},
-                                                     lambda f, t="": note and note(f"Entrauschen {round(float(f) * 100)} %"))
+                                                     lambda f, t="": note and note(f"Entrauschen {round(float(f) * 100)} %", NR_NET * float(f)))
                 pre["made"], pre["denoise"] = new_id, False
             if note:
                 note("")
@@ -3863,7 +3867,7 @@ class AutoJobs:
             del self.jobs[k]
         jid = uuid.uuid4().hex[:12]
         j = self.jobs[jid] = {"id": jid, "state": "queued", "ids": ids, "names": names, "i": 0, "cur": [], "done": [], "failed": [],
-                              "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "denoised": [],
+                              "stop": False, "save": save, "t": time.time(), "results": {}, "notes": {}, "part": {}, "denoised": [],
                               "processed": [], "begun": [], "tries": {}, "calm": False, "made": [], "step": None, "prof": prof, "size": size, "opts": opts}
         self._go(j)
         return self.public(j)
@@ -3884,7 +3888,7 @@ class AutoJobs:
         its denoised DNG, if it got to Immich, is used again)"""
         if saved.get("stop") or not saved.get("ids") or saved.get("id") in self.jobs:
             return
-        j = self.jobs[saved["id"]] = {**{f: saved.get(f) for f in self.KEEP}, "state": "queued", "i": 0, "cur": [], "results": {}, "notes": {}, "step": None}
+        j = self.jobs[saved["id"]] = {**{f: saved.get(f) for f in self.KEEP}, "state": "queued", "i": 0, "cur": [], "results": {}, "notes": {}, "part": {}, "step": None}
         for f in ("done", "failed", "denoised", "processed", "made"):
             j[f] = list(j.get(f) or [])
         j["names"] = j.get("names") or {}
@@ -3936,6 +3940,7 @@ class AutoJobs:
                 finally:
                     j["cur"].remove(aid)
                     j["notes"].pop(aid, None)
+                    j["part"].pop(aid, None)
                     j["begun"].remove(aid)
                     if j.get("step"):
                         j["step"]["done"] += 1
@@ -3952,7 +3957,12 @@ class AutoJobs:
         j["processed"].append(aid)
 
     def _one(self, j: dict, aid: str, pre: dict, upto: str | None = None):
-        return _auto_one(aid, j["prof"], j["size"], j["save"], j["opts"], lambda t: j["notes"].__setitem__(aid, t), pre, upto)
+        def note(t, part=None):  # part: how far this photo is, 0..1
+            j["notes"][aid] = t
+            if part is not None:
+                j["part"][aid] = part
+
+        return _auto_one(aid, j["prof"], j["size"], j["save"], j["opts"], note, pre, upto)
 
     async def _in_steps(self, j: dict, todo: list[str], size: int):
         """one kind of work after the other for a block of photos: Immich's machine learning, the
@@ -4804,8 +4814,8 @@ class Merges:
             span = 1 / len(src_ids)
 
             def prog(f, t="", base=base, span=span, n=n):
-                j["progress"] = round(base + span * (0.1 + 0.75 * float(f)), 3)
-                j["step"] = f"Foto {n + 1} von {len(src_ids)}: {t or 'Entrauschen…'}"
+                j["progress"] = round(base + span * (0.1 + 0.75 * float(f)), 5)
+                j["step"] = f"Foto {n + 1} von {len(src_ids)}: {t or 'Entrauschen…'}" + (f" {round(float(f) * 100)} %" if len(src_ids) > 1 and 0 < f < 1 else "")
                 j["device"] = DN.info().get("device")
                 if DN.info().get("fellBack"):
                     j["fellBack"] = True

@@ -739,6 +739,8 @@ Aufgabenliste mit Fortschrittsbalken; fertige bleiben eine halbe Stunde darin (A
 oder *Anzeigen* (das Werkzeug). Ist eine Aufgabe fertig, meldet Darkroom das kurz.
 *Fertige ausblenden* leert die Liste.
 
+**Fortschritt:** Die Prozente steigen auch, während ein einzelnes Foto entrauscht wird (ab 30 Fotos mit einer Nachkommastelle).
+
 **Restzeit:** Bei laufenden Aufgaben steht „noch ca. 12 Min.“ (geschätzt; die Uhrzeit im Tooltip). Suchen, Import und
 Export rechnen mit dem Tempo der letzten zwei Minuten; haben sie mehrere Teile, gilt die Zeit nur für den laufenden
 („dieser Schritt: …“). Fürs Entrauschen, „Auto verbessern“, HDR/Panorama und das Speichern merkt sich Darkroom, wie

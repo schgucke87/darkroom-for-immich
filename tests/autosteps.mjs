@@ -43,9 +43,11 @@ const prof = { id: 'x', nr: 'iso', nrIso: 100, sky: 60, subject: 40, background:
 for (const [i, iso] of [[cr2, 3200], [nef, 6400]]) await fetch(`${mock}/mock/exif/${i}`, { method: 'PUT', headers: H, body: JSON.stringify({ iso }) });
 
 let early = 0;
-const a = await run({ ids, profile: prof }, async (t) => { if (/Schritt [12]/.test(t.text) && (await get(`/api/asset/${jpg}`)).draft) early++; });
+const within = {}; // progress values seen while the same photo was being denoised
+const a = await run({ ids, profile: prof }, async (t) => { const w = /Entrauschen (\d+) von/.exec(t.text); if (w) (within[w[1]] ||= new Set()).add(t.progress); if (/Schritt [12]/.test(t.text) && (await get(`/api/asset/${jpg}`)).draft) early++; });
 ok(a.seen.join() === [...a.seen].sort().join() && a.seen.includes('1.2'), 'one step after the other: ' + a.seen.join(' '));
 ok(!a.back, 'the progress never goes back');
+ok(Object.values(within).length === 2 && Object.values(within).every((v) => v.size >= 4), 'and moves on while one photo is denoised: ' + Object.values(within).map((v) => [...v].map((x) => (x * 100).toFixed(1)).join(' ')).join(' | '));
 ok(etas.length && etas.every((e) => Number.isFinite(e.eta) && e.eta >= 0 && e.eta < 600), `time left shown (${etas.length} times, first ${etas[0]?.eta} s, last ${etas.at(-1)?.eta} s)`);
 ok(!early, 'the JPEG is finished in the last step, not before the denoising');
 const d1 = await dngs();

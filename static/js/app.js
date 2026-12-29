@@ -2165,8 +2165,11 @@ function leftText(s, step = false) {
   return step ? `dieser Schritt: ${t}` : t;
 }
 const leftEl = (s, step) => (s == null ? null : h('span', { class: 'jp-eta', title: step ? 'Geschätzt, nur für diesen Schritt' : `Geschätzt: fertig gegen ${new Date(Date.now() + s * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` }, leftText(s, step)));
+/** percent of a task; with many photos one decimal, so that it moves during a single photo too */
+const taskPct = (t) => (t.progress == null ? null : t.photos >= 30 ? Math.floor(t.progress * 1000) / 10 : Math.round(t.progress * 100));
+const pctText = (t) => `${taskPct(t).toLocaleString('de-DE', { minimumFractionDigits: t.photos >= 30 ? 1 : 0 })} %`;
 function taskRow(t) {
-  const pct = t.progress != null ? Math.round(t.progress * 100) : null;
+  const pct = taskPct(t);
   const acts = [];
   if (t.state === 'done' && t.open?.length) acts.push(h('button', { class: 'small', onclick: (e) => { e.stopPropagation(); jobs.togglePop(false); S.navDir = 1; S.openedVia = null; location.hash = `#/edit/${t.open[0]}`; } }, t.open.length > 1 ? `Öffnen (${t.open.length})` : 'Öffnen'));
   if (t.state === 'done' && t.file) acts.push(h('a', { class: 'button small', href: t.file, download: t.name || '' }, 'Herunterladen'));
@@ -2180,7 +2183,7 @@ function taskRow(t) {
   return h('div', { class: `jp-row jp-task ${t.state === 'running' ? 'run' : t.state === 'failed' ? 'fail' : 'ok'}`, 'data-key': t.key },
     t.state === 'done' && t.open?.length ? h('img', { src: `/api/thumb/${t.open[0]}`, alt: '', loading: 'lazy' })
       : h('span', { class: 'jp-ico', 'aria-hidden': 'true' }, TASK_ICON[t.kind] || '•'),
-    h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, t.label + (t.state === 'running' && pct != null ? ` · ${pct} %` : '')),
+    h('span', { class: 'jp-txt' }, h('span', { class: 'jp-name' }, t.label + (t.state === 'running' && pct != null ? ` · ${pctText(t)}` : '')),
       h('span', { class: 'jp-st', title: status }, status),
       t.state === 'running' ? leftEl(t.eta, t.etaStep) : null,
       t.state === 'running' ? h('span', { class: 'jp-bar' + (pct == null ? ' indet' : '') }, h('i', { style: `width:${pct ?? 30}%` })) : null),
@@ -2201,7 +2204,7 @@ function renderTaskBadge() {
   else if (n > 1) txt = `${n} Aufgaben`;
   else if (saving) txt = `${S.mobile ? '' : 'Speichert '}${st.done + st.failed.length + 1}/${st.pending + st.done + st.failed.length}`;
   else {
-    const t = run[0], pct = t.progress != null ? ` ${Math.round(t.progress * 100)} %` : '';
+    const t = run[0], pct = t.progress != null ? ` ${pctText(t)}` : '';
     txt = S.mobile ? (pct.trim() || TASK_ICON[t.kind] || '…') : `${t.label}${pct}${t.eta != null && !t.etaStep ? ' · ' + leftText(t.eta) : ''}`;
   }
   el.replaceChildren(...(n ? [h('span', { class: 'spinner' })] : []), h('span', { class: 'jobs-txt' }, txt));

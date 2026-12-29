@@ -89,6 +89,8 @@ ok(b.text === '2 Aufgaben' && !b.idle, 'saving + denoise: ' + b.text);
 await page.click('#jobs');
 const secs = await page.$$eval('#jobs-pop .jp-sec', (l) => l.map((x) => x.textContent));
 ok(secs.includes('Speichern in Immich') && await page.$('#jobs-pop .jp-task .jp-bar i[style*="40%"]'), 'list: the task with its progress, then saving');
+await page.evaluate(() => { window.__darkroomJobs.state = null; window.__darkroomTasks.set([{ key: 'x', kind: 'auto', label: 'Auto verbessern', state: 'running', progress: 0.1234, photos: 200, text: '' }]); });
+ok(/12,3 %/.test((await badge()).text), 'many photos: one decimal, ' + (await badge()).text);
 await page.click('body', { position: { x: 300, y: 600 } });
 await page.evaluate(() => { window.__darkroomJobs.state = null; window.__darkroomTasks.refresh(); });
 
