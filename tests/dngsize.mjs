@@ -119,6 +119,27 @@ const ne = Object.values((await state()).assets).find((x) => x.originalFileName 
 (await import('node:fs')).writeFileSync(file, Buffer.from(await (await fetch(`${mock}/api/assets/${ne.id}/original`, { headers: H })).arrayBuffer()));
 ok(ne.id !== e && execFileSync('exiftool', ['-b', '-PreviewImage', file]).length > 10000, 'its new file has a preview');
 
+// ---- shown is the picture from inside the DNG, not the one Immich develops (brightened); older ones: Immich's
+const pic = (id, size, from = base + '/api/thumb/') => page.evaluate(async (u) => {
+  const r = await fetch(u); if (!r.ok) return null;
+  const b = await createImageBitmap(await r.blob()), c = new OffscreenCanvas(3, 2).getContext('2d');
+  c.drawImage(b, 0, 0, 3, 2);
+  return { w: b.width, h: b.height, px: [...c.getImageData(0, 0, 3, 2).data].filter((_, i) => i % 4 < 3) };
+}, `${from}${id}?size=${size}`);
+const inside = await page.evaluate(async (b64) => {
+  const b = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + b64)).blob()), c = new OffscreenCanvas(3, 2).getContext('2d');
+  c.drawImage(b, 0, 0, 3, 2);
+  return [...c.getImageData(0, 0, 3, 2).data].filter((_, i) => i % 4 < 3);
+}, execFileSync('exiftool', ['-b', '-PreviewImage', file]).toString('base64')).catch(() => null);
+const far = (v) => Math.max(...v.map((x, i) => Math.abs(x - inside[i])));
+for (const [size, w] of [['thumbnail', 600], ['preview', 1050], ['fullsize', 1050]]) {
+  const v = await pic(ne.id, size);
+  ok(inside && v?.w === w && far(v.px) < 12, `${size}: the picture from the DNG (${v?.w}x${v?.h}, off by ${v && far(v.px)})`);
+}
+const raw = async (u, o) => Buffer.from(await (await fetch(u, o)).arrayBuffer()).toString('base64');
+for (const [id, what] of [[other, "another program's DNG"], [src.id, 'a camera RAW']])
+  ok(await raw(`${base}/api/thumb/${id}`) === await raw(`${mock}/api/assets/${id}/thumbnail?size=thumbnail`, { headers: H }), `${what}: Immich's picture`);
+
 // ---- phone
 const m = await browser.newPage({ viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) Mobile' });
 await m.goto(base + '/#/tools/dngsize');

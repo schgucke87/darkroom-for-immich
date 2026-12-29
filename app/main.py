@@ -40,6 +40,7 @@ from starlette.concurrency import run_in_threadpool
 from . import engine as E
 from . import lens as LZ
 from . import dngsize as DS
+from . import dngview as DV
 from . import merge as MG
 from . import denoise as DN
 from . import helper as HP
@@ -938,6 +939,7 @@ def _duration(a: dict) -> float | None:
 
 
 def _slim(a: dict) -> dict:
+    dng_views.note(a["id"], a.get("originalFileName"))
     return {
         "video": a.get("type") == "VIDEO" or None,
         "duration": _duration(a),
@@ -2048,6 +2050,7 @@ async def set_meta(body: dict = Body(...)):
     return out
 
 
+dng_views = DV.Views(DATA)  # pictures of our own DNGs (Immich brightens dark ones)
 LOOK_DIR = DATA / "looks"  # pictures of just saved versions, until Immich has made its own
 
 
@@ -2077,6 +2080,11 @@ def _keep_look(new_id: str, out, mime: str):
 async def thumb(asset_id: str, size: str = "thumbnail"):
     if size not in ("thumbnail", "preview", "fullsize"):
         size = "thumbnail"
+    if re.fullmatch(r"[0-9a-fA-F-]{8,64}", asset_id) and await dng_views.known(asset_id, _nr_dngs):
+        own = await dng_views.get(asset_id, size, immich.range_bytes)
+        if own:
+            hd = {"Cache-Control": "private, max-age=86400"}
+            return Response(own, media_type="image/jpeg", headers=hd) if isinstance(own, bytes) else FileResponse(own, media_type="image/jpeg", headers=hd)
     look = LOOK_DIR / f"{asset_id}.jpg" if re.fullmatch(r"[0-9a-fA-F-]{8,64}", asset_id) else None
     r = await immich.stream_thumbnail(asset_id, size)
     if r.status_code >= 400:
@@ -4884,6 +4892,7 @@ async def _denoise_photo_(a: dict, opts: dict, prog, begin) -> tuple[str, str]:
     up = await immich.upload(dng, name, "image/x-adobe-dng", file_created_at=a.get("fileCreatedAt") or now, file_modified_at=now,
                              metadata=[{"key": META_KEY, "value": {"merged": {"kind": "denoise", "sources": [sid], "savedAt": now, "options": opts}}}])
     new_id = up["id"]
+    dng_views.note(new_id, name)
     try:
         await immich.copy_asset(sid, new_id, favorite=False)
         marks = await _marks(await immich.asset(sid))
@@ -5259,6 +5268,7 @@ async def _repack_dng(asset_id: str, mode: str) -> dict:
                                  file_modified_at=a.get("fileModifiedAt") or now,
                                  metadata=[{"key": META_KEY, "value": {**meta, "repacked": {"from": asset_id, "mode": mode, "at": now}}}])
         new_id = up["id"]
+        dng_views.note(new_id, name)
         if up.get("status") == "duplicate" or new_id == asset_id:
             raise HTTPException(409, "Immich hat die Datei als Duplikat abgelehnt – nichts geändert")
         warnings = await _take_place(a, new_id, meta)

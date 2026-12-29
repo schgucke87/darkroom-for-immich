@@ -415,9 +415,10 @@ Ergebnis des Netzes verwendet wird.
 **Dateigröße** (Einstellungen → KI → „Entrauschte DNGs“, bei 32 Megapixeln): *Kompakt* (Standard, etwa 100 MB: 12 Bit mit
 Tonwertkurve, verlustfrei gepackt, ohne sichtbaren Unterschied), *Verlustfrei* (etwa 140 MB, 16 Bit, identisch) oder *Klein*
 (etwa 20 MB, JPEG-komprimiert, leichter Verlust). Gilt für neu entrauschte Fotos; HDR und Panorama bleiben unkomprimiert.
-Alle DNGs von Darkroom enthalten das Bild außerdem als JPEG in voller Größe (etwa 5 MB). Immich zeigt es an, wenn dort
-*Administration → Einstellungen → Bildeinstellungen → Eingebettete Vorschau bevorzugen* eingeschaltet ist; sonst entwickelt Immich das DNG selbst
-und hellt dunkle Fotos dabei stark auf.
+Alle DNGs von Darkroom enthalten das Bild außerdem als JPEG in voller Größe (etwa 5 MB). Darkroom zeigt in Bibliothek, Betrachter und Vergleich
+immer dieses Bild. Immich selbst (Web und App) zeigt es nur, wenn dort *Administration → Einstellungen → Bildeinstellungen → Eingebettete Vorschau
+bevorzugen* eingeschaltet ist; sonst entwickelt Immich das DNG selbst und hellt dunkle Fotos dabei bis zum 16-Fachen auf. Ältere DNGs
+ohne diese Vorschau bekommen sie im Werkzeug „Entrauschte DNGs“.
 
 Helle Flächen (z. B. eine weiße Tischdecke in einem dunklen Raum) bekommen keine Farbflecken:
 Für das Netz wird ein dunkles Foto aufgehellt, helle Stellen landen dabei in einer weichen

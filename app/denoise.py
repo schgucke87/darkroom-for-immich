@@ -165,7 +165,8 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     step = TILE - 2 * PAD
     nx, ny = max(1, math.ceil((W + 0) / step)), max(1, math.ceil((H + 0) / step))
     # padded canvas: PAD reflect border; the last tile of a row / column ends with it (it overlaps
-    # more instead of being filled up with mirrored picture: there the network leaves the noise in)
+    # more instead of being filled up: with a mask, a tile that is mostly filling was left out
+    # and the noise stayed in a strip at the right and at the bottom)
     PW, PH = max(TILE, W + 2 * PAD), max(TILE, H + 2 * PAD)
     src = np.pad(x, ((PAD, PH - H - PAD), (PAD, PW - W - PAD), (0, 0)), mode="reflect")
     del x
@@ -228,6 +229,7 @@ def _smooth(a, lo, hi):
 HI0, HI1 = 0.8, 1.0
 HI_SHARE = 0.02  # a tile goes through the second pass from this share of bright pixels on
 ORIG0, ORIG1 = 0.75, 0.95
+DEN0, DEN1 = 0.4, 0.65  # below this in the denoised picture a bright pixel is only noise
 COLOUR_SIGMA = 8.0  # px: coarser than this the colours stay those of the photo
 
 
@@ -292,15 +294,21 @@ def _denoise(lin, strength, progress, sess, rem) -> np.ndarray:
     t0 = time.time()
     gain = lift_for(lin)
     m = np.maximum(lin, 0).max(axis=2) * np.float32(gain / E.RAW_BASELINE)  # lifted, brightest channel
-    hi = m > HI0
-    g2 = gain
-    if hi.mean() > 0.0005:
-        g2 = gain * min(1.0, 0.7 / max(float(np.percentile(m[hi], 99.9)), 1e-6))
-    two = g2 < gain * 0.95
+    two = float((m > HI0).mean()) > 0.0005  # (perhaps only noise: known after the first pass)
     share = 0.75 if two else 1.0
     # (strips and no second copies: 32 MP would take 2 GB on top of the photo otherwise)
     den = run_tiles(_rows(lambda v: to_net(v, gain), lin), sess, lambda f: at(f * share, "Entrauschen…"), remote=rem)
     _rows(lambda v: from_net(v, gain), den, den)
+    # what is bright is read from the denoised picture: in a dark, strongly lifted photo the noise
+    # alone reaches HI0, and those pixels would get the photo's noise back
+    for r in range(0, len(m), 256):
+        s = slice(r, r + 256)
+        m[s] *= _smooth(den[s].max(axis=2) * np.float32(gain / E.RAW_BASELINE), DEN0, DEN1)
+    hi = m > HI0
+    g2 = gain
+    if two and hi.mean() > 0.0005:
+        g2 = gain * min(1.0, 0.7 / max(float(np.percentile(m[hi], 99.9)), 1e-6))
+    two = g2 < gain * 0.95
     m2 = m
     if two:
         y = run_tiles(_rows(lambda v: to_net(v, g2), lin), sess, lambda f: at(share + f * (1 - share), "Entrauschen (helle Stellen)…"), mask=hi, min_share=HI_SHARE, remote=rem)
