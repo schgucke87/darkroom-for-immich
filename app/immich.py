@@ -117,19 +117,25 @@ class Immich:
         return await self._req("GET", f"/assets/{asset_id}/original")
 
     async def head_bytes(self, asset_id: str, n: int = 64) -> bytes:
-        """the first n bytes of the original (a byte range: the whole file is not sent)"""
-        req = self.client.build_request("GET", f"/assets/{asset_id}/original", headers={"Range": f"bytes=0-{n - 1}"})
+        return await self.range_bytes(asset_id, 0, n)
+
+    async def range_bytes(self, asset_id: str, at: int, n: int) -> bytes:
+        """n bytes of the original from `at` on (a byte range: the whole file is not sent)"""
+        req = self.client.build_request("GET", f"/assets/{asset_id}/original", headers={"Range": f"bytes={at}-{at + n - 1}"})
         r = await self.client.send(req, stream=True)
         try:
             if r.status_code >= 400:
                 await r.aread()
                 raise ImmichError(r.status_code, r.text[:300])
-            buf = b""
+            skip = 0 if r.status_code == 206 else at  # (range ignored: the file from its beginning)
+            buf = bytearray()
             async for chunk in r.aiter_bytes():
+                if skip:
+                    skip, chunk = max(0, skip - len(chunk)), chunk[skip:]
                 buf += chunk
                 if len(buf) >= n:
                     break
-            return buf[:n]
+            return bytes(buf[:n])
         finally:
             await r.aclose()
 
