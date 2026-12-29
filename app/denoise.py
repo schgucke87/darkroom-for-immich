@@ -164,14 +164,15 @@ def run_tiles(x: np.ndarray, sess, progress=lambda f: None, batch: int | None = 
     H, W = x.shape[:2]
     step = TILE - 2 * PAD
     nx, ny = max(1, math.ceil((W + 0) / step)), max(1, math.ceil((H + 0) / step))
-    # padded canvas: PAD reflect border + room for the last tile
-    PW, PH = nx * step + 2 * PAD, ny * step + 2 * PAD
+    # padded canvas: PAD reflect border; the last tile of a row / column ends with it (it overlaps
+    # more instead of being filled up with mirrored picture: there the network leaves the noise in)
+    PW, PH = max(TILE, W + 2 * PAD), max(TILE, H + 2 * PAD)
     src = np.pad(x, ((PAD, PH - H - PAD), (PAD, PW - W - PAD), (0, 0)), mode="reflect")
     del x
     out = np.zeros((PH, PW, 3), np.float32)
     wsum = np.zeros((PH, PW), np.float32)
     win = np.outer(_window(TILE, PAD), _window(TILE, PAD))
-    coords = [(j * step, i * step) for j in range(ny) for i in range(nx)]
+    coords = [(min(j * step, PH - TILE), min(i * step, PW - TILE)) for j in range(ny) for i in range(nx)]
     if mask is not None:
         mp = np.pad(mask, ((PAD, PH - H - PAD), (PAD, PW - W - PAD)), mode="constant")
         skip = {(y, x0) for y, x0 in coords if not mp[y + PAD:y + TILE - PAD, x0 + PAD:x0 + TILE - PAD].mean() > min_share}

@@ -1,0 +1,8 @@
+name: edges
+on: {push: {branches: [helper-ci2]}}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --entrypoint python -v "$PWD:/w" -w /w -e PYTHONUTF8=1 -e DATA_DIR=/tmp/d ghcr.io/schgucke87/darkroom-for-immich:latest tests/denoise_edges.py tests/_old_denoise.py
