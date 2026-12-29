@@ -3708,9 +3708,10 @@ async def _auto_one(asset_id: str, prof: dict, size: int, save: bool, opts: dict
             target = same["editId"]
     ctx.iso = AU.num((info.get("exif") or {}).get("iso"))
     a = await immich.asset(asset_id)
+    ctx.denoised = bool(NR_NAME.search(a.get("originalFileName") or ""))
     if rec["lens"].get("profile"):
         ctx.lens = await run_in_threadpool(LZ.profile, a.get("exifInfo") or {}, ctx.full_w, ctx.full_h, rec["lens"].get("lensId") or None)
-    p = {**AU.AUTO_DEF, **prof}
+    p = AU.full(prof)
     found = None
     if prof.get("smart"):
         if "scene" not in pre:
@@ -3846,7 +3847,7 @@ async def noise_check(asset_id: str, body: dict = Body(...)):
     """for the editor: would this profile denoise the photo first? ev: the exposure the
     automatic chose there (the noise is measured as it shows after brightening)"""
     prof = body.get("profile") if isinstance(body.get("profile"), dict) else {}
-    p = {**AU.AUTO_DEF, **{k: v for k, v in prof.items() if k in AU.AUTO_DEF}}
+    p = AU.full({k: v for k, v in prof.items() if k in AU.AUTO_DEF})
     a = await immich.asset(asset_id)
     meta = await immich.get_metadata(asset_id, META_KEY) or {}
     if (meta.get("merged") or {}).get("kind") == "denoise":
@@ -3917,7 +3918,7 @@ class AutoJobs:
             j["state"] = "running"
             todo = [i for i in j["ids"] if i not in j["processed"]]  # (the others: done before a restart)
             steps = server_cfg()["auto"]
-            p = {**AU.AUTO_DEF, **prof}
+            p = AU.full(prof)
             async with pauser.hold("all"):
                 if steps["steps"] and len(todo) > 1 and (p.get("smart") or p.get("nr") in ("detect", "iso") or AU.ai_needs(p, {"sky", "subject", "depth"})):
                     await self._in_steps(j, todo, steps["block"])
@@ -4070,7 +4071,8 @@ async def auto_test(asset_id: str, body: dict = Body(...)):
     ctx = await run_in_threadpool(AU.Ctx, payload)
     rec = E.merge_recipe(body.get("recipe"), ctx.mode)
     ctx.iso = AU.num(body.get("iso"))
-    p = {**AU.AUTO_DEF, **(body.get("profile") or {})}
+    ctx.denoised = bool(NR_NAME.search((await immich.asset(asset_id)).get("originalFileName") or ""))
+    p = AU.full(body.get("profile") or {})
     if p.get("smart"):
         p = AU.smart_profile(p, body.get("scene"))
     ai = RT.info()

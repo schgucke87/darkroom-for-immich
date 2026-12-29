@@ -84,12 +84,33 @@ ok(!(await (await fetch(`${base}/api/asset/${cr2.id}`)).json()).draft, 'the orig
 ok(await page.evaluate(() => window.__darkroom.recipe.exposure) !== 0, 'the automatic is on the picture shown');
 let a = await (await fetch(`${base}/api/asset/${dn[0].id}`)).json();
 ok(a.draft && a.draft.exposure !== 0 && a.draft.nr?.luma === 0, `the automatic is on the DNG (draft exposure ${a.draft?.exposure}, manual NR off)`);
+ok(a.draft.nr.color === 0 && a.draft.sharpen.amount > 0, `only sharpened, no simple noise reduction on top ${JSON.stringify([a.draft.nr, a.draft.sharpen])}`);
 // on the DNG itself nothing is offered
 await page.goto(`${base}/#/edit/${dn[0].id}`);
 await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, dn[0].id, { timeout: 60000 });
 await page.evaluate((p) => window.__darkroomAuto.autoTone(p, { force: true }), saved);
 await page.waitForTimeout(2500);
 ok(!(await page.$('#toast:not(.hidden) .toast-act')), 'no offer on the denoised DNG');
+// Auto in the editor and on the server, at a high ISO: the DNG only sharpened, the original both; a profile from before
+// the two sliders (no "noise") counts its one value for both; each slider on its own
+const both = async (id, prof) => {
+  const iso = 12800, r = await page.evaluate(([p, iso]) => { const S = window.__darkroom; S.info.exif = { ...S.info.exif, iso }; S.recipe.nr = { luma: 7, color: 7 }; const rec = JSON.parse(JSON.stringify(S.recipe));
+    window.__darkroomAuto.autoTone(p, { force: true, silent: true }); return { rec, nr: S.recipe.nr, sh: S.recipe.sharpen.amount }; }, [prof, iso]);
+  const s = (await (await fetch(`${base}/api/auto/test/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: r.rec, profile: prof, iso }) })).json()).recipe;
+  return [r, { nr: s.nr, sh: s.sharpen.amount }].map((x) => [x.nr.luma, x.nr.color, x.sh].join('/')).join(' ');
+};
+const P0 = { sky: 0, subject: 0, background: 0, nr: 'off' };
+ok(await both(dn[0].id, P0) === '0/0/15 0/0/15', 'DNG, editor and server: noise reduction 0, sharpened: ' + await both(dn[0].id, P0));
+ok(await both(dn[0].id, { ...P0, noise: 0 }) === '7/7/15 7/7/15', 'DNG, slider at 0: left as set by hand');
+await page.goto(`${base}/#/edit/${cr2.id}`);
+await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, cr2.id, { timeout: 60000 });
+ok(await both(cr2.id, P0) === '58/60/15 58/60/15', 'the original: both as before');
+ok(await both(cr2.id, { ...P0, detail: 50 }) === '29/30/8 29/30/8', 'an older profile: its value for both');
+ok(await both(cr2.id, { ...P0, detail: 200, noise: 50 }) === '29/30/30 29/30/30', 'sharpening and noise reduction on their own');
+await page.goto(base + '/#/'); // (leaving saves the draft)
+await page.waitForTimeout(1500);
+await fetch(`${base}/api/draft/${cr2.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipe: null }) });
+await page.reload();
 // on the original again (now with a crop): the editor goes to its DNG and applies the automatic there
 await page.goto(`${base}/#/edit/${cr2.id}`);
 await page.waitForFunction((id) => window.__darkroom?.px && window.__darkroom.id === id, cr2.id);

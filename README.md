@@ -67,7 +67,7 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
 - **Mehr als Tonwerte:** Die Automatik gleicht außerdem den **Weißabgleich** aus (starke
   Stimmungen wie Sonnenuntergang oder Kerzenlicht werden nur abgeschwächt), stellt **Schärfen und
   Rauschreduzierung nach dem ISO-Wert** der Aufnahme ein (RAW kräftiger als die schon bearbeiteten
-  JPEG/HEIC; bei hohem ISO mehr Rauschreduzierung und Schärfen nur an Kanten) und kann auf Wunsch
+  JPEG/HEIC; bei hohem ISO mehr Rauschreduzierung und Schärfen nur an Kanten; ein KI-entrauschtes DNG wird nur noch geschärft) und kann auf Wunsch
   den **Himmel zurückholen**: Die KI erkennt den Himmel und legt eine Maske „Himmel (Auto)“ an, die
   einen hellen Himmel abdunkelt und ihm Farbe zurückgibt – wie stark, hängt davon ab, wie viel
   heller der Himmel als der Rest ist. Ebenso mit der Motiv-KI: **Motiv aufhellen** (Person /
@@ -149,7 +149,8 @@ Getestet mit Immich 3.4 und 4.0 (Immich 4 ändert Fotos per `PATCH` statt `PUT` 
   die Stärke von Lichter retten, Tiefen aufhellen, Weißpunkt, Schwarzpunkt, Dunst entfernen und
   Dynamik (0–200 %, 0 = Regler bleibt unberührt), ob Nacht-/Low-Key-Fotos erkannt werden, und
   unter „Farbe“: Sättigung (−100 = Schwarzweiß … +50), Weißabgleich (0–100 %) und Wärme
-  (−40 kühler … +40 wärmer), unter „Details“: Schärfen & Rauschen (0–200 %), unter „KI-Masken“:
+  (−40 kühler … +40 wärmer), unter „Details“: Schärfen und Rauschreduzierung (je 0–200 %; die
+  Rauschreduzierung entfällt bei KI-entrauschten Fotos), unter „KI-Masken“:
   Himmel zurückholen, Motiv aufhellen und Hintergrund abdunkeln (je 0–200 %) und Hintergrund
   unscharf (0–100, der Wert der Objektivunschärfe); 0 = keine KI. Unter „KI-Entrauschen vorher“:
   *Nie*, *Wenn Rauschen erkannt wird* (schon bei leichtem / bei deutlichem / nur bei starkem Rauschen)

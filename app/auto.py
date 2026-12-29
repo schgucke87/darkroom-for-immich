@@ -25,28 +25,28 @@ MASK_ADJ = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks",
 
 # ---------------------------------------------------------------- profiles (as in app.js)
 AUTO_DEF = {"ev": 0, "contrast": 0, "tone": 50, "highlights": 100, "shadows": 100, "whites": 100, "blacks": 100, "dehaze": 100,
-            "vibrance": 100, "scene": True, "saturation": 5, "wb": 60, "warmth": 0, "detail": 100, "sky": 100, "subject": 60,
+            "vibrance": 100, "scene": True, "saturation": 5, "wb": 60, "warmth": 0, "detail": 100, "noise": 100, "sky": 100, "subject": 60,
             "background": 80, "bokeh": 0, "nr": "off", "nrIso": 3200, "nrLevel": "clear", "nrStrength": 50}
 # key, min, max, step (the bounds the KI-Automatik keeps a profile in)
 AUTO_PARAMS = [("ev", -1, 1, 0.05), ("contrast", -30, 30, 1), ("tone", 0, 100, 5), ("highlights", 0, 200, 5), ("shadows", 0, 200, 5),
                ("whites", 0, 200, 5), ("blacks", 0, 200, 5), ("dehaze", 0, 200, 5), ("vibrance", 0, 200, 5), ("saturation", -100, 50, 1),
-               ("wb", 0, 100, 5), ("warmth", -40, 40, 1), ("detail", 0, 200, 5), ("sky", 0, 200, 5), ("subject", 0, 200, 5),
+               ("wb", 0, 100, 5), ("warmth", -40, 40, 1), ("detail", 0, 200, 5), ("noise", 0, 200, 5), ("sky", 0, 200, 5), ("subject", 0, 200, 5),
                ("background", 0, 200, 5), ("bokeh", 0, 100, 1)]
 SCENE_ADJ = {
-    "portrait": {"tone": -10, "shadows": 10, "vibrance": -20, "saturation": -5, "wb": 10, "warmth": 1, "detail": -25, "subject": 40, "sky": -30},
-    "group": {"tone": -5, "shadows": 10, "vibrance": -10, "warmth": 1, "detail": -15, "subject": 20, "background": -60, "sky": -20},
-    "landscape": {"tone": 15, "contrast": 5, "dehaze": 40, "vibrance": 30, "detail": 10, "sky": 20, "subject": -60, "background": -80},
+    "portrait": {"tone": -10, "shadows": 10, "vibrance": -20, "saturation": -5, "wb": 10, "warmth": 1, "detail": -25, "noise": -25, "subject": 40, "sky": -30},
+    "group": {"tone": -5, "shadows": 10, "vibrance": -10, "warmth": 1, "detail": -15, "noise": -15, "subject": 20, "background": -60, "sky": -20},
+    "landscape": {"tone": 15, "contrast": 5, "dehaze": 40, "vibrance": 30, "detail": 10, "noise": 10, "sky": 20, "subject": -60, "background": -80},
     "sunset": {"wb": -45, "warmth": 8, "highlights": 30, "whites": -20, "vibrance": 25, "dehaze": -30, "sky": -60, "subject": -30, "background": -50},
-    "night": {"ev": -0.2, "tone": -20, "shadows": -50, "blacks": 30, "vibrance": -20, "wb": -20, "detail": 20, "sky": -100, "subject": -40, "background": -80},
-    "city": {"tone": 10, "contrast": 5, "dehaze": 15, "vibrance": -10, "saturation": -3, "detail": 20, "subject": -60, "background": -80},
+    "night": {"ev": -0.2, "tone": -20, "shadows": -50, "blacks": 30, "vibrance": -20, "wb": -20, "detail": 20, "noise": 20, "sky": -100, "subject": -40, "background": -80},
+    "city": {"tone": 10, "contrast": 5, "dehaze": 15, "vibrance": -10, "saturation": -3, "detail": 20, "noise": 20, "subject": -60, "background": -80},
     "interior": {"shadows": 30, "highlights": 20, "wb": 20, "vibrance": -10, "sky": -100, "subject": -40, "background": -80},
-    "food": {"tone": -10, "contrast": 6, "warmth": 8, "saturation": 6, "vibrance": 20, "wb": 10, "detail": 20, "sky": -100, "subject": -60, "background": -60},
-    "animal": {"detail": 20, "sky": -20, "subject": -20, "background": -30},
-    "macro": {"vibrance": 20, "detail": 30, "sky": -100, "subject": -30, "background": -40},
+    "food": {"tone": -10, "contrast": 6, "warmth": 8, "saturation": 6, "vibrance": 20, "wb": 10, "detail": 20, "noise": 20, "sky": -100, "subject": -60, "background": -60},
+    "animal": {"detail": 20, "noise": 20, "sky": -20, "subject": -20, "background": -30},
+    "macro": {"vibrance": 20, "detail": 30, "noise": 30, "sky": -100, "subject": -30, "background": -40},
     "snow": {"ev": 0.3, "whites": 30, "wb": 30, "warmth": -4, "vibrance": -10, "highlights": 10},
     "beach": {"ev": 0.15, "tone": 5, "dehaze": 10, "vibrance": 20, "warmth": 4},
     "fog": {"tone": -20, "contrast": -6, "dehaze": -90, "vibrance": -20, "sky": -70, "background": -60},
-    "stage": {"tone": -10, "shadows": -30, "blacks": 20, "wb": -40, "vibrance": 10, "detail": 20, "sky": -100, "background": -60},
+    "stage": {"tone": -10, "shadows": -30, "blacks": 20, "wb": -40, "vibrance": 10, "detail": 20, "noise": 20, "sky": -100, "background": -60},
     "document": {"tone": -50, "contrast": 15, "saturation": -10, "vibrance": -60, "whites": 40, "wb": 40, "sky": -100, "subject": -60, "background": -80},
 }
 SCENE_LABEL = {"portrait": "Porträt", "group": "Personengruppe", "landscape": "Landschaft", "sunset": "Sonnenuntergang", "night": "Nacht",
@@ -54,6 +54,11 @@ SCENE_LABEL = {"portrait": "Porträt", "group": "Personengruppe", "landscape": "
                "beach": "Strand & Meer", "fog": "Nebel", "stage": "Bühne & Konzert", "document": "Dokument"}
 AUTO_PARTS = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "dehaze", "vibrance", "saturation",
               "temp", "tint", "sharpen", "nr", "masks", "lensBlur"]
+
+
+def full(p: dict) -> dict:
+    """a profile with all its values; one from before sharpening and noise reduction were two sliders: both as the one"""
+    return {**AUTO_DEF, **p, "noise": p["noise"] if p.get("noise") is not None else p.get("detail", AUTO_DEF["noise"])}
 
 
 def constants() -> dict:
@@ -139,6 +144,8 @@ def deep(v):
 class Ctx:
     """A preview (DRK2 payload of /api/proxy) as the browser's renderer has it, plus what the
     automatic needs around it (lens profile, AI maps, depth, ISO)."""
+
+    denoised = False  # the DNG of a KI-Entrauschen
 
     def __init__(self, payload: bytes):
         data = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
@@ -261,7 +268,9 @@ def wb_neutral(ctx: Ctx):
     return wb_from_neutral(s[sel].sum(axis=0) / sel.sum())
 
 
-def auto_detail(iso: float, raw: bool, s: float) -> dict:
+def auto_detail(iso: float, raw: bool, s: float, n: float, denoised: bool = False) -> dict:
+    """sharpening (strength s) and noise reduction (n) from the ISO; a KI-entrauschtes DNG: no noise reduction on top"""
+    n = 0 if denoised else n
     t = clamp(math.log2((iso or (200 if raw else 100)) / 100), 0, 7)
 
     def at(pts):
@@ -271,9 +280,9 @@ def auto_detail(iso: float, raw: bool, s: float) -> dict:
     r = lambda v: jround(clamp(v, 0, 150))  # noqa: E731
     if raw:
         return {"sharpen": {"amount": r(at([45, 45, 40, 35, 30, 25, 20, 15]) * s), "radius": 1, "masking": jround(at([10, 15, 25, 35, 45, 55, 65, 70]))},
-                "nr": {"luma": r(at([0, 0, 10, 18, 28, 38, 48, 58]) * s), "color": r(at([20, 25, 25, 30, 35, 40, 50, 60]) * s)}}
+                "nr": {"luma": r(at([0, 0, 10, 18, 28, 38, 48, 58]) * n), "color": r(at([20, 25, 25, 30, 35, 40, 50, 60]) * n)}}
     return {"sharpen": {"amount": r(at([15, 15, 12, 8, 4, 0, 0, 0]) * s), "radius": 1, "masking": jround(at([20, 25, 35, 45, 55, 65, 70, 70]))},
-            "nr": {"luma": r(at([0, 0, 0, 5, 12, 20, 30, 38]) * s), "color": r(at([0, 0, 0, 5, 8, 12, 18, 25]) * s)}}
+            "nr": {"luma": r(at([0, 0, 0, 5, 12, 20, 30, 38]) * n), "color": r(at([0, 0, 0, 5, 8, 12, 18, 25]) * n)}}
 
 
 # ---------------------------------------------------------------- KI-Automatik: the profile for what the photo shows
@@ -298,7 +307,7 @@ def scene_weights(sc: dict | None) -> dict:
 
 def smart_profile(base: dict, sc: dict | None) -> dict:
     w = scene_weights(sc)
-    out = {**AUTO_DEF, **base}
+    out = full(base)
     for k, wt in w.items():
         for pk, d in SCENE_ADJ[k].items():
             out[pk] = num(out.get(pk)) + d * wt
@@ -335,7 +344,7 @@ def ai_needs(p: dict, avail: set[str]) -> set[str]:
 def auto_tone_core(ctx: Ctx, recipe: dict, p: dict) -> dict:
     """autoToneCore: returns the recipe with the automatic's sliders (masks of an earlier
     automatic run measured anew); 'scene' tells night / lowkey / normal"""
-    p = {**AUTO_DEF, **p}
+    p = full(p)
     raw = ctx.raw
     before = {k: deep(recipe.get(k)) for k in AUTO_PARTS}
     rec = deep(recipe)
@@ -358,8 +367,8 @@ def auto_tone_core(ctx: Ctx, recipe: dict, p: dict) -> dict:
         rec["tint"] = before["tint"] if before.get("tint") is not None else rec["tint"]
     if p.get("warmth"):
         rec["temp"] = jround(clamp(rec["temp"] + num(p["warmth"]), -100, 100))
-    if p.get("detail"):
-        rec.update(auto_detail(num(ctx.iso), raw, p["detail"] / 100))
+    det = auto_detail(num(ctx.iso), raw, num(p.get("detail")) / 100, num(p.get("noise")) / 100, ctx.denoised)
+    rec.update({part: det[part] for k, part in (("detail", "sharpen"), ("noise", "nr")) if p.get(k)})  # (0: as it was)
 
     # 1. brightness
     base = measure(ctx, rec)
@@ -715,5 +724,5 @@ def run(ctx: Ctx, recipe: dict, p: dict) -> tuple[dict, dict]:
     Returns (recipe, info) - recipe merged, info: scene class, what the AI added."""
     out = auto_tone_core(ctx, recipe, p)
     scene = out.pop("_scene")
-    added = auto_ai(ctx, out, {**AUTO_DEF, **p})
+    added = auto_ai(ctx, out, full(p))
     return out, {"scene": scene, "ai": added}

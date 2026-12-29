@@ -103,6 +103,7 @@ for (const [k, v] of Object.entries({ ev: 0, contrast: 0, highlights: 100, shado
 await setRange('ev', 0.5);
 await setRange('vibrance', 0);
 await setRange('detail', 0);
+await setRange('noise', 0);
 await setRange('wb', 0);
 await setRange('sky', 0);
 await S(() => { const c = document.querySelector('#ap-scene'); c.checked = false; c.dispatchEvent(new Event('change')); });

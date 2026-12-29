@@ -4907,7 +4907,8 @@ function wbNeutral() {
  * more noise reduction and sharpening only on edges. JPEG / HEIC from phones and
  * cameras are already processed: much less of both.
  */
-function autoDetail(iso, raw, s) {
+function autoDetail(iso, raw, s, n, denoised) {
+  if (denoised) n = 0; // a KI-entrauschtes DNG: no noise reduction on top
   const t = clamp(Math.log2((iso || (raw ? 200 : 100)) / 100), 0, 7); // 100 … 12800
   const at = (pts) => { // linear between the points (ISO 100, 200, 400 … 12800)
     const i = Math.min(pts.length - 2, Math.floor(t));
@@ -4917,12 +4918,12 @@ function autoDetail(iso, raw, s) {
   if (raw) {
     return {
       sharpen: { amount: r(at([45, 45, 40, 35, 30, 25, 20, 15]) * s), radius: 1, masking: Math.round(at([10, 15, 25, 35, 45, 55, 65, 70])) },
-      nr: { luma: r(at([0, 0, 10, 18, 28, 38, 48, 58]) * s), color: r(at([20, 25, 25, 30, 35, 40, 50, 60]) * s) },
+      nr: { luma: r(at([0, 0, 10, 18, 28, 38, 48, 58]) * n), color: r(at([20, 25, 25, 30, 35, 40, 50, 60]) * n) },
     };
   }
   return {
     sharpen: { amount: r(at([15, 15, 12, 8, 4, 0, 0, 0]) * s), radius: 1, masking: Math.round(at([20, 25, 35, 45, 55, 65, 70, 70])) },
-    nr: { luma: r(at([0, 0, 0, 5, 12, 20, 30, 38]) * s), color: r(at([0, 0, 0, 5, 8, 12, 18, 25]) * s) },
+    nr: { luma: r(at([0, 0, 0, 5, 12, 20, 30, 38]) * n), color: r(at([0, 0, 0, 5, 8, 12, 18, 25]) * n) },
   };
 }
 /**
@@ -4932,7 +4933,7 @@ function autoDetail(iso, raw, s) {
  */
 function autoTone(p = activeAutoProfile(), opts = {}) {
   const r = autoToneMain(p, opts);
-  const q = { ...AUTO_DEF, ...p };
+  const q = fullProfile(p);
   if (r && r !== 'undone' && !opts.silent && !opts.scene && (q.nr === 'detect' || q.nr === 'iso')) {
     const id = S.id;
     Promise.resolve(q.smart ? S.autoSmartP : null).then(() => { if (S.id === id) nrOffer(q); });
@@ -5027,7 +5028,7 @@ function nrDone(list) {
   }
 }
 function autoToneMain(p, opts) {
-  p = { ...AUTO_DEF, ...p };
+  p = fullProfile(p);
   if (!p.smart || opts.scene) return autoToneCore(p, opts);
   if (!S.px) return;
   // KI-Automatik: first what the photo shows (Immich ML, faces), then the automatic with the
@@ -5051,7 +5052,7 @@ function autoToneMain(p, opts) {
 }
 function autoToneCore(p, opts = {}) {
   if (!S.px) return;
-  p = { ...AUTO_DEF, ...p };
+  p = fullProfile(p);
   // second click (nothing changed since): take the automatic back
   const a = S.autoUndo;
   if (!opts.force && a && a.id === S.id && a.target === S.target && autoSnap(S.recipe) === a.after) {
@@ -5093,7 +5094,9 @@ function autoToneCore(p, opts = {}) {
   } else { rec.temp = before.temp ?? rec.temp; rec.tint = before.tint ?? rec.tint; }
   if (p.warmth) rec.temp = Math.round(clamp(rec.temp + +p.warmth, -100, 100));
   // detail: from the ISO of the photo (works on the full image on the server)
-  if (p.detail) Object.assign(rec, autoDetail(+S.info?.exif?.iso || 0, S.mode === 'raw', p.detail / 100));
+  const det = autoDetail(+S.info?.exif?.iso || 0, S.mode === 'raw', (+p.detail || 0) / 100, (+p.noise || 0) / 100, NR_NAME.test(S.info?.asset?.name || ''));
+  if (p.detail) rec.sharpen = det.sharpen; // (0: as it was)
+  if (p.noise) rec.nr = det.nr;
 
   // 1. brightness: geometric mean of the result to a pleasant mid level.
   //    Dark scenes with a few bright parts (night, stage, sunset) are meant to
@@ -5515,9 +5518,12 @@ function renderAutoStatus() {
 // Standard: tuned on a photo developed by hand (brilliance, slightly more colour, clear sky,
 // subject a little lifted and warmer, background a little darker and calmer)
 const AUTO_DEF = { ev: 0, contrast: 0, tone: 50, highlights: 100, shadows: 100, whites: 100, blacks: 100, dehaze: 100, vibrance: 100, scene: true,
-  saturation: 5, wb: 60, warmth: 0, detail: 100, sky: 100, subject: 60, background: 80, bokeh: 0,
+  saturation: 5, wb: 60, warmth: 0, detail: 100, noise: 100, sky: 100, subject: 60, background: 80, bokeh: 0,
   // KI-Entrauschen first: off / detect (noise measured: nrLevel) / iso (from nrIso on); then a new DNG
   nr: 'off', nrIso: 3200, nrLevel: 'clear', nrStrength: 50 };
+/** all values of a profile; one from before sharpening and noise reduction were two sliders: both as the one */
+function fullProfile(p) { return { ...AUTO_DEF, ...p, noise: p.noise ?? p.detail ?? AUTO_DEF.noise }; }
+const NR_NAME = /-Enhanced-NR\.dng$/i; // what KI-Entrauschen names its DNG
 const NR_MODES = { off: 'Nie', detect: 'Wenn Rauschen erkannt wird', iso: 'Ab einem ISO-Wert' };
 const NR_LEVELS = { light: 'schon bei leichtem Rauschen', clear: 'bei deutlichem Rauschen', strong: 'nur bei starkem Rauschen' };
 const NR_ISOS = [800, 1600, 3200, 6400, 12800, 25600];
@@ -5535,7 +5541,8 @@ const AUTO_PARAMS = [
   { k: 'saturation', label: 'Sättigung', min: -100, max: 50, step: 1, fmt: (v) => (v === -100 ? 'Schwarzweiß' : signed(v)), group: 'Farbe', title: 'Wird als Sättigung gesetzt: −100 = Schwarzweiß, + = kräftigere Farben' },
   { k: 'wb', label: 'Weißabgleich', min: 0, max: 100, step: 5, pct: true, title: 'Farbstich ausgleichen (100 % = ganz neutral). Starke Stimmungen wie Sonnenuntergang werden nur abgeschwächt' },
   { k: 'warmth', label: 'Wärme', min: -40, max: 40, step: 1, fmt: signed, title: 'Danach wärmer (+) oder kühler (−) als neutral' },
-  { k: 'detail', label: 'Schärfen & Rauschen', min: 0, max: 200, step: 5, pct: true, group: 'Details', title: 'Schärfen und Rauschreduzierung nach ISO-Wert der Aufnahme (sichtbar in der 1:1-Ansicht und im Export)' },
+  { k: 'detail', label: 'Schärfen', min: 0, max: 200, step: 5, pct: true, group: 'Details', title: 'Schärfen nach ISO-Wert der Aufnahme: bei hohem ISO weniger und nur an Kanten (sichtbar in der 1:1-Ansicht und im Export)' },
+  { k: 'noise', label: 'Rauschreduzierung', min: 0, max: 200, step: 5, pct: true, title: 'Einfache Rauschreduzierung nach ISO-Wert der Aufnahme; entfällt bei KI-entrauschten Fotos' },
   { k: 'sky', label: 'Himmel zurückholen', min: 0, max: 200, step: 5, pct: true, ai: 'sky', group: 'KI', title: 'KI erkennt den Himmel und legt eine Maske an: heller Himmel wird abgedunkelt und bekommt Farbe zurück' },
   { k: 'subject', label: 'Motiv aufhellen', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: etwas heller (bei Gegenlicht mehr), Haut weicher' },
   { k: 'background', label: 'Hintergrund abdunkeln', min: 0, max: 200, step: 5, pct: true, ai: 'subject', title: 'KI erkennt Person / Hauptmotiv: alles drumherum dunkler und ruhiger' },
@@ -5563,7 +5570,7 @@ const BUILTIN_AUTO = [
   { id: 'portrait-dark', name: 'Portrait dunkler Hintergrund', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140 },
   { id: 'portrait-dark-bokeh', name: 'Portrait dunkler Hintergrund Bokeh', builtin: true, tone: 40, contrast: 8, blacks: 120, vibrance: 80, saturation: 0, wb: 70, warmth: 4, detail: 60, sky: 80, subject: 80, background: 140, bokeh: 25 },
   { id: 'bw', name: 'Schwarz-Weiß', builtin: true, tone: 60, saturation: -100, vibrance: 0, contrast: 18, whites: 120, blacks: 130, dehaze: 120, wb: 100 },
-].map((p) => ({ ...AUTO_DEF, ...p }));
+].map((p) => (fullProfile(p)));
 S.autoPresets = { active: null, presets: [], hidden: [], order: [] };
 // (tests: the automatic in the browser against the one on the server, tests/autoserver.mjs)
 window.__darkroomAuto = { autoTone: (...a) => autoTone(...a), profiles: () => allAutoProfiles(), AUTO_DEF, AUTO_PARAMS, SCENE_ADJ: () => SCENE_ADJ, SCENE_LABEL: () => SCENE_LABEL,
@@ -5574,8 +5581,8 @@ const allAutoProfiles = () => {
   const own = S.autoPresets.presets || [];
   const ov = new Map(own.filter((q) => BUILTIN_IDS.has(q.id)).map((q) => [q.id, q]));
   const all = [
-    ...BUILTIN_AUTO.map((b) => (ov.has(b.id) ? { ...AUTO_DEF, ...ov.get(b.id), id: b.id, builtin: true, edited: true } : b)),
-    ...own.filter((q) => !BUILTIN_IDS.has(q.id)).map((q) => ({ ...AUTO_DEF, ...q })),
+    ...BUILTIN_AUTO.map((b) => (ov.has(b.id) ? { ...fullProfile(ov.get(b.id)), id: b.id, builtin: true, edited: true } : b)),
+    ...own.filter((q) => !BUILTIN_IDS.has(q.id)).map((q) => fullProfile(q)),
   ];
   // the own order (settings); profiles it does not know yet come last
   const pos = new Map((S.autoPresets.order || []).map((id, i) => [id, i]));
@@ -5609,20 +5616,20 @@ async function storeAutoPresets() {
 // ---------------------------------------------------------------- KI-Automatik
 /** what changes per scene, added to the profile (weighted by how sure the recognition is) */
 const SCENE_ADJ = {
-  portrait: { tone: -10, shadows: 10, vibrance: -20, saturation: -5, wb: 10, warmth: 1, detail: -25, subject: 40, sky: -30 },
-  group: { tone: -5, shadows: 10, vibrance: -10, warmth: 1, detail: -15, subject: 20, background: -60, sky: -20 },
-  landscape: { tone: 15, contrast: 5, dehaze: 40, vibrance: 30, detail: 10, sky: 20, subject: -60, background: -80 },
+  portrait: { tone: -10, shadows: 10, vibrance: -20, saturation: -5, wb: 10, warmth: 1, detail: -25, noise: -25, subject: 40, sky: -30 },
+  group: { tone: -5, shadows: 10, vibrance: -10, warmth: 1, detail: -15, noise: -15, subject: 20, background: -60, sky: -20 },
+  landscape: { tone: 15, contrast: 5, dehaze: 40, vibrance: 30, detail: 10, noise: 10, sky: 20, subject: -60, background: -80 },
   sunset: { wb: -45, warmth: 8, highlights: 30, whites: -20, vibrance: 25, dehaze: -30, sky: -60, subject: -30, background: -50 },
-  night: { ev: -0.2, tone: -20, shadows: -50, blacks: 30, vibrance: -20, wb: -20, detail: 20, sky: -100, subject: -40, background: -80 },
-  city: { tone: 10, contrast: 5, dehaze: 15, vibrance: -10, saturation: -3, detail: 20, subject: -60, background: -80 },
+  night: { ev: -0.2, tone: -20, shadows: -50, blacks: 30, vibrance: -20, wb: -20, detail: 20, noise: 20, sky: -100, subject: -40, background: -80 },
+  city: { tone: 10, contrast: 5, dehaze: 15, vibrance: -10, saturation: -3, detail: 20, noise: 20, subject: -60, background: -80 },
   interior: { shadows: 30, highlights: 20, wb: 20, vibrance: -10, sky: -100, subject: -40, background: -80 },
-  food: { tone: -10, contrast: 6, warmth: 8, saturation: 6, vibrance: 20, wb: 10, detail: 20, sky: -100, subject: -60, background: -60 },
-  animal: { detail: 20, sky: -20, subject: -20, background: -30 },
-  macro: { vibrance: 20, detail: 30, sky: -100, subject: -30, background: -40 },
+  food: { tone: -10, contrast: 6, warmth: 8, saturation: 6, vibrance: 20, wb: 10, detail: 20, noise: 20, sky: -100, subject: -60, background: -60 },
+  animal: { detail: 20, noise: 20, sky: -20, subject: -20, background: -30 },
+  macro: { vibrance: 20, detail: 30, noise: 30, sky: -100, subject: -30, background: -40 },
   snow: { ev: 0.3, whites: 30, wb: 30, warmth: -4, vibrance: -10, highlights: 10 },
   beach: { ev: 0.15, tone: 5, dehaze: 10, vibrance: 20, warmth: 4 },
   fog: { tone: -20, contrast: -6, dehaze: -90, vibrance: -20, sky: -70, background: -60 },
-  stage: { tone: -10, shadows: -30, blacks: 20, wb: -40, vibrance: 10, detail: 20, sky: -100, background: -60 },
+  stage: { tone: -10, shadows: -30, blacks: 20, wb: -40, vibrance: 10, detail: 20, noise: 20, sky: -100, background: -60 },
   document: { tone: -50, contrast: 15, saturation: -10, vibrance: -60, whites: 40, wb: 40, sky: -100, subject: -60, background: -80 },
 };
 const SCENE_LABEL = { portrait: 'Porträt', group: 'Personengruppe', landscape: 'Landschaft', sunset: 'Sonnenuntergang', night: 'Nacht',
@@ -5661,7 +5668,7 @@ function sceneWeights(sc) {
 }
 function smartProfile(base, sc) {
   const w = sceneWeights(sc);
-  const out = { ...AUTO_DEF, ...base };
+  const out = fullProfile(base);
   for (const [k, wt] of Object.entries(w)) {
     for (const [pk, d] of Object.entries(SCENE_ADJ[k])) out[pk] = (+out[pk] || 0) + d * wt;
   }
@@ -5838,7 +5845,7 @@ async function dropAutoProfile(p) {
 function editAutoProfile(p, anchor) {
   closeAutoMenu();
   const base = p || activeAutoProfile();
-  const draft = { ...AUTO_DEF, ...base };
+  const draft = fullProfile(base);
   const live = !!(S.recipe && S.px);
   const before = live ? autoTake(S.recipe) : null;
   const beforeUndo = S.autoUndo;
@@ -6665,7 +6672,7 @@ function autoProfilesBox(changed) {
   }
   function form(p) {
     closeAutoMenu(); // (the same fields there)
-    const draft = { ...AUTO_DEF, ...(p || {}) };
+    const draft = fullProfile(p || {});
     const { name, els } = autoProfileForm(draft, p ? p.name : '');
     const save = h('button', { class: 'primary', id: 'ap-save', onclick: async () => {
       const rec = putAutoProfile(draft, p, name);
