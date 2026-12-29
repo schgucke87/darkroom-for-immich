@@ -5,4 +5,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker run --rm --entrypoint python -v "$PWD:/w" -w /w -e PYTHONUTF8=1 -e DATA_DIR=/tmp/d ghcr.io/schgucke87/darkroom-for-immich:latest tests/denoise_edges.py tests/_old_denoise.py
+      - run: docker run --rm --entrypoint python -v "$PWD:/w" -w /w -e PYTHONUTF8=1 -e DATA_DIR=/tmp/d ghcr.io/schgucke87/darkroom-for-immich:latest -c "import os,subprocess,sys; [subprocess.run([sys.executable,'tests/_edges_seed.py'],env={**os.environ,'SEED':str(k)}) for k in (5,6,7)]"

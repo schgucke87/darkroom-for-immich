@@ -54,7 +54,7 @@ amp = rng.normal(0, 1, (h, w)) * 170 + 27 + light * 14336
 cfa = np.clip(amp * 3 + 8000, 0, 65535).astype(np.uint16)
 rgb = (cv2.cvtColor(cfa, cv2.COLOR_BayerRG2RGB_EA).astype(np.float32) - 8000) / 3 / 14336
 photo = (rgb * np.array([1.2, 1.0, 2.26], np.float32) * E.RAW_BASELINE).astype(np.float32)
-AREAS = {"middle": np.s_[650:950, 700:1100], "right": np.s_[250:950, -48:-2], "bottom": np.s_[-46:-2, 600:1100], "corner": np.s_[-46:-2, -48:-2]}
+AREAS = {"middle": np.s_[650:950, 700:1100], "right": np.s_[250:950, -48:-2], "bottom": np.s_[-46:-2, 600:1100], "corner": np.s_[-46:-2, -48:-2], "corner tl": np.s_[2:46, 2:48], "corner tr": np.s_[2:46, -48:-2], "corner bl": np.s_[-46:-2, 2:48]}
 
 
 def left(mod):

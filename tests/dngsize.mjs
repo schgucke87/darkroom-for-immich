@@ -127,10 +127,10 @@ const pic = (id, size, from = base + '/api/thumb/') => page.evaluate(async (u) =
   return { w: b.width, h: b.height, px: [...c.getImageData(0, 0, 3, 2).data].filter((_, i) => i % 4 < 3) };
 }, `${from}${id}?size=${size}`);
 const inside = await page.evaluate(async (b64) => {
-  const b = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + b64)).blob()), c = new OffscreenCanvas(3, 2).getContext('2d');
+  const b = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))])), c = new OffscreenCanvas(3, 2).getContext('2d');
   c.drawImage(b, 0, 0, 3, 2);
   return [...c.getImageData(0, 0, 3, 2).data].filter((_, i) => i % 4 < 3);
-}, execFileSync('exiftool', ['-b', '-PreviewImage', file]).toString('base64')).catch(() => null);
+}, execFileSync('exiftool', ['-b', '-PreviewImage', file]).toString('base64'));
 const far = (v) => Math.max(...v.map((x, i) => Math.abs(x - inside[i])));
 for (const [size, w] of [['thumbnail', 600], ['preview', 1050], ['fullsize', 1050]]) {
   const v = await pic(ne.id, size);
